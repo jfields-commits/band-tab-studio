@@ -9,6 +9,11 @@
   </head>
   <body>
     <div id="app"></div>
+    <!-- lets Netlify Forms know the bug/idea form's fields (the app submits it with JavaScript) -->
+    <form name="band-feedback" data-netlify="true" netlify-honeypot="bot-field" hidden>
+      <input name="kind" /><input name="title" /><textarea name="details"></textarea>
+      <input name="from" /><input name="song" /><input name="bot-field" />
+    </form>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

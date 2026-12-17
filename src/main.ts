@@ -4,7 +4,7 @@ import { applyTheme, themePicker } from './themes';
 import * as Y from 'yjs';
 import { SongStore, toB64 } from './store';
 applyTheme();
-import { h, toast, promptText, confirmBox } from './ui';
+import { h, toast, promptText, confirmBox, modal } from './ui';
 import type { Editor } from './editor';
 
 const app = document.getElementById('app')!;
@@ -117,6 +117,7 @@ async function showLibrary() {
     h('header', { class: 'lib-top' },
       h('div', { class: 'logo' }, '🎸 Band Tab Studio'),
       h('div', { class: 'spacer' }),
+      h('button', { class: 'ghost feedback-btn', title: 'Report a bug or suggest a feature', onclick: () => openFeedback(songsCache) }, '💬', h('span', { class: 'fb-label' }, ' Bug / idea')),
       themePicker(),
       h('span', { class: 'muted who' }, h('span', { class: 'who-label' }, 'Signed in as '), user),
       h('button', { class: 'ghost signout', onclick: async () => { await fetch('/api/auth/logout', { method: 'POST' }); setToken(null); showLogin(); } }, 'Sign out')),
@@ -130,6 +131,7 @@ async function showLibrary() {
   ));
   try {
     const { songs } = await api('/api/songs');
+    songsCache = songs.map((x: any) => x.title);
     list.innerHTML = '';
     if (!songs.length) list.append(h('div', { class: 'empty' }, h('p', null, 'No songs yet.'), h('button', { class: 'primary', onclick: () => newSong('example') }, 'Start with the example song')));
     for (const s of songs) {
@@ -152,6 +154,47 @@ async function showLibrary() {
       ));
     }
   } catch (e) { if ((e as Error).message !== 'auth') list.textContent = 'Could not load songs.'; }
+}
+
+let songsCache: string[] = [];
+
+/** Bug report / feature idea: goes to the band's list here and to Netlify Forms, where Claude picks it up */
+function openFeedback(songs: string[]) {
+  const kind = h('select', null, h('option', { value: 'bug' }, '🐞 Something is broken'), h('option', { value: 'feature' }, '✨ Feature idea'));
+  const title = h('input', { maxlength: '120', placeholder: 'One line, like "Drums go out of sync on my phone"' });
+  const details = h('textarea', { rows: '5', placeholder: 'What happened, what you expected, and how to make it happen again. For ideas: what it should do.' });
+  const song = h('select', null, h('option', { value: '' }, 'Not about one song'), ...songs.map((t) => h('option', { value: t }, t)));
+  const recent = h('div', { class: 'fb-recent' }, h('p', { class: 'muted' }, 'Loading recent requests…'));
+  const body = h('div', { class: 'fb-form' },
+    h('label', null, 'Type', kind),
+    h('label', null, 'Title', title),
+    h('label', null, 'Details', details),
+    h('label', null, 'Song (optional)', song),
+    h('p', { class: 'hint' }, 'Claude reads these and works on them. Be specific; screenshots help (describe them here or send them to Joe).'),
+    h('div', { class: 'section-label' }, 'Recent requests'),
+    recent);
+  modal('Report a bug or suggest a feature', body, [
+    { label: 'Cancel', onClick: () => true },
+    { label: 'Send', primary: true, onClick: async () => {
+      if (!title.value.trim()) { title.focus(); toast('Give it a short title'); return false; }
+      const payload = { kind: kind.value, title: title.value.trim(), details: details.value.trim(), song: song.value };
+      try {
+        await api('/api/feedback', { method: 'POST', body: JSON.stringify(payload) });
+        // Netlify Forms copy, which Claude reads
+        const form = new URLSearchParams({ 'form-name': 'band-feedback', ...payload, from: user, 'bot-field': '' });
+        await fetch('/', { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: form.toString() }).catch(() => null);
+        toast('Sent. Thanks!');
+        return true;
+      } catch { toast("Couldn't send. Try again."); return false; }
+    } },
+  ]);
+  api('/api/feedback').then(({ items }) => {
+    recent.innerHTML = '';
+    if (!items.length) { recent.append(h('p', { class: 'muted' }, 'Nothing yet.')); return; }
+    for (const it of items.slice(0, 8)) recent.append(h('div', { class: 'fb-item' },
+      h('span', { class: 'fb-kind' }, it.kind === 'feature' ? '✨' : '🐞'),
+      h('div', null, h('b', null, it.title), h('small', null, `${it.from} · ${timeAgo(it.at)}${it.song ? ' · ' + it.song : ''}`))));
+  }).catch(() => { recent.innerHTML = ''; });
 }
 
 async function openSong(id: string) {

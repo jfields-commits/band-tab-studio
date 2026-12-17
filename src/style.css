@@ -429,3 +429,12 @@ html[data-theme] body { transition: background .3s; }
 .repeat-apply .primary { white-space: nowrap; }
 @keyframes rep-in { from { transform: translateY(10px); opacity: 0; } to { transform: none; opacity: 1; } }
 @media (max-width: 640px) { .repeat-apply { left: 10px; right: 10px; bottom: 12px; } .repeat-apply .primary { flex: 1; white-space: normal; } }
+
+/* bug / idea form */
+.fb-form { display: flex; flex-direction: column; gap: 10px; min-width: min(460px, 86vw); }
+.fb-form textarea { resize: vertical; }
+.fb-recent { display: flex; flex-direction: column; gap: 6px; max-height: 190px; overflow: auto; }
+.fb-item { display: flex; gap: 8px; align-items: flex-start; padding: 6px 8px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel2); }
+.fb-item b { display: block; font-size: 13px; }
+.fb-item small { color: var(--muted); font-size: 11px; }
+@media (max-width: 640px) { .fb-label { display: none; } .feedback-btn { padding: 5px 9px; font-size: 16px; } }
