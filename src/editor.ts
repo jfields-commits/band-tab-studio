@@ -1,0 +1,1544 @@
+import * as alphaTab from '@coderline/alphatab';
+import { SongStore, SongSnap } from './store';
+import { SyncProvider, Presence, colorFor } from './sync';
+import { songToTex } from './tex';
+import { Palette, ToolHost, ToolCtx } from './palette';
+import { h, $, toast, promptText, modal, confirmBox } from './ui';
+import {
+  BeatData, NoteData, MasterBarData, DRUM_PIECES, DURATIONS, TUNINGS, AMP_PRESETS, tuningGroup, tuningName,
+  midiToName, nameToMidi, clone, emptyBarBeats, TrackKind, ToneData,
+} from './model';
+import { StudioEngine, AMPS, MasterSettings, GENRES } from './studio';
+import { KITS } from './drums';
+import { currentTheme, themePicker, Theme } from './themes';
+
+interface Clip {
+  kind: 'bars' | 'beats';
+  trackKind: TrackKind;
+  masters?: MasterBarData[];
+  bars?: BeatData[][];
+  beats?: BeatData[];
+}
+
+interface Pos { bar: number; beat: number }
+
+const cmpPos = (a: Pos, b: Pos) => a.bar - b.bar || a.beat - b.beat;
+
+export class Editor {
+  root: HTMLElement;
+  store = new SongStore();
+  sync: SyncProvider;
+  api!: alphaTab.AlphaTabApi;
+  track = 0;
+  showAll = false;
+  cur = { bar: 0, beat: 0, string: 1 };
+  anchor: Pos | null = null;
+  private fretBuf = '';
+  private fretTimer = 0;
+  private renderTimer = 0;
+  private lastTex = '';
+  private scoreArea!: HTMLDivElement;
+  private atEl!: HTMLDivElement;
+  private overlay!: HTMLDivElement;
+  private palette: Palette;
+  private playBtn!: HTMLButtonElement;
+  private statusEl!: HTMLSpanElement;
+  private peersEl!: HTMLDivElement;
+  private trackList!: HTMLDivElement;
+  private drawer!: HTMLDivElement;
+  private drawerTab = '';
+  private titleInput!: HTMLInputElement;
+  private posEl!: HTMLSpanElement;
+  private mix = new Map<string, { mute: boolean; solo: boolean; vol: number }>();
+  private preview: SongSnap | null = null;
+  private lastAutoVersion = Date.now();
+  private dirtySinceVersion = false;
+  private destroyed = false;
+  private rendering = false;
+  private playerReady = false;
+  private loopOn = false;
+  onExit: () => void = () => {};
+  studio: StudioEngine | null = null;
+  private studioTimer = 0;
+  private studioReady: Promise<void> = Promise.resolve();
+  private studioDirty = true;
+  private busyEl!: HTMLSpanElement;
+
+  constructor(public songId: string, public songTitle: string, private userName: string, private seed: SongSnap | null) {
+    this.sync = new SyncProvider(songId, this.store);
+    this.sync.color = colorFor(userName);
+    this.palette = new Palette(this.host(), () => this.palette.hide());
+    this.root = this.buildUI();
+    if (location.hostname === 'localhost') (window as any).__ed = this;
+    this.root.style.setProperty('--me', this.sync.color);
+  }
+
+  // ======================= setup =======================
+  async start() {
+    this.setStatus('saving');
+    this.sync.onStatus = (s) => this.setStatus(s);
+    this.sync.onPeers = (p) => this.renderPeers(p);
+    this.sync.onAuthLost = () => { toast('Session expired, please sign in again'); location.reload(); };
+    try {
+      await this.sync.start();
+    } catch (e) {
+      toast('Could not load the song. Check your connection.');
+      throw e;
+    }
+    if (this.store.isEmpty() && this.seed) this.store.replaceAll(this.seed);
+    if (this.store.isEmpty()) this.store.replaceAll((await import('./seed')).blankSong(this.songTitle));
+    this.store.undo.clear();
+    this.checkRepeats(false);
+    this.initAlphaTab();
+    this.store.onChange((local) => {
+      if (local) this.dirtySinceVersion = true;
+      this.checkRepeats(local);
+      this.studioDirty = true;
+      this.scheduleStudio(600);
+      this.clampCursor();
+      this.scheduleRender();
+      this.renderSide();
+    });
+    this.renderSide();
+    this.scheduleRender(0);
+    window.addEventListener('keydown', this.onKey);
+    window.addEventListener('bts-theme', this.onTheme as EventListener);
+    // automatic versions every 10 minutes of editing
+    const iv = window.setInterval(() => {
+      if (this.destroyed) { clearInterval(iv); return; }
+      if (this.dirtySinceVersion && Date.now() - this.lastAutoVersion > 10 * 60_000) void this.saveVersion('', true);
+    }, 30_000);
+  }
+
+  destroy() {
+    this.destroyed = true;
+    window.removeEventListener('keydown', this.onKey);
+    window.removeEventListener('bts-theme', this.onTheme as EventListener);
+    if (this.dirtySinceVersion && Date.now() - this.lastAutoVersion > 60_000) void this.saveVersion('', true);
+    this.sync.stop();
+    try { this.api?.destroy(); } catch { /* ignore */ }
+    this.root.remove();
+  }
+
+  private initAlphaTab() {
+    const settings: any = {
+      core: { fontDirectory: '/font/', includeNoteBounds: true, logLevel: 'warning' },
+      display: { layoutMode: alphaTab.LayoutMode.Page, scale: window.innerWidth < 640 ? 0.8 : 1.05, staveProfile: alphaTab.StaveProfile.Default,
+        resources: (() => { const c = currentTheme().score; return {
+          mainGlyphColor: c.main, secondaryGlyphColor: c.secondary, staffLineColor: c.staff, barSeparatorColor: c.bar,
+          barNumberColor: c.secondary, scoreInfoColor: c.main,
+        }; })() },
+      notation: { rhythmMode: alphaTab.TabRhythmMode.ShowWithBars, elements: { scoreTitle: false, scoreSubTitle: false, scoreArtist: false, scoreAlbum: false, scoreWords: false, scoreMusic: false, scoreWordsAndMusic: false, scoreCopyright: false, guitarTuning: true, trackNames: false } },
+      player: {
+        enablePlayer: true, enableCursor: true, enableUserInteraction: false,
+        playerMode: alphaTab.PlayerMode.EnabledExternalMedia, scrollElement: this.scoreArea, scrollOffsetY: -60,
+      },
+    };
+    this.api = new alphaTab.AlphaTabApi(this.atEl, settings);
+    if (location.hostname === 'localhost') { (window as any).__api = this.api; (window as any).__alphaTab = alphaTab; }
+    this.api.renderStarted.on(() => { this.rendering = true; });
+    this.api.postRenderFinished.on(() => { this.rendering = false; this.drawOverlay(); if (this.barTools) this.showBarTools(); });
+    this.studio = new StudioEngine();
+    this.studio.onBusy = (busy, msg) => { if (this.busyEl) { this.busyEl.textContent = busy ? (msg ?? 'Working…') : ''; this.busyEl.classList.toggle('on', busy); } };
+    this.studio.onNotice = (m) => toast(m, 6000);
+    const wake = () => { if (this.studio && this.studio.ctx.state !== 'running') void this.studio.ctx.resume(); };
+    window.addEventListener('pointerdown', wake, { capture: true });
+    window.addEventListener('keydown', wake, { capture: true });
+    const mixSaved = this.store.meta.get('mix');
+    if (mixSaved) this.studio.setMaster(mixSaved);
+    const attach = () => {
+      const out = (this.api.player as any)?.output as alphaTab.synth.IExternalMediaSynthOutput | undefined;
+      if (out && this.studio && out.handler !== this.studio) { out.handler = this.studio; this.studio.output = out; }
+    };
+    attach();
+    this.api.playerReady.on(() => { attach(); this.playerReady = true; this.applyMixer(); this.updateTransport(); });
+    this.api.playerStateChanged.on(() => this.updateTransport());
+    this.api.playerPositionChanged.on((e) => {
+      this.posEl.textContent = fmtTime(e.currentTime) + ' / ' + fmtTime(e.endTime);
+    });
+    this.api.error.on((e) => console.warn('alphaTab', e));
+
+    this.api.scoreLoaded.on(() => { this.studioDirty = true; this.scheduleStudio(150); this.applyMixer(); if (this.loopOn) this.applyLoop(); });
+  }
+
+  private onTheme = (e: CustomEvent<Theme>) => {
+    const c = e.detail.score;
+    const r: any = this.api.settings.display.resources;
+    const C = alphaTab.model.Color;
+    r.mainGlyphColor = C.fromJson(c.main); r.secondaryGlyphColor = C.fromJson(c.secondary);
+    r.staffLineColor = C.fromJson(c.staff); r.barSeparatorColor = C.fromJson(c.bar);
+    r.barNumberColor = C.fromJson(c.secondary); r.scoreInfoColor = C.fromJson(c.main);
+    this.api.updateSettings();
+    this.api.render();
+  };
+
+  // ======================= studio tone =======================
+  private scheduleStudio(ms = 700) {
+    clearTimeout(this.studioTimer);
+    this.studioTimer = window.setTimeout(() => { this.studioReady = this.studioReady.then(() => this.syncStudio()); }, ms);
+  }
+  private async syncStudio() {
+    if (!this.studio || !this.api.score || this.preview) return;
+    const song = this.store.snap();
+    const base = JSON.stringify([song.master, song.tempo]);
+    const tracks = song.tracks.map((t) => ({
+      id: t.id, kind: t.kind, tone: t.tone,
+      key: base + JSON.stringify([t.bars, t.tuning, t.capo, AMP_PRESETS[t.tone.amp]?.program]),
+    }));
+    this.studio.bpm = song.tempo;
+    try {
+      await this.studio.sync(this.api, tracks, base);
+      this.studioDirty = false;
+      this.applyMixer();
+    } catch (e) {
+      console.error(e);
+      toast('Could not prepare the studio tone. Try reloading the page.');
+    }
+  }
+
+  // ======================= rendering =======================
+  private currentSong(): SongSnap {
+    return this.preview ?? this.store.snap();
+  }
+
+  scheduleRender(ms = 40) {
+    clearTimeout(this.renderTimer);
+    this.renderTimer = window.setTimeout(() => this.render(), ms);
+  }
+
+  private render() {
+    if (this.destroyed || !this.api) return;
+    const song = this.currentSong();
+    if (!song.tracks.length) return;
+    this.track = Math.min(this.track, song.tracks.length - 1);
+    const tex = songToTex(song);
+    const tracks = this.showAll ? song.tracks.map((_, i) => i) : [this.track];
+    const key = tex + '|' + tracks.join(',');
+    if (key === this.lastTex) { this.drawOverlay(); return; }
+    this.lastTex = key;
+    const wasPlaying = this.api.playerState === alphaTab.synth.PlayerState.Playing;
+    const tick = this.api.tickPosition;
+    try {
+      this.api.tex(tex, tracks);
+    } catch (e) {
+      console.error(e);
+      toast('Something in this song could not be drawn. Undo the last change.');
+    }
+    if (wasPlaying) {
+      // keep the song playing from about the same spot after an edit
+      setTimeout(() => { this.api.tickPosition = tick; this.api.play(); }, 300);
+    }
+  }
+
+  /** alphaTab beat object for our position */
+  private atBeat(ti: number, bi: number, idx: number): alphaTab.model.Beat | null {
+    const tr = this.api.score?.tracks[ti];
+    const bar = tr?.staves[0]?.bars[bi];
+    const beats = bar?.voices[0]?.beats;
+    if (!beats?.length) return null;
+    return beats[Math.min(idx, beats.length - 1)] ?? null;
+  }
+
+  private stringY(bb: alphaTab.rendering.BeatBounds, string: number, strings: number): number {
+    // Use a note on this beat as the reference if there is one; otherwise estimate from the bar box.
+    const bar = bb.barBounds;
+    const notes = bb.notes ?? [];
+    if (notes.length >= 2) {
+      const a = notes[0], b = notes[notes.length - 1];
+      const sa = strings - a.note.string + 1, sb = strings - b.note.string + 1;
+      if (sa !== sb) {
+        const ya = a.noteHeadBounds.y + a.noteHeadBounds.h / 2, yb = b.noteHeadBounds.y + b.noteHeadBounds.h / 2;
+        return ya + ((string - sa) * (yb - ya)) / (sb - sa);
+      }
+    }
+    const sp = this.lineSpacing();
+    if (notes.length === 1) {
+      const a = notes[0];
+      const sa = strings - a.note.string + 1;
+      return a.noteHeadBounds.y + a.noteHeadBounds.h / 2 + (string - sa) * sp;
+    }
+    const top = this.tabTop(bar, strings);
+    return top + (string - 1) * sp;
+  }
+  private spacingCache = 0;
+  private lineSpacing(): number {
+    if (this.spacingCache) return this.spacingCache;
+    // measure from any rendered chord with two different strings
+    const lookup = this.api.renderer.boundsLookup;
+    if (lookup) {
+      for (const sys of lookup.staffSystems) for (const mb of sys.bars) for (const bar of mb.bars) for (const beat of bar.beats) {
+        const ns = beat.notes ?? [];
+        if (ns.length >= 2 && ns[0].note.string !== ns[ns.length - 1].note.string) {
+          const d = (ns[ns.length - 1].noteHeadBounds.y - ns[0].noteHeadBounds.y) / (ns[0].note.string - ns[ns.length - 1].note.string);
+          if (d > 2) { this.spacingCache = Math.abs(d); return this.spacingCache; }
+        }
+      }
+    }
+    return 11 * 1.05;
+  }
+  private tabTopOffset = new Map<string, number>();
+  private tabTop(bar: alphaTab.rendering.BarBounds, strings: number): number {
+    // Learn the offset from the bar box top to string 1 from any bar that has notes in this staff line.
+    const sys = bar.masterBarBounds.staffSystemBounds;
+    const key = sys ? String(sys.index) : 'x';
+    const cached = this.tabTopOffset.get(key);
+    if (cached !== undefined) return bar.realBounds.y + cached;
+    const sp = this.lineSpacing();
+    if (sys) {
+      for (const mb of sys.bars) for (const b of mb.bars) {
+        if (b.bar.staff.track.index !== bar.bar.staff.track.index) continue;
+        for (const beat of b.beats) {
+          const n = beat.notes?.[0];
+          if (n) {
+            const s = strings - n.note.string + 1;
+            const off = n.noteHeadBounds.y + n.noteHeadBounds.h / 2 - (s - 1) * sp - b.realBounds.y;
+            this.tabTopOffset.set(key, off);
+            return bar.realBounds.y + off;
+          }
+        }
+      }
+    }
+    // fallback: center the strings in the bar box
+    return bar.realBounds.y + Math.max(0, (bar.realBounds.h - (strings - 1) * sp) / 2) - sp;
+  }
+
+  private drawOverlay() {
+    if (!this.api?.renderer?.boundsLookup) return;
+    this.spacingCache = 0;
+    this.tabTopOffset.clear();
+    this.overlay.innerHTML = '';
+    const song = this.currentSong();
+    const tr = song.tracks[this.track];
+    if (!tr) return;
+    const lookup = this.api.renderer.boundsLookup;
+    const strings = tr.kind === 'drums' ? DRUM_PIECES.length : tr.tuning.length;
+
+    // selection
+    const range = this.selRange();
+    if (range && this.selIsWholeBars(range)) {
+      for (let bi = range[0].bar; bi <= range[1].bar; bi++) {
+        const ab = this.atBeat(this.track, bi, 0);
+        const bb = ab && lookup.findBeat(ab);
+        if (!bb) continue;
+        const rb = bb.barBounds.realBounds;
+        this.overlay.append(h('div', { class: 'sel bar', style: { left: rb.x + 'px', top: rb.y + 'px', width: rb.w + 'px', height: rb.h + 'px' } }));
+      }
+    } else if (range) {
+      for (let bi = range[0].bar; bi <= range[1].bar; bi++) {
+        const beats = tr.bars[bi] ?? [];
+        const from = bi === range[0].bar ? range[0].beat : 0;
+        const to = bi === range[1].bar ? range[1].beat : beats.length - 1;
+        for (let k = from; k <= to; k++) {
+          const ab = this.atBeat(this.track, bi, k);
+          const bb = ab && lookup.findBeat(ab);
+          if (!bb) continue;
+          const bar = bb.barBounds.realBounds;
+          this.overlay.append(h('div', { class: 'sel', style: { left: bb.visualBounds.x - 3 + 'px', top: bar.y + 'px', width: Math.max(14, bb.visualBounds.w + 6) + 'px', height: bar.h + 'px' } }));
+        }
+      }
+    }
+
+    // bandmates' cursors, in their own color with their name
+    for (const p of this.sync.peers) {
+      if (p.track !== this.track) continue;
+      const ab = this.atBeat(this.track, p.bar, p.beat);
+      const bb = ab && lookup.findBeat(ab);
+      if (!bb) continue;
+      const bar = bb.barBounds.realBounds;
+      const px = bb.visualBounds.x - 4, pw = Math.max(16, bb.visualBounds.w + 8);
+      this.overlay.append(h('div', { class: 'peer', style: { left: px + 'px', top: bar.y + 'px', width: pw + 'px', height: bar.h + 'px', borderColor: p.color, background: p.color + '14' } }));
+      let tagY = bar.y - 2;
+      if (tr.kind !== 'drums') {
+        const sp = this.lineSpacing();
+        const y = this.stringY(bb, Math.min(p.string || 1, strings), strings);
+        this.overlay.append(h('div', { class: 'peer-note', style: { left: px + 1 + 'px', top: y - sp / 2 - 1 + 'px', width: pw - 2 + 'px', height: sp + 2 + 'px', borderColor: p.color } }));
+        tagY = y - sp / 2 - 1;
+      }
+      this.overlay.append(h('div', { class: 'peer-tag', style: { left: px + 'px', top: tagY + 'px', background: p.color } }, p.name));
+    }
+
+    // cursor
+    if (this.preview) return;
+    const ab = this.atBeat(this.track, this.cur.bar, this.cur.beat);
+    const bb = ab && lookup.findBeat(ab);
+    if (!bb) return;
+    const bar = bb.barBounds.realBounds;
+    const x = bb.visualBounds.x - 3;
+    const w = Math.max(16, bb.visualBounds.w + 6);
+    this.overlay.append(h('div', { class: 'cur-beat', style: { left: x + 'px', top: bar.y + 'px', width: w + 'px', height: bar.h + 'px' } }));
+    if (tr.kind !== 'drums') {
+      const y = this.stringY(bb, this.cur.string, strings);
+      const sp = this.lineSpacing();
+      this.overlay.append(h('div', { class: 'cur-note', style: { left: x + 'px', top: y - sp / 2 - 1 + 'px', width: w + 'px', height: sp + 2 + 'px' } },
+        this.fretBuf ? h('b', null, this.fretBuf) : null));
+    }
+    if (this.palette.visible) this.palette.place(x, bar.y, w, bar.h, this.scoreArea);
+    this.updatePalette();
+    // keep cursor in view
+    const area = this.scoreArea;
+    const top = bar.y + this.atEl.offsetTop, bottom = top + bar.h;
+    if (top < area.scrollTop + 10 || bottom > area.scrollTop + area.clientHeight - 10) {
+      if (this.api.playerState !== alphaTab.synth.PlayerState.Playing) area.scrollTo({ top: Math.max(0, top - 80), behavior: 'smooth' });
+    }
+  }
+
+  // ======================= model access =======================
+  // ---------- "apply to matching bars" ----------
+  private repByTrack = new Map<string, string[]>();
+  private repTrack = -1;
+  private repBar = -1;
+  private repOrig = '';
+  private repBtn: HTMLElement | null = null;
+
+  /** After an edit to one bar, offer to copy it onto every other bar that matched it before the edit */
+  private checkRepeats(local: boolean) {
+    const song = this.store.snap();
+    const tr = song.tracks[this.track];
+    const keys = tr ? tr.bars.map((b) => JSON.stringify(b)) : [];
+    const prev = tr ? this.repByTrack.get(tr.id) : undefined;
+    // remember every track's bars, so the first edit after switching tracks is caught too
+    this.repByTrack = new Map(song.tracks.map((t) => [t.id, t === tr ? keys : t.bars.map((b) => JSON.stringify(b))]));
+    if (this.repTrack !== this.track) { this.repTrack = this.track; this.repBar = -1; this.hideRepeatBtn(); }
+    if (!prev || !local) { this.refreshRepeatBtn(keys); return; }
+    if (prev.length !== keys.length) { this.repBar = -1; this.hideRepeatBtn(); return; }
+    const changed: number[] = [];
+    for (let i = 0; i < keys.length; i++) if (keys[i] !== prev[i]) changed.push(i);
+    if (changed.length !== 1) { if (changed.length > 1) { this.repBar = -1; this.hideRepeatBtn(); } return; }
+    const i = changed[0];
+    // a series of edits to the same bar still compares against how it looked before the first one
+    if (this.repBar !== i) { this.repBar = i; this.repOrig = prev[i]; }
+    this.refreshRepeatBtn(keys);
+  }
+
+  private refreshRepeatBtn(keys: string[]) {
+    const i = this.repBar;
+    if (i < 0 || i >= keys.length || keys[i] === this.repOrig) { this.hideRepeatBtn(); return; }
+    const matches = keys.map((k, j) => (j !== i && k === this.repOrig ? j : -1)).filter((j) => j >= 0);
+    if (!matches.length) { this.hideRepeatBtn(); return; }
+    const list = matches.slice(0, 6).map((j) => j + 1).join(', ') + (matches.length > 6 ? ', …' : '');
+    if (!this.repBtn) {
+      this.repBtn = h('div', { class: 'repeat-apply' });
+      this.scoreArea.parentElement?.append(this.repBtn);
+    }
+    this.repBtn.innerHTML = '';
+    this.repBtn.append(
+      h('button', { class: 'primary', title: `Bar ${i + 1} used to look exactly like these bars`, onclick: () => this.applyToMatches(i, matches) },
+        `Apply to ${matches.length} matching bar${matches.length > 1 ? 's' : ''} (${list})`),
+      h('button', { class: 'ghost', title: 'Dismiss', onclick: () => { this.repBar = -1; this.hideRepeatBtn(); } }, '✕'));
+  }
+
+  private applyToMatches(from: number, targets: number[]) {
+    const bar = this.tr()?.bars[from];
+    if (!bar) return;
+    this.repBar = -1;
+    this.hideRepeatBtn();
+    this.store.setBars(this.track, targets, bar);
+    toast(`Bar ${from + 1} copied to ${targets.length} bar${targets.length > 1 ? 's' : ''}. Ctrl+Z undoes it.`);
+  }
+
+  private hideRepeatBtn() { this.repBtn?.remove(); this.repBtn = null; }
+
+  private tr() { return this.store.snap().tracks[this.track]; }
+  private bars() { return this.tr()?.bars ?? []; }
+  private beat(): BeatData | null { return this.bars()[this.cur.bar]?.[this.cur.beat] ?? null; }
+  private master(): MasterBarData | null { return this.store.snap().master[this.cur.bar] ?? null; }
+  private isDrums() { return this.tr()?.kind === 'drums'; }
+  private strings() { const t = this.tr(); return t.kind === 'drums' ? DRUM_PIECES.length : t.tuning.length; }
+  private noteAtCursor(): NoteData | null {
+    const b = this.beat();
+    if (!b || b.rest) return null;
+    return b.notes.find((n) => n.s === this.cur.string) ?? null;
+  }
+
+  private clampCursor() {
+    const s = this.store.snap();
+    if (!s.tracks.length) return;
+    if (this.track >= s.tracks.length) this.track = s.tracks.length - 1;
+    const bars = s.tracks[this.track].bars;
+    this.cur.bar = Math.max(0, Math.min(this.cur.bar, bars.length - 1));
+    const n = bars[this.cur.bar]?.length ?? 1;
+    this.cur.beat = Math.max(0, Math.min(this.cur.beat, n - 1));
+    this.cur.string = Math.max(1, Math.min(this.cur.string, this.strings()));
+  }
+
+  private moveTo(bar: number, beat: number, keepSel = false) {
+    if (!keepSel) { this.anchor = null; this.barTools?.remove(); this.barTools = null; }
+    this.cur.bar = bar; this.cur.beat = beat;
+    this.clampCursor();
+    this.fretBuf = '';
+    this.sync.setCursor(this.track, this.cur.bar, this.cur.beat, this.cur.string);
+    this.drawOverlay();
+  }
+
+  private step(dir: 1 | -1, keepSel = false) {
+    const bars = this.bars();
+    let { bar, beat } = this.cur;
+    beat += dir;
+    if (beat < 0) { if (bar === 0) beat = 0; else { bar--; beat = bars[bar].length - 1; } }
+    else if (beat >= bars[bar].length) { if (bar < bars.length - 1) { bar++; beat = 0; } else beat = bars[bar].length - 1; }
+    this.moveTo(bar, beat, keepSel);
+  }
+
+  private selRange(): [Pos, Pos] | null {
+    if (!this.anchor) return null;
+    const a = this.anchor, b = { bar: this.cur.bar, beat: this.cur.beat };
+    return cmpPos(a, b) <= 0 ? [a, b] : [b, a];
+  }
+  private selIsWholeBars(r: [Pos, Pos]) {
+    const bars = this.bars();
+    return r[0].beat === 0 && r[1].beat >= (bars[r[1].bar]?.length ?? 1) - 1;
+  }
+
+  // ======================= editing =======================
+  private editBeat(fn: (b: BeatData) => void, all = true) {
+    if (this.preview) return toast('Previewing a version. Restore it or go back to edit.');
+    const range = all ? this.selRange() : null;
+    if (range) {
+      this.store.t(() => {
+        const bars = this.bars();
+        for (let bi = range[0].bar; bi <= range[1].bar; bi++) {
+          const from = bi === range[0].bar ? range[0].beat : 0;
+          const to = bi === range[1].bar ? range[1].beat : bars[bi].length - 1;
+          for (let k = from; k <= to; k++) {
+            const b = clone(bars[bi][k]);
+            fn(b);
+            this.store.setBeat(this.track, bi, k, b);
+          }
+        }
+      });
+    } else {
+      const b = clone(this.beat() ?? { d: 4, rest: true, notes: [] });
+      fn(b);
+      this.store.setBeat(this.track, this.cur.bar, this.cur.beat, b);
+    }
+  }
+
+  private enterFret(f: number) {
+    this.editBeat((b) => {
+      b.rest = false;
+      const n = b.notes.find((x) => x.s === this.cur.string);
+      if (n) n.f = f; else b.notes.push({ s: this.cur.string, f });
+    }, false);
+  }
+
+  private toggleDrum(row: number) {
+    this.editBeat((b) => {
+      const i = b.notes.findIndex((n) => n.s === row);
+      if (i >= 0) b.notes.splice(i, 1); else b.notes.push({ s: row, f: 0 });
+      b.rest = b.notes.length === 0;
+    }, false);
+    this.cur.string = row + 1;
+  }
+
+  private deleteNote() {
+    const range = this.selRange();
+    if (range) { this.editBeat((b) => { b.notes = []; b.rest = true; }); return; }
+    this.editBeat((b) => {
+      const target = this.isDrums() ? this.cur.string - 1 : this.cur.string;
+      const i = b.notes.findIndex((n) => n.s === target);
+      if (i >= 0) b.notes.splice(i, 1); else b.notes = [];
+      if (!b.notes.length) b.rest = true;
+    }, false);
+  }
+
+  private host(): ToolHost {
+    const self = this;
+    return {
+      setDuration(d) { self.editBeat((b) => { b.d = d; }); },
+      toggleBeat(key, value = true) {
+        const cur = self.beat()?.[key];
+        const on = value === true ? !cur : cur !== value;
+        self.editBeat((b) => { if (on) (b as any)[key] = value; else delete (b as any)[key]; });
+      },
+      toggleNote(key, value = true) {
+        const target = self.isDrums() ? self.cur.string - 1 : self.cur.string;
+        const curNote = self.beat()?.notes.find((n) => n.s === target) ?? self.beat()?.notes[0];
+        const curVal = curNote?.[key];
+        const on = value === true ? !curVal : curVal !== value;
+        const hasSel = !!self.selRange();
+        self.editBeat((b) => {
+          const targets = hasSel ? b.notes : b.notes.filter((n) => n.s === target);
+          const list = targets.length ? targets : b.notes; // whole chord if cursor string is empty
+          for (const n of list) { if (on) (n as any)[key] = value; else delete (n as any)[key]; }
+        });
+      },
+      toggleRest() {
+        self.editBeat((b) => { b.rest = !b.rest; if (b.rest) b.notes = []; });
+      },
+      setDynamic(d) { const cur = self.beat()?.dyn; self.editBeat((b) => { if (cur === d) delete b.dyn; else b.dyn = d; }); },
+      setTremolo(v) { const cur = self.beat()?.trem; self.editBeat((b) => { if (cur === v) delete b.trem; else b.trem = v; }); },
+      barAction: (a) => void self.barAction(a),
+      beatText: async () => {
+        const t = await promptText('Text above this beat', self.beat()?.txt ?? '', 'e.g. "build up"');
+        if (t === null) return;
+        self.editBeat((b) => { if (t.trim()) b.txt = t.trim(); else delete b.txt; }, false);
+      },
+      action: (a) => self.action(a),
+    };
+  }
+
+  private async barAction(a: 'ro' | 'rc' | 'alt' | 'dbl' | 'ts' | 'tempo' | 'section') {
+    const mb = this.master();
+    if (!mb || this.preview) return;
+    const range = this.selRange();
+    const bars = range ? [range[0].bar, range[1].bar] : [this.cur.bar, this.cur.bar];
+    if (a === 'ro') this.store.setMaster(bars[0], { ro: !mb.ro });
+    if (a === 'dbl') this.store.setMaster(bars[1], { dbl: !mb.dbl });
+    if (a === 'rc') {
+      if (range && !this.store.snap().master[bars[0]].ro) this.store.setMaster(bars[0], { ro: true });
+      const end = this.store.snap().master[bars[1]];
+      const v = await promptText('Repeat end: play how many times? (0 removes it)', String(end.rc ?? 2));
+      if (v === null) return;
+      const n = parseInt(v, 10);
+      this.store.setMaster(bars[1], { rc: n > 1 ? Math.min(n, 16) : undefined });
+    }
+    if (a === 'alt') {
+      const v = await promptText('Alternate ending number (0 removes it)', String(mb.alt ?? 1));
+      if (v === null) return;
+      const n = parseInt(v, 10);
+      this.store.setMaster(this.cur.bar, { alt: n > 0 ? (1 << (n - 1)) : undefined });
+    }
+    if (a === 'ts') {
+      const v = await promptText('Time signature from this bar on (like 4/4, 7/8)', `${mb.num}/${mb.den}`);
+      if (!v) return;
+      const m = /^(\d+)\s*\/\s*(\d+)$/.exec(v.trim());
+      if (!m || ![1, 2, 4, 8, 16, 32].includes(+m[2]) || +m[1] < 1 || +m[1] > 32) return toast('Use a format like 4/4, 3/4, 6/8 or 7/8');
+      const num = +m[1], den = +m[2];
+      this.store.t(() => {
+        const all = this.store.snap().master;
+        for (let i = bars[0]; i < all.length; i++) {
+          if (i > bars[0] && (all[i].num !== mb.num || all[i].den !== mb.den)) break;
+          this.store.setMaster(i, { num, den });
+          // refill bars that are still empty
+          this.store.snap().tracks.forEach((t, ti) => {
+            if ((t.bars[i] ?? []).every((b) => b.rest)) this.store.setBar(ti, i, emptyBarBeats(num, den));
+          });
+        }
+      });
+    }
+    if (a === 'tempo') {
+      const v = await promptText('Tempo (BPM) from this bar. Leave empty to remove.', String(mb.tempo ?? this.store.snap().tempo));
+      if (v === null) return;
+      const n = parseInt(v, 10);
+      if (this.cur.bar === 0 && n) this.store.setMeta('tempo', n);
+      else this.store.setMaster(this.cur.bar, { tempo: n > 20 && n < 400 ? n : undefined });
+    }
+    if (a === 'section') {
+      const v = await promptText('Section name (Intro, Verse, Chorus…). Empty removes it.', mb.section ?? '');
+      if (v === null) return;
+      this.store.setMaster(this.cur.bar, { section: v.trim() || undefined });
+    }
+  }
+
+  // ---------- clipboard ----------
+  private copy(cut = false) {
+    const range = this.selRange() ?? [{ ...this.cur }, { ...this.cur }];
+    const tr = this.tr();
+    let clip: Clip;
+    if (this.selIsWholeBars(range) && (this.anchor || range[0].bar !== range[1].bar)) {
+      const s = this.store.snap();
+      clip = {
+        kind: 'bars', trackKind: tr.kind,
+        masters: s.master.slice(range[0].bar, range[1].bar + 1).map((m) => ({ num: m.num, den: m.den })),
+        bars: tr.bars.slice(range[0].bar, range[1].bar + 1).map((b) => clone(b)),
+      };
+    } else {
+      const beats: BeatData[] = [];
+      for (let bi = range[0].bar; bi <= range[1].bar; bi++) {
+        const from = bi === range[0].bar ? range[0].beat : 0;
+        const to = bi === range[1].bar ? range[1].beat : tr.bars[bi].length - 1;
+        for (let k = from; k <= to; k++) beats.push(clone(tr.bars[bi][k]));
+      }
+      clip = { kind: 'beats', trackKind: tr.kind, beats };
+    }
+    localStorage.setItem('bts-clip', JSON.stringify(clip));
+    toast(clip.kind === 'bars' ? `Copied ${clip.bars!.length} bar${clip.bars!.length > 1 ? 's' : ''}` : `Copied ${clip.beats!.length} beat${clip.beats!.length > 1 ? 's' : ''}`);
+    if (cut) {
+      if (clip.kind === 'bars') this.store.t(() => { for (let bi = range[0].bar; bi <= range[1].bar; bi++) { const m = this.store.snap().master[bi]; this.store.setBar(this.track, bi, emptyBarBeats(m.num, m.den)); } });
+      else this.editBeat((b) => { b.rest = true; b.notes = []; });
+    }
+  }
+
+  private readClip(): Clip | null {
+    try { return JSON.parse(localStorage.getItem('bts-clip') || 'null'); } catch { return null; }
+  }
+
+  private fitNotes(beats: BeatData[], fromKind: TrackKind): BeatData[] {
+    const toKind = this.tr().kind;
+    if ((fromKind === 'drums') === (toKind === 'drums')) {
+      const max = this.strings();
+      return beats.map((b) => ({ ...b, notes: b.notes.filter((n) => toKind === 'drums' ? n.s < max : n.s <= max) }));
+    }
+    // drums <-> pitched: keep rhythm only
+    return beats.map((b) => ({ d: b.d, dots: b.dots, tup: b.tup, rest: true, notes: [] }));
+  }
+
+  private paste(asNew = false) {
+    const clip = this.readClip();
+    if (!clip) return toast('Nothing copied yet');
+    if (this.preview) return;
+    const sel = this.selRange();
+    // with bars selected, "paste" lands on the first selected bar; "paste as new" goes after the last one
+    const at0 = sel ? (asNew ? sel[1].bar : sel[0].bar) : this.cur.bar;
+    if (clip.kind === 'bars') {
+      const bars = clip.bars!.map((b) => this.fitNotes(b, clip.trackKind));
+      const s = this.store.snap();
+      if (asNew) {
+        const at = at0 + 1;
+        const contents = s.tracks.map((_, ti) => (ti === this.track ? bars : undefined));
+        this.store.insertBars(at, clip.masters!.map((m) => ({ ...m })), contents);
+        this.moveTo(at, 0);
+      } else {
+        this.store.t(() => {
+          const need = at0 + bars.length - s.master.length;
+          if (need > 0) this.store.insertBars(s.master.length, clip.masters!.slice(-need).map((m) => ({ ...m })));
+          bars.forEach((b, i) => this.store.setBar(this.track, at0 + i, b));
+          this.selectBars(at0, at0 + bars.length - 1);
+        });
+      }
+      toast(`Pasted ${bars.length} bar${bars.length > 1 ? 's' : ''}`);
+    } else {
+      const beats = this.fitNotes(clip.beats!, clip.trackKind);
+      if (asNew) {
+        const mb = this.master()!;
+        this.store.insertBars(this.cur.bar + 1, [{ num: mb.num, den: mb.den }], this.store.snap().tracks.map((_, ti) => (ti === this.track ? [beats] : undefined)));
+        this.moveTo(this.cur.bar + 1, 0);
+        return;
+      }
+      // overwrite starting at the cursor, flowing into the next bars
+      this.store.t(() => {
+        let bi = this.cur.bar, k = this.cur.beat;
+        for (const b of beats) {
+          const bars = this.bars();
+          if (bi >= bars.length) { const m = this.store.snap().master[bars.length - 1]; this.store.insertBars(bars.length, [{ num: m.num, den: m.den }]); }
+          const len = this.bars()[bi].length;
+          if (k < len) this.store.setBeat(this.track, bi, k, b); else this.store.insertBeat(this.track, bi, k, b);
+          k++;
+          if (k >= this.bars()[bi].length && k >= len) { bi++; k = 0; }
+        }
+      });
+      toast(`Pasted ${beats.length} beat${beats.length > 1 ? 's' : ''}`);
+    }
+  }
+
+  private duplicate() {
+    const range = this.selRange();
+    if (!range || this.selIsWholeBars(range)) {
+      const r = range ?? [{ bar: this.cur.bar, beat: 0 }, { bar: this.cur.bar, beat: 0 }];
+      const s = this.store.snap();
+      const masters = s.master.slice(r[0].bar, r[1].bar + 1).map((m) => ({ num: m.num, den: m.den }));
+      const contents = s.tracks.map((t) => t.bars.slice(r[0].bar, r[1].bar + 1).map((b) => clone(b)));
+      this.store.insertBars(r[1].bar + 1, masters, contents);
+      this.anchor = { bar: r[1].bar + 1, beat: 0 };
+      const last = r[1].bar + masters.length;
+      this.moveTo(last, (this.bars()[last]?.length ?? 1) - 1, true);
+      toast(`Duplicated ${masters.length} bar${masters.length > 1 ? 's' : ''} (all tracks)`);
+    } else {
+      this.copy();
+      this.moveTo(range[1].bar, range[1].beat);
+      this.step(1);
+      this.paste();
+    }
+  }
+
+  action(a: Parameters<ToolHost['action']>[0]) {
+    if (this.preview && !['copy'].includes(a)) return toast('Previewing a version. Restore it or go back to edit.');
+    switch (a) {
+      case 'copy': return this.copy();
+      case 'cut': return this.copy(true);
+      case 'paste': return this.paste();
+      case 'pasteBars': return this.paste(true);
+      case 'duplicate': return this.duplicate();
+      case 'insertBeat': {
+        const b = this.beat();
+        this.store.insertBeat(this.track, this.cur.bar, this.cur.beat + 1, { d: b?.d ?? 8, rest: true, notes: [] });
+        return this.moveTo(this.cur.bar, this.cur.beat + 1);
+      }
+      case 'deleteNote': return this.deleteNote();
+      case 'deleteBeat': {
+        const range = this.selRange();
+        if (range && range[0].bar === range[1].bar) {
+          this.store.t(() => { for (let k = range[1].beat; k >= range[0].beat; k--) this.store.deleteBeat(this.track, range[0].bar, k); });
+          return this.moveTo(range[0].bar, range[0].beat);
+        }
+        this.store.deleteBeat(this.track, this.cur.bar, this.cur.beat);
+        return this.moveTo(this.cur.bar, this.cur.beat);
+      }
+      case 'insertBar': case 'appendBar': {
+        const mb = this.master() ?? { num: 4, den: 4 };
+        const at = a === 'appendBar' ? this.store.snap().master.length : this.cur.bar + 1;
+        this.store.insertBars(at, [{ num: mb.num, den: mb.den }]);
+        return this.moveTo(at, 0);
+      }
+      case 'deleteBar': {
+        const range = this.selRange();
+        const from = range ? range[0].bar : this.cur.bar;
+        const to = range ? range[1].bar : this.cur.bar;
+        this.store.deleteBars(from, to - from + 1);
+        toast(`Deleted ${to - from + 1} bar${to > from ? 's' : ''} (all tracks)`);
+        return this.moveTo(from, 0);
+      }
+      case 'undo': this.store.undo.undo(); return;
+      case 'redo': this.store.undo.redo(); return;
+    }
+  }
+
+  // ======================= keyboard =======================
+  private onKey = (e: KeyboardEvent) => {
+    const t = e.target as HTMLElement;
+    if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) return;
+    if (document.querySelector('.modal-back')) return;
+    const mod = e.ctrlKey || e.metaKey;
+    const k = e.key;
+    const host = this.host();
+    const handled = () => { e.preventDefault(); e.stopPropagation(); };
+
+    if (k === ' ' ) { handled(); return this.togglePlay(); }
+    if (k === '?') { handled(); return this.openDrawer('keys'); }
+    if (k === 'Escape') { this.anchor = null; this.fretBuf = ''; this.palette.hide(); this.barTools?.remove(); this.barTools = null; this.drawOverlay(); return; }
+    if (this.preview) return;
+
+    if (mod) {
+      const lk = k.toLowerCase();
+      if (lk === 'z' && !e.shiftKey) { handled(); return this.action('undo'); }
+      if ((lk === 'z' && e.shiftKey) || lk === 'y') { handled(); return this.action('redo'); }
+      if (lk === 'c') { handled(); return this.action('copy'); }
+      if (lk === 'x') { handled(); return this.action('cut'); }
+      if (lk === 'v') { handled(); return this.action(e.shiftKey ? 'pasteBars' : 'paste'); }
+      if (lk === 'd') { handled(); return this.action('duplicate'); }
+      if (lk === 'a') { handled(); this.anchor = { bar: 0, beat: 0 }; const b = this.bars(); this.cur.bar = b.length - 1; this.cur.beat = b[b.length - 1].length - 1; return this.drawOverlay(); }
+      if (k === 'Enter') { handled(); return this.action('insertBar'); }
+      if (k === 'Delete' || k === 'Backspace') { handled(); return this.action('deleteBar'); }
+      if (k === 'ArrowRight') { handled(); const n = Math.min(this.cur.bar + 1, this.bars().length - 1); return this.moveTo(n, 0, e.shiftKey && this.keepAnchor()); }
+      if (k === 'ArrowLeft') { handled(); return this.moveTo(Math.max(0, this.cur.bar - (this.cur.beat === 0 ? 1 : 0)), 0, e.shiftKey && this.keepAnchor()); }
+      return;
+    }
+    if (e.altKey) {
+      const map: Record<string, number> = { '1': 1, '2': 2, '4': 4, '8': 8, '6': 16, '3': 32, '5': 64 };
+      const code = e.code.replace('Digit', '').replace('Numpad', '');
+      if (map[code]) { handled(); return host.setDuration(map[code]); }
+      return;
+    }
+
+    if (k === 'ArrowRight') { handled(); if (e.shiftKey) this.keepAnchor(); return this.step(1, e.shiftKey); }
+    if (k === 'ArrowLeft') { handled(); if (e.shiftKey) this.keepAnchor(); return this.step(-1, e.shiftKey); }
+    if (k === 'ArrowUp') { handled(); this.cur.string = Math.max(1, this.cur.string - 1); this.fretBuf = ''; this.sync.setCursor(this.track, this.cur.bar, this.cur.beat, this.cur.string); return this.drawOverlay(); }
+    if (k === 'ArrowDown') { handled(); this.cur.string = Math.min(this.strings(), this.cur.string + 1); this.fretBuf = ''; this.sync.setCursor(this.track, this.cur.bar, this.cur.beat, this.cur.string); return this.drawOverlay(); }
+    if (k === 'Home') { handled(); return this.moveTo(this.cur.bar, 0, e.shiftKey && this.keepAnchor()); }
+    if (k === 'End') { handled(); return this.moveTo(this.cur.bar, this.bars()[this.cur.bar].length - 1, e.shiftKey && this.keepAnchor()); }
+    if (k === 'Delete' || k === 'Backspace') { handled(); return this.action(e.shiftKey ? 'deleteBeat' : 'deleteNote'); }
+    if (k === 'Insert' || k === 'Enter') { handled(); return this.action('insertBeat'); }
+    if (k === '+' || k === '=') { handled(); return this.nudgeDuration(1); }
+    if (k === '-' || k === '_') { handled(); return this.nudgeDuration(-1); }
+    if (k === '.') { handled(); return host.toggleBeat('dots', 1); }
+
+    if (this.isDrums()) {
+      const row = DRUM_PIECES.findIndex((p) => p.key === k.toLowerCase());
+      if (row >= 0) { handled(); return this.toggleDrum(row); }
+      if (k.toLowerCase() === 'r') { handled(); return host.toggleRest(); }
+      if (k.toLowerCase() === 't') { handled(); return host.toggleBeat('tup', 3); }
+      if (k.toLowerCase() === 'a') { handled(); return host.toggleNote('acc'); }
+      if (k.toLowerCase() === 'g') { handled(); return host.toggleNote('ghost'); }
+      return;
+    }
+
+    if (/^[0-9]$/.test(k)) {
+      handled();
+      clearTimeout(this.fretTimer);
+      const next = this.fretBuf + k;
+      this.fretBuf = next.length > 2 || parseInt(next, 10) > 30 ? k : next;
+      this.enterFret(parseInt(this.fretBuf, 10));
+      this.fretTimer = window.setTimeout(() => { this.fretBuf = ''; this.drawOverlay(); }, 700);
+      return;
+    }
+    const letters: Record<string, () => void> = {
+      l: () => host.toggleNote('tie'), t: () => host.toggleBeat('tup', 3), r: () => host.toggleRest(),
+      a: () => host.toggleNote('acc'), k: () => host.toggleNote('stacc'), g: () => host.toggleNote('ghost'),
+      x: () => host.toggleNote('dead'), p: () => host.toggleNote('pm'), i: () => host.toggleNote('lr'),
+      h: () => host.toggleNote('h'), s: () => host.toggleNote('sl', 'legato'), b: () => host.toggleNote('bend', 'full'),
+      v: () => host.toggleNote('vib'), n: () => host.toggleNote('harm', 'natural'), q: () => host.toggleNote('harm', 'pinch'),
+      y: () => host.toggleBeat('tap'),
+    };
+    const fn = letters[k.toLowerCase()];
+    if (fn) { handled(); fn(); }
+  };
+
+  private keepAnchor() {
+    if (!this.anchor) this.anchor = { bar: this.cur.bar, beat: this.cur.beat };
+    return true;
+  }
+
+  private nudgeDuration(dir: 1 | -1) {
+    const b = this.beat();
+    if (!b) return;
+    const i = DURATIONS.indexOf(b.d);
+    const ni = Math.max(0, Math.min(DURATIONS.length - 1, i + dir));
+    this.host().setDuration(DURATIONS[ni]);
+  }
+
+  // ======================= mouse =======================
+  /** Which bar is under a point (works above and below the staff too) */
+  private barAt(x: number, y: number): number | null {
+    const lookup = this.api?.renderer?.boundsLookup;
+    if (!lookup?.staffSystems.length) return null;
+    let sys = lookup.staffSystems[0], bestD = Infinity;
+    for (const s of lookup.staffSystems) {
+      const r = s.realBounds;
+      const d = y < r.y ? r.y - y : y > r.y + r.h ? y - (r.y + r.h) : 0;
+      if (d < bestD) { bestD = d; sys = s; }
+    }
+    if (!sys.bars.length) return null;
+    for (const mb of sys.bars) { const r = mb.realBounds; if (x >= r.x && x <= r.x + r.w) return mb.index; }
+    return x < sys.bars[0].realBounds.x ? sys.bars[0].index : sys.bars[sys.bars.length - 1].index;
+  }
+
+  private selectBars(a: number, b: number) {
+    const lo = Math.min(a, b), hi = Math.max(a, b);
+    this.anchor = { bar: lo, beat: 0 };
+    this.cur.bar = hi;
+    this.cur.beat = Math.max(0, (this.bars()[hi]?.length ?? 1) - 1);
+    this.fretBuf = '';
+    this.sync.setCursor(this.track, this.cur.bar, this.cur.beat, this.cur.string);
+    this.drawOverlay();
+    this.showBarTools();
+  }
+
+  /** Little toolbar for a bar selection */
+  private barTools: HTMLDivElement | null = null;
+  private showBarTools() {
+    const r = this.selRange();
+    if (!r || !this.selIsWholeBars(r)) { this.barTools?.remove(); this.barTools = null; return; }
+    const n = r[1].bar - r[0].bar + 1;
+    if (!this.barTools) {
+      this.barTools = h('div', { class: 'bar-tools' });
+      this.barTools.addEventListener('mousedown', (e) => e.stopPropagation());
+      this.scoreArea.append(this.barTools);
+    }
+    const t = this.barTools;
+    t.innerHTML = '';
+    const btn = (label: string, title: string, fn: () => void) => h('button', { title, onclick: fn }, label);
+    t.append(h('b', null, `Bars ${r[0].bar + 1}${n > 1 ? `–${r[1].bar + 1}` : ''}`),
+      btn('Copy', 'Ctrl+C', () => this.action('copy')),
+      btn('Cut', 'Ctrl+X', () => this.action('cut')),
+      btn('Paste over', 'Ctrl+V – replaces bars starting here', () => this.action('paste')),
+      btn('Paste as new bars', 'Ctrl+Shift+V – inserts after the selection', () => this.action('pasteBars')),
+      btn('Duplicate', 'Ctrl+D – copies these bars right after, on every track', () => this.action('duplicate')),
+      btn('Delete', 'Ctrl+Del – removes these bars from every track', () => this.action('deleteBar')),
+      btn('Loop', 'Loop these bars', () => { if (!this.loopOn) (this.root.querySelector('.transport .loop-btn') as HTMLButtonElement | null)?.click(); else this.applyLoop(); }));
+    // place it above the first selected bar
+    const lookup = this.api.renderer.boundsLookup;
+    const mb = lookup?.findMasterBarByIndex(r[0].bar);
+    if (mb) { t.style.left = Math.max(8, mb.realBounds.x + 14) + 'px'; t.style.top = Math.max(4, mb.realBounds.y + 10 - 44) + 'px'; }
+  }
+
+  private onScoreMouseDown = (e: MouseEvent) => {
+    if (e.button !== 0) return;
+    const lookup = this.api?.renderer?.boundsLookup;
+    if (!lookup) return;
+    const r = this.atEl.getBoundingClientRect();
+    const x = e.clientX - r.left, y = e.clientY - r.top;
+    const beat = lookup.getBeatAtPos(x, y);
+    const tr = this.store.snap().tracks[this.track];
+    // above or below the tab lines: select whole bars, drag to select more
+    let barMode = !beat;
+    let bb = beat ? lookup.findBeat(beat) : null;
+    if (beat && bb && tr && tr.kind !== 'drums' && beat.voice.bar.staff.track.index === this.track) {
+      const strings = tr.tuning.length, sp = this.lineSpacing();
+      const top = this.stringY(bb, 1, strings), bottom = this.stringY(bb, strings, strings);
+      if (y < top - sp * 0.9 || y > bottom + sp * 0.9) barMode = true;
+    } else if (beat && bb && tr?.kind === 'drums') {
+      const rb = bb.barBounds.realBounds;
+      if (y < rb.y + 6 || y > rb.y + rb.h - 6) barMode = true;
+    }
+    if (barMode) {
+      const b0 = this.barAt(x, y);
+      if (b0 === null) return;
+      if (e.shiftKey && this.anchor) this.selectBars(this.anchor.bar, b0); else this.selectBars(b0, b0);
+      const startBar = e.shiftKey && this.anchor ? this.anchor.bar : b0;
+      const move = (ev: MouseEvent) => {
+        const b2 = this.barAt(ev.clientX - r.left, ev.clientY - r.top);
+        if (b2 !== null) this.selectBars(startBar, b2);
+      };
+      const up = () => { window.removeEventListener('mousemove', move); window.removeEventListener('mouseup', up); };
+      window.addEventListener('mousemove', move);
+      window.addEventListener('mouseup', up);
+      e.preventDefault();
+      return;
+    }
+    if (!beat) return;
+    const ti = beat.voice.bar.staff.track.index;
+    if (ti !== this.track) { this.selectTrack(ti); }
+    const bi = beat.voice.bar.index, k = beat.index;
+    bb = lookup.findBeat(beat);
+    const tr2 = this.store.snap().tracks[this.track];
+    if (bb && tr2 && tr2.kind !== 'drums') {
+      const strings = tr2.tuning.length;
+      let best = 1, bestD = Infinity;
+      for (let s = 1; s <= strings; s++) {
+        const d = Math.abs(this.stringY(bb, s, strings) - y);
+        if (d < bestD) { bestD = d; best = s; }
+      }
+      this.cur.string = best;
+    }
+    if (e.shiftKey) this.keepAnchor(); else this.anchor = { bar: bi, beat: k };
+    this.moveTo(bi, k, true);
+    if (!e.shiftKey) this.anchor = null;
+    if (this.playerReady) {
+      const ab = this.atBeat(this.track, bi, k);
+      if (ab) this.api.tickPosition = ab.absolutePlaybackStart;
+    }
+    const move = (ev: MouseEvent) => {
+      const b2 = lookup.getBeatAtPos(ev.clientX - r.left, ev.clientY - r.top);
+      if (!b2 || b2.voice.bar.staff.track.index !== this.track) return;
+      if (!this.anchor) this.anchor = { bar: bi, beat: k };
+      if (b2.voice.bar.index !== this.cur.bar || b2.index !== this.cur.beat) this.moveTo(b2.voice.bar.index, b2.index, true);
+    };
+    const up = () => { window.removeEventListener('mousemove', move); window.removeEventListener('mouseup', up); if (this.anchor && this.anchor.bar === this.cur.bar && this.anchor.beat === this.cur.beat) { this.anchor = null; this.drawOverlay(); } this.showBarTools(); };
+    window.addEventListener('mousemove', move);
+    window.addEventListener('mouseup', up);
+    if (!this.palette.visible && localStorage.getItem('bts-palette') !== 'off') this.palette.show();
+    this.drawOverlay();
+  };
+
+  private updatePalette() {
+    this.palette.update({ beat: this.beat(), note: this.noteAtCursor() ?? (this.isDrums() ? this.beat()?.notes[0] ?? null : null), master: this.master(), drums: this.isDrums() } as ToolCtx);
+  }
+
+  // ======================= playback =======================
+  async togglePlay() {
+    if (!this.playerReady) return toast('Loading… try again in a second');
+    const playing = this.api.playerState === alphaTab.synth.PlayerState.Playing;
+    if (!playing) {
+      await this.studio?.ctx.resume();
+      if (this.studioDirty) { clearTimeout(this.studioTimer); this.studioReady = this.studioReady.then(() => this.syncStudio()); }
+      await this.studioReady;
+    }
+    this.api.playPause();
+  }
+  private updateTransport() {
+    const playing = this.api?.playerState === alphaTab.synth.PlayerState.Playing;
+    if (this.playBtn) { this.playBtn.textContent = playing ? '❚❚' : '▶'; this.playBtn.title = playing ? 'Pause (Space)' : 'Play (Space)'; }
+  }
+  private applyLoop() {
+    if (!this.api.score) return;
+    const range = this.selRange();
+    if (!this.loopOn) { this.api.isLooping = false; this.api.playbackRange = null; return; }
+    const r = range ?? [{ bar: this.cur.bar, beat: 0 }, { bar: this.cur.bar, beat: (this.bars()[this.cur.bar]?.length ?? 1) - 1 }];
+    const a = this.atBeat(this.track, r[0].bar, r[0].beat);
+    const b = this.atBeat(this.track, r[1].bar, r[1].beat);
+    if (!a || !b) return;
+    this.api.playbackRange = { startTick: a.absolutePlaybackStart, endTick: b.absolutePlaybackStart + b.playbackDuration } as any;
+    this.api.isLooping = true;
+    this.api.tickPosition = a.absolutePlaybackStart;
+  }
+  private mixFor(id: string) {
+    let m = this.mix.get(id);
+    if (!m) { m = { mute: false, solo: false, vol: 1 }; this.mix.set(id, m); }
+    return m;
+  }
+  private applyMixer() {
+    const score = this.api?.score;
+    if (!score) return;
+    const tracks = this.store.snap().tracks;
+    const anySolo = tracks.some((t) => this.mixFor(t.id).solo);
+    tracks.forEach((t) => {
+      const m = this.mixFor(t.id);
+      this.studio?.setMix(t.id, m.mute, m.solo, anySolo, m.vol);
+      this.studio?.setTrackTone(t.id, t.tone);
+    });
+    void score;
+  }
+
+  selectTrack(i: number) {
+    this.track = i;
+    this.anchor = null;
+    this.clampCursor();
+    this.sync.setCursor(this.track, this.cur.bar, this.cur.beat, this.cur.string);
+    this.renderSide();
+    this.scheduleRender(0);
+  }
+
+  // ======================= versions =======================
+  async saveVersion(label: string, auto = false) {
+    const state = this.store.snap();
+    try {
+      const r = await fetch('/api/versions', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ song: this.songId, label, auto, state }) });
+      if (!r.ok) throw new Error();
+      this.lastAutoVersion = Date.now();
+      this.dirtySinceVersion = false;
+      if (!auto) toast('Version saved');
+      if (this.drawerTab === 'versions') void this.renderVersionsTab();
+    } catch { if (!auto) toast('Could not save the version'); }
+  }
+
+  private async previewVersion(id: string) {
+    const r = await fetch(`/api/versions?song=${this.songId}&id=${encodeURIComponent(id)}`);
+    if (!r.ok) return toast('Could not load that version');
+    const v = await r.json();
+    this.preview = v.state as SongSnap;
+    this.root.classList.add('previewing');
+    const banner = $('.preview-banner', this.root)!;
+    banner.innerHTML = '';
+    banner.append(
+      h('span', null, `Previewing version from ${new Date(v.ts).toLocaleString()}${v.label ? ` – "${v.label}"` : ''}`),
+      h('button', { class: 'primary', onclick: async () => {
+        if (!(await confirmBox('Restore this version?', 'The song will be replaced for everyone. You can undo this, and the current state is saved as a version first.', 'Restore'))) return;
+        await this.saveVersion('Before restore', true);
+        const snap = this.preview!;
+        this.exitPreview();
+        this.store.replaceAll(snap);
+        toast('Version restored');
+      } }, 'Restore this version'),
+      h('button', { onclick: () => this.exitPreview() }, 'Back to current'),
+    );
+    this.lastTex = '';
+    this.scheduleRender(0);
+  }
+  private exitPreview() {
+    this.preview = null;
+    this.root.classList.remove('previewing');
+    this.lastTex = '';
+    this.scheduleRender(0);
+  }
+
+  private async rename() {
+    const n = await promptText('Your name (shown to your bandmates)', this.userName);
+    if (!n || !n.trim() || n.trim() === this.userName) return;
+    const r = await fetch('/api/auth/rename', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: n.trim() }) });
+    if (!r.ok) return toast('Could not change your name');
+    const d = await r.json();
+    this.userName = d.user;
+    if (d.token) (await import('./auth-fetch')).setToken(d.token);
+    localStorage.setItem('bts-name', this.userName);
+    this.sync.color = colorFor(this.userName);
+    this.root.style.setProperty('--me', this.sync.color);
+    this.renderPeers(this.sync.peers);
+    toast(`You're now ${this.userName}`);
+  }
+
+  // ======================= UI =======================
+  private setStatus(s: 'online' | 'offline' | 'saving') {
+    if (!this.statusEl) return;
+    this.statusEl.className = 'status ' + s;
+    this.statusEl.textContent = s === 'online' ? 'Saved' : s === 'saving' ? 'Saving…' : 'Offline – will retry';
+  }
+
+  private renderPeers(peers: Presence[]) {
+    this.peersEl.innerHTML = '';
+    this.peersEl.append(h('button', { class: 'avatar me', style: { background: this.sync.color }, title: `You (${this.userName}) – click to change your name`, onclick: () => this.rename() }, initials(this.userName)));
+    for (const p of peers) {
+      const where = `${this.store.snap().tracks[p.track]?.name ?? ''}, bar ${p.bar + 1}`;
+      this.peersEl.append(h('span', { class: 'avatar', style: { background: p.color }, title: `${p.name} – ${where}`, onclick: () => { if (p.track !== this.track) this.selectTrack(p.track); this.moveTo(p.bar, p.beat); } }, initials(p.name)));
+    }
+    this.peersEl.append(h('span', { class: 'who peers-text' }, peers.length ? `${peers.map((p) => p.name).join(', ')} editing with you` : 'Only you here'));
+    this.drawOverlay();
+  }
+
+  private buildUI(): HTMLElement {
+    this.atEl = h('div', { class: 'at' });
+    this.overlay = h('div', { class: 'overlay' });
+    const wrap = h('div', { class: 'at-wrap' }, this.atEl, this.overlay);
+    this.scoreArea = h('div', { class: 'score-area', tabindex: '-1' }, wrap, this.palette.el);
+    wrap.addEventListener('mousedown', this.onScoreMouseDown);
+    this.statusEl = h('span', { class: 'status' });
+    this.peersEl = h('div', { class: 'peers' });
+    this.posEl = h('span', { class: 'pos' }, '0:00 / 0:00');
+    this.titleInput = h('input', { class: 'title-input', value: this.songTitle, title: 'Rename song' });
+    this.titleInput.addEventListener('change', async () => {
+      const t = this.titleInput.value.trim() || 'Untitled';
+      this.store.setMeta('title', t);
+      await fetch('/api/songs', { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id: this.songId, title: t }) });
+    });
+    this.titleInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') this.titleInput.blur(); });
+
+    this.playBtn = h('button', { class: 'play', title: 'Play (Space)', onclick: () => this.togglePlay() }, '▶');
+    const stop = h('button', { title: 'Stop', onclick: () => this.api?.stop() }, '■');
+    const speedVal = h('span', { class: 'val' }, '100%');
+    const speed = h('input', { type: 'range', min: '25', max: '150', step: '5', value: '100', title: 'Playback speed' });
+    speed.addEventListener('input', () => { speedVal.textContent = speed.value + '%'; if (this.api) this.api.playbackSpeed = +speed.value / 100; });
+    const loop = h('button', { class: 'toggle loop-btn', title: 'Loop the selected bars or beats' }, '⟲ Loop');
+    loop.addEventListener('click', () => { this.loopOn = !this.loopOn; loop.classList.toggle('on', this.loopOn); this.applyLoop(); });
+    const metro = h('button', { class: 'toggle', title: 'Metronome' }, '♪ Click');
+    metro.addEventListener('click', () => { const on = !metro.classList.contains('on'); metro.classList.toggle('on', on); this.studio?.setMetronome(on); });
+    const count = h('button', { class: 'toggle', title: 'Count in one bar before playing' }, '1-2-3-4');
+    count.addEventListener('click', () => { const on = !count.classList.contains('on'); count.classList.toggle('on', on); if (this.studio) { this.studio.countIn = on; this.studio.countInBeats = this.store.snap().master[0]?.num ?? 4; } });
+    const palBtn = h('button', { class: 'toggle', title: 'Notation tools' }, '✎ Tools');
+    palBtn.addEventListener('click', () => { if (this.palette.visible) { this.palette.hide(); localStorage.setItem('bts-palette', 'off'); } else { this.palette.show(); localStorage.removeItem('bts-palette'); this.drawOverlay(); } });
+    const zoom = h('select', { title: 'Zoom' }, ...[0.8, 0.9, 1.05, 1.2, 1.4].map((z) => h('option', { value: String(z), selected: z === (window.innerWidth < 640 ? 0.8 : 1.05) }, Math.round(z * 100) + '%')));
+    zoom.addEventListener('change', () => { (this.api.settings.display as any).scale = +zoom.value; this.api.updateSettings(); this.api.render(); });
+
+    this.trackList = h('div', { class: 'tracks' });
+    this.drawer = h('div', { class: 'drawer hidden' });
+
+    const tabs: [string, string][] = [['tone', 'Tone'], ['audio', 'Audio → tab'], ['song', 'Song'], ['versions', 'Versions'], ['keys', 'Shortcuts']];
+    const tabBtns = h('div', { class: 'drawer-tabs' }, ...tabs.map(([id, label]) => h('button', { 'data-tab': id, onclick: () => this.openDrawer(id) }, label)));
+
+    return h('div', { class: 'editor' },
+      h('header', { class: 'top' },
+        h('button', { class: 'ghost back-btn', onclick: () => this.onExit(), title: 'Back to songs' }, '←', h('span', { class: 'back-label' }, ' Songs')),
+        this.titleInput,
+        this.statusEl,
+        h('div', { class: 'spacer' }),
+        this.peersEl,
+        themePicker(),
+        tabBtns,
+      ),
+      h('div', { class: 'transport' },
+        this.playBtn, stop, this.posEl, (this.busyEl = h('span', { class: 'busy' })),
+        h('label', { class: 'speed' }, 'Speed', speed, speedVal),
+        loop, metro, count, palBtn,
+        h('div', { class: 'spacer' }),
+        h('label', null, 'Zoom ', zoom),
+      ),
+      h('div', { class: 'preview-banner' }),
+      h('div', { class: 'main' },
+        h('aside', { class: 'side' }, this.trackList),
+        this.scoreArea,
+        this.drawer,
+      ),
+    );
+  }
+
+  private renderSide() {
+    if (!this.trackList) return;
+    const s = this.store.snap();
+    if (document.activeElement !== this.titleInput && s.title && this.titleInput.value !== s.title) this.titleInput.value = s.title;
+    this.trackList.innerHTML = '';
+    this.trackList.append(h('div', { class: 'side-title' }, 'Tracks'));
+    s.tracks.forEach((t, i) => {
+      const m = this.mixFor(t.id);
+      const vol = h('input', { type: 'range', min: '0', max: '1.5', step: '0.05', value: String(m.vol), title: 'Volume' });
+      vol.addEventListener('input', () => { m.vol = +vol.value; this.applyMixer(); });
+      const mute = h('button', { class: 'mini' + (m.mute ? ' on' : ''), title: 'Mute' }, 'M');
+      mute.addEventListener('click', (e) => { e.stopPropagation(); m.mute = !m.mute; this.applyMixer(); this.renderSide(); });
+      const solo = h('button', { class: 'mini' + (m.solo ? ' on solo' : ''), title: 'Solo' }, 'S');
+      solo.addEventListener('click', (e) => { e.stopPropagation(); m.solo = !m.solo; this.applyMixer(); this.renderSide(); });
+      const icon = t.kind === 'drums' ? '🥁' : t.kind === 'bass' ? '🎸' : '🎸';
+      const sub = t.kind === 'drums' ? 'Drums' : `${tuningName(t.kind, t.tuning)} · ${AMP_PRESETS[t.tone.amp]?.label ?? ''}`;
+      const row = h('div', { class: 'track' + (i === this.track ? ' active' : ''), onclick: () => this.selectTrack(i) },
+        h('div', { class: 'track-head' }, h('span', { class: 'ticon' }, icon), h('div', { class: 'tname' }, h('b', null, t.name), h('small', null, sub)),
+          h('button', { class: 'mini', title: 'Track settings', onclick: (e: Event) => { e.stopPropagation(); this.trackSettings(i); } }, '⚙')),
+        h('div', { class: 'track-mix' }, mute, solo, vol),
+      );
+      this.trackList.append(row);
+    });
+    const add = h('select', { class: 'add-track' },
+      h('option', { value: '' }, '+ Add track…'),
+      h('option', { value: 'guitar' }, 'Guitar (6 string)'), h('option', { value: 'guitar7' }, 'Guitar (7 string)'), h('option', { value: 'guitar8' }, 'Guitar (8 string)'),
+      h('option', { value: 'bass' }, 'Bass (4 string)'), h('option', { value: 'bass5' }, 'Bass (5 string)'), h('option', { value: 'drums' }, 'Drums'));
+    add.addEventListener('change', () => {
+      const v = add.value; add.value = '';
+      if (!v) return;
+      if (v === 'guitar7') this.store.addTrack('guitar', 'Guitar 7', TUNINGS.guitar7[0].strings);
+      else if (v === 'guitar8') this.store.addTrack('guitar', 'Guitar 8', TUNINGS.guitar8[0].strings);
+      else if (v === 'bass5') this.store.addTrack('bass', 'Bass 5', TUNINGS.bass5[0].strings);
+      else this.store.addTrack(v as TrackKind);
+      this.selectTrack(this.store.snap().tracks.length - 1);
+    });
+    const all = h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: this.showAll, onchange: (e: Event) => { this.showAll = (e.target as HTMLInputElement).checked; this.scheduleRender(0); } }), ' Show all tracks');
+    this.trackList.append(add, all);
+    if (this.drawerTab === 'tone') this.renderToneTab();
+    if (this.drawerTab === 'song') this.renderSongTab();
+  }
+
+  private trackSettings(i: number) {
+    const t = this.store.snap().tracks[i];
+    const name = h('input', { value: t.name });
+    const body = h('div', { class: 'form' }, h('label', null, 'Name', name));
+    let tuneSel: HTMLSelectElement | null = null, custom: HTMLInputElement | null = null, capo: HTMLInputElement | null = null;
+    if (t.kind !== 'drums') {
+      const group = TUNINGS[tuningGroup(t.kind, t.tuning.length)] ?? [];
+      tuneSel = h('select', null, ...group.map((g) => h('option', { value: g.strings.join(','), selected: g.strings.join() === t.tuning.join() }, g.name)),
+        h('option', { value: 'custom', selected: !group.some((g) => g.strings.join() === t.tuning.join()) }, 'Custom…'));
+      custom = h('input', { value: t.tuning.slice().reverse().map(midiToName).join(' '), placeholder: 'Low to high, like D2 A2 D3 G3 B3 E4' });
+      tuneSel.addEventListener('change', () => { if (tuneSel!.value !== 'custom') custom!.value = tuneSel!.value.split(',').map(Number).reverse().map(midiToName).join(' '); });
+      capo = h('input', { type: 'number', min: '0', max: '12', value: String(t.capo || 0) });
+      body.append(h('label', null, 'Tuning', tuneSel), h('label', null, 'Strings (low to high)', custom), h('label', null, 'Capo', capo));
+    }
+    modal(`Track settings`, body, [
+      { label: 'Delete track', danger: true, onClick: async () => {
+        if (this.store.snap().tracks.length <= 1) { toast('A song needs at least one track'); return false; }
+        if (!(await confirmBox('Delete this track?', `"${t.name}" and everything in it will be removed for everyone. You can undo.`))) return false;
+        this.store.removeTrack(i); this.selectTrack(Math.max(0, i - 1));
+      } },
+      { label: 'Move up', onClick: () => { this.store.moveTrack(i, -1); this.selectTrack(Math.max(0, i - 1)); } },
+      { label: 'Cancel', onClick: () => {} },
+      { label: 'Save', primary: true, onClick: () => {
+        this.store.t(() => {
+          this.store.setTrack(i, 'name', name.value.trim() || t.name);
+          if (custom && capo) {
+            const notes = custom.value.trim().split(/[\s,]+/).map(nameToMidi);
+            if (notes.some((n) => n === null) || notes.length !== t.tuning.length) { toast(`Enter ${t.tuning.length} notes like D2 A2 D3 G3 B3 E4`); return; }
+            this.store.setTrack(i, 'tuning', (notes as number[]).reverse());
+            this.store.setTrack(i, 'capo', Math.max(0, Math.min(12, parseInt(capo.value, 10) || 0)));
+          }
+        });
+      } },
+    ]);
+  }
+
+  openDrawer(tab: string) {
+    if (this.drawerTab === tab && !this.drawer.classList.contains('hidden')) {
+      this.drawer.classList.add('hidden'); this.drawerTab = '';
+    } else {
+      this.drawerTab = tab;
+      this.drawer.classList.remove('hidden');
+      if (tab === 'tone') this.renderToneTab();
+      if (tab === 'audio') void this.renderAudioTab();
+      if (tab === 'song') this.renderSongTab();
+      if (tab === 'versions') void this.renderVersionsTab();
+      if (tab === 'keys') this.renderKeysTab();
+    }
+    this.root.querySelectorAll('.drawer-tabs button').forEach((b) => b.classList.toggle('on', (b as HTMLElement).dataset.tab === this.drawerTab));
+  }
+
+  private drawerHead(title: string) {
+    return h('div', { class: 'drawer-head' }, h('h3', null, title), h('button', { class: 'mini', onclick: () => this.openDrawer(this.drawerTab) }, '✕'));
+  }
+
+  private renderToneTab() {
+    const song = this.store.snap();
+    const t = song.tracks[this.track];
+    this.drawer.innerHTML = '';
+    this.drawer.append(this.drawerHead('Tone studio'));
+    if (!t) return;
+    // genre presets for the whole band
+    this.drawer.append(h('div', { class: 'section-label' }, 'Genre presets (whole band)'),
+      h('div', { class: 'genre-row' }, ...GENRES.map((g) => h('button', { class: 'genre', title: g.note, onclick: () => this.applyGenre(g.id) }, g.label))));
+
+    const setTone = (patch: Partial<ToneData>, live = true) => {
+      const cur = this.store.snap().tracks[this.track].tone;
+      const next = { ...cur, ...patch, fx: { ...(cur.fx ?? {}), ...(patch.fx ?? {}) } } as ToneData;
+      if (live) this.studio?.setTrackTone(t.id, next);
+      return next;
+    };
+    const save = (patch: Partial<ToneData>) => this.store.setTrack(this.track, 'tone', setTone(patch));
+    const knob = (label: string, value: number, min: number, max: number, step: number, fmt: (v: number) => string, onLive: (v: number) => Partial<ToneData>) => {
+      const val = h('span', { class: 'val' }, fmt(value));
+      const inp = h('input', { type: 'range', min: String(min), max: String(max), step: String(step), value: String(value) });
+      inp.addEventListener('input', () => { val.textContent = fmt(+inp.value); setTone(onLive(+inp.value)); });
+      inp.addEventListener('change', () => save(onLive(+inp.value)));
+      return h('label', { class: 'knob' }, h('span', null, label), inp, val);
+    };
+    const db = (v: number) => `${v > 0 ? '+' : ''}${v} dB`;
+    const pct = (v: number) => `${Math.round(v * 100)}%`;
+    const hz = (v: number) => (v >= 1000 ? `${(v / 1000).toFixed(1)}k` : `${v}`);
+    const fx = t.tone.fx ?? {};
+
+    if (t.kind === 'drums') {
+      const kit = t.tone.kit ?? 'punchy';
+      this.drawer.append(h('div', { class: 'section-label' }, `Drum kit for "${t.name}"`),
+        h('div', { class: 'amp-list' }, ...Object.entries(KITS).map(([id, k]) => h('button', { class: 'amp' + (kit === id ? ' on' : ''), onclick: () => save({ kit: id }) }, h('b', null, k.label), h('small', null, k.note)))),
+        knob('Humanize', t.tone.human ?? 0.5, 0, 1, 0.05, pct, (v) => ({ human: v })),
+        knob('Level', t.tone.level ?? 0, -12, 6, 1, db, (v) => ({ level: v })),
+        h('p', { class: 'hint' }, 'Each kit is mixed like a record: separate kick, snare, toms and cymbals, plus room mics. Humanize adds small timing and velocity changes and a natural hi-hat feel. Kit and humanize changes re-record the drums.'));
+    } else {
+      const ids = (Object.keys(AMPS) as ToneData['amp'][]).filter((a) => AMPS[a].kinds.includes(t.kind));
+      this.drawer.append(h('div', { class: 'section-label' }, `Amp for "${t.name}"`),
+        h('div', { class: 'amp-list' }, ...ids.map((a) => h('button', { class: 'amp' + (t.tone.amp === a ? ' on' : ''), onclick: () => save({ amp: a }) }, h('b', null, AMPS[a].label), h('small', null, AMPS[a].note)))));
+      if (t.kind === 'guitar') {
+        const dbl = h('input', { type: 'checkbox', checked: this.studio?.isDouble(t) ?? false });
+        dbl.addEventListener('change', () => save({ double: dbl.checked }));
+        this.drawer.append(h('label', { class: 'check' }, dbl, ' Double-track (two takes, left and right)'));
+
+      }
+      this.drawer.append(
+        knob('Amp gain', t.tone.gain ?? 0, -12, 12, 1, db, (v) => ({ gain: v })),
+        knob('Humanize', t.tone.human ?? 0.5, 0, 1, 0.05, pct, (v) => ({ human: v })),
+        knob('Level', t.tone.level ?? 0, -12, 6, 1, db, (v) => ({ level: v })),
+        h('div', { class: 'section-label' }, 'Pedals'),
+        knob('Compressor', fx.comp ?? 0, 0, 1, 0.05, (v) => (v ? pct(v) : 'off'), (v) => ({ fx: { comp: v } })),
+        knob('Boost', fx.boost ?? 0, 0, 12, 1, (v) => (v ? db(v) : 'off'), (v) => ({ fx: { boost: v } })),
+        knob('Chorus', fx.chorus ?? 0, 0, 0.8, 0.05, (v) => (v ? pct(v) : 'off'), (v) => ({ fx: { chorus: v } })),
+        knob('Delay', fx.delay ?? 0, 0, 0.8, 0.05, (v) => (v ? pct(v) : 'off'), (v) => ({ fx: { delay: v } })),
+        knob('Repeats', fx.delayFb ?? 0.35, 0, 0.85, 0.05, pct, (v) => ({ fx: { delayFb: v } })),
+      );
+      const div = h('select', null, ...[['16', '1/16'], ['8', '1/8'], ['8d', 'Dotted 1/8'], ['4', '1/4'], ['4d', 'Dotted 1/4']].map(([v, l]) => h('option', { value: v, selected: (fx.delayDiv ?? '8d') === v }, l)));
+      div.addEventListener('change', () => save({ fx: { delayDiv: div.value as any } }));
+      this.drawer.append(h('label', { class: 'knob' }, h('span', null, 'Delay time'), div, h('span')),
+        knob('Reverb', fx.reverb ?? AMPS[t.tone.amp]?.reverb ?? 0.1, 0, 1, 0.05, pct, (v) => ({ fx: { reverb: v } })),
+        h('div', { class: 'section-label' }, 'EQ'),
+        knob('Low cut', fx.lowCut ?? (t.kind === 'bass' ? 30 : 70), 20, 200, 5, hz, (v) => ({ fx: { lowCut: v } })),
+        knob('Mids', fx.mid ?? 0, -9, 9, 1, db, (v) => ({ fx: { mid: v } })),
+        knob('High cut', fx.highCut ?? (t.kind === 'bass' ? 6000 : 10000), 3000, 16000, 250, hz, (v) => ({ fx: { highCut: v } })),
+        h('p', { class: 'hint' }, 'Real amp captures (Neural Amp Modeler) and speaker cabinet recordings, built into the app so the whole band hears the same tone. Saved with the song.'));
+    }
+    const m = this.studio?.getMaster();
+    if (!m) return;
+    const mk = (key: keyof MasterSettings, label: string, min: number, max: number, step: number) => {
+      const val = h('span', { class: 'val' }, String(m[key]));
+      const inp = h('input', { type: 'range', min: String(min), max: String(max), step: String(step), value: String(m[key]) });
+      inp.addEventListener('input', () => { val.textContent = inp.value; this.studio?.setMaster({ [key]: +inp.value } as any); });
+      inp.addEventListener('change', () => this.store.setMeta('mix', this.studio?.getMaster()));
+      return h('label', { class: 'knob' }, h('span', null, label), inp, val);
+    };
+    const out = h('pre', { class: 'tab-preview hidden' });
+    this.drawer.append(h('div', { class: 'section-label' }, 'Troubleshooting'),
+      h('button', { onclick: () => {
+        out.classList.remove('hidden');
+        let c: ReturnType<StudioEngine['check']> | undefined;
+        try { c = this.studio?.check(); } catch (e) { out.textContent = 'Sound check failed: ' + ((e as Error)?.message || e); out.scrollIntoView({ block: 'nearest' }); return; }
+        out.scrollIntoView({ block: 'nearest' });
+        out.textContent = c ? [`Audio: ${c.ctx} @ ${c.rate} Hz · output level ${c.master}`, ...c.tracks.map((t) => `${t.id} (${t.kind}, ${t.amp}): ${t.playing ? 'playing' : 'paused'} at ${t.t}s · in ${t.dry} → amp ${t.wet}${t.bypassed ? ' (amp bypassed)' : ''}`), ...(c.errors.length ? ['Errors:', ...c.errors] : ['No errors'])].join('\n') : 'Not started yet. Press Play first.';
+      } }, '🔊 Sound check (press while playing)'), out);
+    this.drawer.append(
+      h('div', { class: 'section-label' }, 'Band mix'),
+      mk('bass', 'Bass', -12, 12, 1), mk('mid', 'Mid', -12, 12, 1), mk('treble', 'Treble', -12, 12, 1),
+      mk('reverb', 'Room', 0, 1.5, 0.05), mk('volume', 'Master', 0, 1.5, 0.05),
+      h('p', { class: 'hint' }, 'A limiter on the output keeps the mix from clipping.'),
+    );
+  }
+
+  private applyGenre(id: string) {
+    const g = GENRES.find((x) => x.id === id);
+    if (!g) return;
+    this.store.t(() => {
+      this.store.snap().tracks.forEach((t, i) => {
+        const base = t.kind === 'drums' ? g.drums : t.kind === 'bass' ? g.bass : g.guitar;
+        this.store.setTrack(i, 'tone', { ...base, fx: { ...(base.fx ?? {}) } });
+      });
+    });
+    this.studio?.setMaster(g.master);
+    this.store.setMeta('mix', this.studio?.getMaster());
+    toast(`${g.label} tone set for the whole band`);
+    this.renderToneTab();
+  }
+
+  private renderSongTab() {
+    const s = this.store.snap();
+    this.drawer.innerHTML = '';
+    const tempo = h('input', { type: 'number', min: '20', max: '400', value: String(s.tempo) });
+    tempo.addEventListener('change', () => this.store.setMeta('tempo', Math.max(20, Math.min(400, parseInt(tempo.value, 10) || 120))));
+    const notes = h('textarea', { rows: '6', placeholder: 'Lyrics, key, ideas, who plays what…' }, s.notes);
+    notes.addEventListener('change', () => this.store.setMeta('notes', notes.value));
+    this.drawer.append(this.drawerHead('Song'),
+      h('label', null, 'Tempo (BPM)', tempo),
+      h('label', null, 'Notes', notes),
+      h('div', { class: 'section-label' }, 'Export'),
+      h('div', { class: 'btn-col' },
+        h('button', { onclick: (e: Event) => this.exportWav(e.currentTarget as HTMLButtonElement) }, 'Download audio (.wav)'),
+        h('button', { onclick: () => this.exportGp() }, 'Download Guitar Pro file (.gp)'),
+        h('button', { onclick: () => this.api.downloadMidi() }, 'Download MIDI'),
+        h('button', { onclick: () => this.api.print() }, 'Print / save as PDF'),
+      ),
+      h('p', { class: 'hint' }, `${s.master.length} bars · ${s.tracks.length} track${s.tracks.length > 1 ? 's' : ''}`),
+    );
+  }
+
+  /** Record the full mix as it sounds in the app (tones, effects, mixer) and download it as a WAV */
+  private async exportWav(btn: HTMLButtonElement) {
+    if (!this.studio || btn.disabled) return;
+    const label = btn.textContent;
+    btn.disabled = true;
+    try {
+      if (this.api.playerState === alphaTab.synth.PlayerState.Playing) this.api.pause();
+      btn.textContent = 'Getting the audio ready…';
+      if (this.studioDirty) { clearTimeout(this.studioTimer); this.studioReady = this.studioReady.then(() => this.syncStudio()); }
+      await this.studioReady;
+      const fmt = (t: number) => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}`;
+      const blob = await this.studio.recordMix((sec, total) => { btn.textContent = `Recording the mix… ${fmt(sec)} / ${fmt(total)} (plays silently once)`; });
+      const a = h('a', { href: URL.createObjectURL(blob), download: (this.store.snap().title || 'song').replace(/[^\w\- ]+/g, '') + '.wav' });
+      document.body.append(a); a.click(); a.remove();
+      toast('Audio downloaded');
+    } catch (e) {
+      console.error(e);
+      toast("Couldn't record the audio. Try again.");
+    } finally {
+      btn.disabled = false;
+      btn.textContent = label;
+    }
+  }
+
+  private exportGp() {
+    const score = this.api.score;
+    if (!score) return;
+    const data = new alphaTab.exporter.Gp7Exporter().export(score, this.api.settings);
+    const blob = new Blob([data as any], { type: 'application/octet-stream' });
+    const a = h('a', { href: URL.createObjectURL(blob), download: (this.store.snap().title || 'song').replace(/[^\w\- ]+/g, '') + '.gp' });
+    document.body.append(a); a.click(); a.remove();
+  }
+
+  private async renderVersionsTab() {
+    this.drawer.innerHTML = '';
+    const label = h('input', { placeholder: 'Label, like "before new chorus"' });
+    this.drawer.append(this.drawerHead('Versions'),
+      h('div', { class: 'row' }, label, h('button', { class: 'primary', onclick: () => this.saveVersion(label.value.trim() || 'Saved version') }, 'Save version')),
+      h('p', { class: 'hint' }, 'A version is also saved automatically every 10 minutes while someone is editing.'));
+    const list = h('div', { class: 'versions' }, 'Loading…');
+    this.drawer.append(list);
+    try {
+      const r = await fetch(`/api/versions?song=${this.songId}`);
+      const d = await r.json();
+      list.innerHTML = '';
+      if (!d.versions?.length) list.append(h('p', { class: 'hint' }, 'No versions yet.'));
+      for (const v of d.versions ?? []) {
+        list.append(h('div', { class: 'version' },
+          h('div', null, h('b', null, v.label || (v.auto ? 'Auto-save' : 'Version')), h('small', null, `${new Date(v.ts).toLocaleString()} · ${v.by ?? ''}`)),
+          h('button', { onclick: () => this.previewVersion(v.id) }, 'Preview')));
+      }
+    } catch { list.textContent = 'Could not load versions.'; }
+  }
+
+  private renderKeysTab() {
+    const rows: [string, string][] = [
+      ['0–9', 'Type a fret on the selected string (two digits for 10+)'],
+      ['← → / ↑ ↓', 'Move between beats / strings'],
+      ['Shift + ← → or drag', 'Select beats (select whole bars to copy bars)'],
+      ['Ctrl + ← →', 'Jump to next / previous bar'],
+      ['Ctrl + A', 'Select everything in this track'],
+      ['Ctrl + C / X / V', 'Copy / cut / paste (works across tracks and songs)'],
+      ['Ctrl + Shift + V', 'Paste as new bars'],
+      ['Ctrl + D', 'Duplicate selection (bars are duplicated on all tracks)'],
+      ['Ctrl + Z / Ctrl + Shift + Z', 'Undo / redo your own edits'],
+      ['Enter or Insert', 'Insert a beat after the cursor'],
+      ['Ctrl + Enter', 'Insert a bar after this one'],
+      ['Del / Shift + Del / Ctrl + Del', 'Delete note / beat / bar'],
+      ['+ / −', 'Shorter / longer note value'],
+      ['Alt + 1 2 4 8 6 3 5', 'Whole, half, quarter, 8th, 16th, 32nd, 64th'],
+      ['.  T  R  L', 'Dotted, triplet, rest, tie'],
+      ['H  S  B  V', 'Hammer-on/pull-off, slide, bend, vibrato'],
+      ['P  I  X  G', 'Palm mute, let ring, dead note, ghost note'],
+      ['A  K  N  Q  Y', 'Accent, staccato, natural harmonic, pinch harmonic, tap'],
+      ['Drums: K S H O C R P 1 2 3', 'Kick, snare, hi-hat closed/open, crash, ride, pedal hat, toms'],
+      ['Space', 'Play / pause'],
+      ['Esc', 'Clear selection, close tools'],
+      ['?', 'This list'],
+    ];
+    this.drawer.innerHTML = '';
+    this.drawer.append(this.drawerHead('Keyboard shortcuts'), h('table', { class: 'keys' }, ...rows.map(([a, b]) => h('tr', null, h('td', null, h('kbd', null, a)), h('td', null, b)))));
+  }
+
+  private async renderAudioTab() {
+    this.drawer.innerHTML = '';
+    this.drawer.append(this.drawerHead('Audio → tab'));
+    const { buildAudioPanel } = await import('./audio2tab');
+    this.drawer.append(buildAudioPanel({
+      tempo: () => this.master()?.tempo ?? this.store.snap().tempo,
+      track: () => this.tr(),
+      insert: (bars, asNew) => this.insertTranscribed(bars, asNew),
+      playPreview: () => {},
+      setTuning: (strings) => { this.store.setTrack(this.track, 'tuning', strings); },
+    }));
+  }
+
+  private insertTranscribed(bars: BeatData[][], asNew: boolean) {
+    if (!bars.length) return;
+    const mb = this.master() ?? { num: 4, den: 4 };
+    if (asNew) {
+      const at = this.cur.bar + 1;
+      this.store.insertBars(at, bars.map(() => ({ num: mb.num, den: mb.den })), this.store.snap().tracks.map((_, ti) => (ti === this.track ? bars : undefined)));
+      this.moveTo(at, 0);
+    } else {
+      this.store.t(() => {
+        const s = this.store.snap();
+        const need = this.cur.bar + bars.length - s.master.length;
+        if (need > 0) this.store.insertBars(s.master.length, Array.from({ length: need }, () => ({ num: mb.num, den: mb.den })));
+        bars.forEach((b, i) => this.store.setBar(this.track, this.cur.bar + i, b));
+      });
+    }
+    toast(`Added ${bars.length} bar${bars.length > 1 ? 's' : ''} from audio`);
+  }
+}
+
+function initials(n: string) { return n.split(/\s+/).map((p) => p[0]).join('').slice(0, 2).toUpperCase(); }
+function fmtTime(ms: number) { const s = Math.floor(ms / 1000); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; }

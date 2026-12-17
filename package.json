@@ -1,0 +1,30 @@
+{
+  "name": "band-tab-studio",
+  "version": "1.0.0",
+  "description": "Band Tab Studio: private real-time tab editor for the band",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "typecheck": "tsc"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "dependencies": {
+    "@coderline/alphatab": "^1.9.0",
+    "@netlify/blobs": "^11.1.13",
+    "@spotify/basic-pitch": "^1.0.1",
+    "@tensorflow/tfjs": "^4.22.0",
+    "neural-amp-modeler-wasm": "^4.1.0",
+    "yjs": "^13.6.33"
+  },
+  "devDependencies": {
+    "@coderline/alphatab-vite": "^1.9.0",
+    "@netlify/functions": "^7.0.0",
+    "@types/node": "^26.6.12",
+    "typescript": "^5.9.3",
+    "vite": "^8.4.4"
+  },
+  "private": true,
+  "type": "module"
+}

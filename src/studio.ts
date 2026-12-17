@@ -1,0 +1,1014 @@
+import { exclusive } from './renderlock';
+// Studio tone engine.
+// Guitar and bass are rendered from the tab as clean "DI" takes (with human picking
+// dynamics, and a second take for double-tracking), then played through real amp
+// captures (Neural Amp Modeler), speaker cabinet recordings and pedals. Drums come from
+// the drum engine (drums.ts). alphaTab follows our playback for the cursor.
+import * as alphaTab from '@coderline/alphatab';
+import { NamEngine, NamNode, IrNode, fetchModel, fetchIr } from 'neural-amp-modeler-wasm';
+import type { ToneData, TrackKind, Fx } from './model';
+import { renderDrums, KITS } from './drums';
+import { getCached, putCached, hashKey } from './audiocache';
+
+export interface AmpDef {
+  /** fixed EQ after the cab that voices the amp like a mic'd real cab: [type, Hz, dB, Q] */
+  voice?: [BiquadFilterType, number, number, number][];
+  /** EQ before the amp, like a boost pedal's mid hump */
+  preVoice?: [BiquadFilterType, number, number, number][];
+  label: string;
+  kinds: TrackKind[];
+  program: number;
+  model?: string;
+  ir?: string;
+  gain: number;
+  hp?: number;
+  reverb: number;
+  double: boolean;
+  note: string;
+}
+
+
+/**
+ * Re-time a take note by note: each note is moved by its own small offset (around 11 ms late, give or take
+ * 5 ms), with short crossfades at the joins. Notes keep their sound, only their timing loosens up.
+ */
+function humanizeTake(x: Float32Array, sr: number, onsets: number[], seed: number, base = 0.012, spread = 0.008): Float32Array {
+  const fade = Math.round(0.003 * sr);
+  let st = seed * 2654435761 >>> 0;
+  const rnd = () => { st = (st * 1664525 + 1013904223) >>> 0; return st / 4294967296; };
+  const out = new Float32Array(x.length + Math.round((base + spread) * sr) + fade);
+  const cuts = [0, ...onsets.map((t) => Math.round(t * sr)).filter((c) => c > 0 && c < x.length), x.length];
+  for (let i = 0; i < cuts.length - 1; i++) {
+    const a = Math.max(0, cuts[i] - fade), b = Math.min(x.length, cuts[i + 1] + fade);
+    const shift = Math.round((base + (rnd() * 2 - 1) * spread) * sr);
+    for (let k = a; k < b; k++) {
+      let g = 1;
+      if (i > 0 && k < cuts[i] + fade) g = (k - a) / (2 * fade);
+      if (i < cuts.length - 2 && k > cuts[i + 1] - fade) g = Math.min(g, (b - k) / (2 * fade));
+      const o = k + shift;
+      if (o >= 0 && o < out.length) out[o] += g * x[k];
+    }
+  }
+  return out;
+}
+
+/** Note start times (seconds) on one MIDI channel of a score */
+function noteOnTimes(score: alphaTab.model.Score, settings: alphaTab.Settings, ch: number): number[] {
+  return noteOns(score, settings, ch).map((o) => o.t);
+}
+/** Note starts with how many notes sound together (1 = single note, 2+ = chord) */
+function noteOns(score: alphaTab.model.Score, settings: alphaTab.Settings, ch: number): { t: number; n: number }[] {
+  const mf = new alphaTab.midi.MidiFile();
+  const gen = new alphaTab.midi.MidiFileGenerator(score, settings, new alphaTab.midi.AlphaSynthMidiFileHandler(mf));
+  gen.generate();
+  const events = [...mf.events].sort((a, b) => a.tick - b.tick);
+  const div = mf.division || 960;
+  let tempoUs = 500000, lastTick = 0, time = 0;
+  const out: { t: number; n: number }[] = [];
+  for (const e of events) {
+    time += ((e.tick - lastTick) / div) * (tempoUs / 1e6);
+    lastTick = e.tick;
+    if (e instanceof alphaTab.midi.TempoChangeEvent) tempoUs = e.microSecondsPerQuarterNote;
+    else if (e instanceof alphaTab.midi.NoteOnEvent && (e as any).channel === ch && (e as any).noteVelocity > 0) {
+      if (!out.length || time - out[out.length - 1].t > 0.005) out.push({ t: time, n: 1 });
+      else out[out.length - 1].n++;
+    }
+  }
+  return out;
+}
+
+/** palm-mute feel, measured against real palm-muted chugs: highs close down fast after the pick, the level eases off */
+/**
+ * Palm-mute styles. 'tight' matches Songsterr (measured on the same song): a palm-muted note keeps nearly the
+ * same tone as an open one and holds its level, while open notes ring and ease off ~5 dB. 'dark' is the
+ * darkening, fading chug measured from a real recording.
+ */
+const PM_STYLES = {
+  tight: { pre: { tauF: 0.02, fLow: 20000, fHigh: 20000, tauA: 1, floor: 1, gain: 1, rise: 0.005 },
+           post: { start: 20000, end: 20000, tau: 0.03, gainEnd: 1, gainDelay: 0.02, gainTau: 0.06, lead: 0.01, boost: 0.72, single: 1.22 } },
+  dark: { pre: { tauF: 0.02, fLow: 300, fHigh: 3500, tauA: 0.12, floor: 0.1, gain: 1, rise: 0.005 },
+          post: { start: 5200, end: 550, tau: 0.03, gainEnd: 0.45, gainDelay: 0.025, gainTau: 0.08, lead: 0.01, boost: (globalThis as any).__pmBoost ?? 0.8, single: (globalThis as any).__pmSingle ?? 1.7 } },
+};
+/** open notes ease off like a real ringing chord (Songsterr's drop about 5 dB in the first 80 ms) */
+const OPEN = { end: 0.56, delay: 0.04, tau: 0.025, ...((globalThis as any).__open ?? {}) };
+// the band always wants the darker chug
+const pmStyleOf = (_tone?: ToneData) => PM_STYLES.dark;
+/** repeatable 0..1 random per note, so each pick differs a little but renders the same every time */
+const noteRand = (i: number, salt: number) => { let x = (i * 374761393 + salt * 668265263) >>> 0; x = (x ^ (x >>> 13)) * 1274126177 >>> 0; return ((x ^ (x >>> 16)) >>> 0) / 4294967296; };
+/** after-the-amp palm mute: filter opens at start Hz and closes toward end Hz; level eases to gainEnd */
+
+/** Interleaved stereo: a filter that starts bright at the pick and closes quickly, plus a gentle level decay */
+function shapePalmMute(x: Float32Array, sr: number, starts: number[], PM: typeof PM_STYLES.tight.pre) {
+  let yL = 0, yR = 0, y2L = 0, y2R = 0, si = 0, last = -1, idx = -1;
+  // per-pick variation: no two picks hit exactly the same way (a fixed attack sounds like a machine gun)
+  let rise = PM.rise, hit = 1, fHigh = PM.fHigh, tauF = PM.tauF;
+  const frames = x.length / 2;
+  for (let i = 0; i < frames; i++) {
+    const t = i / sr;
+    while (si < starts.length && starts[si] <= t) {
+      last = starts[si]; idx = si; si++;
+      rise = PM.rise * (0.5 + 0.9 * noteRand(idx, 1));
+      hit = 0.89 + 0.23 * noteRand(idx, 2);
+      fHigh = PM.fHigh * (0.8 + 0.35 * noteRand(idx, 3));
+      tauF = PM.tauF * (0.8 + 0.45 * noteRand(idx, 4));
+    }
+    const dt = last < 0 ? 1 : t - last;
+    const fc = PM.fLow + (fHigh - PM.fLow) * Math.exp(-dt / tauF);
+    const a = Math.exp((-2 * Math.PI * fc) / sr);
+    // the synth starts each note as a hard step from silence, which the distortion turns into a scratchy click;
+    // a real pick rises over a couple of milliseconds, so ease each note in
+    const r = dt < rise ? 0.5 - 0.5 * Math.cos((Math.PI * dt) / rise) : 1;
+    const env = hit * r * (dt < 0.003 ? 1 : Math.max(PM.floor, Math.exp(-(dt - 0.003) / PM.tauA)));
+    // two one-pole stages = a 12 dB/oct sweep, like the palm soaking up the string's overtones
+    yL = (1 - a) * x[2 * i] + a * yL; y2L = (1 - a) * yL + a * y2L;
+    yR = (1 - a) * x[2 * i + 1] + a * yR; y2R = (1 - a) * yR + a * y2R;
+    x[2 * i] = env * y2L;
+    x[2 * i + 1] = env * y2R;
+  }
+}
+const concat = (parts: Float32Array[]) => { let n = 0; for (const p of parts) n += p.length; const out = new Float32Array(n); let o = 0; for (const p of parts) { out.set(p, o); o += p.length; } return out; };
+
+export const AMPS: Record<ToneData['amp'], AmpDef> = {
+  clean: { label: 'Clean (Fender Deluxe)', kinds: ['guitar'], program: 27, model: 'deluxe-a2.nam', ir: 'celestion.wav', gain: 0, reverb: 0.22, double: false, note: 'Sparkly American clean' },
+  jcclean: { label: 'Clean (Roland JC-120)', kinds: ['guitar'], program: 27, model: 'jc.nam', ir: 'celestion.wav', gain: 0, reverb: 0.2, double: false, note: 'Glassy, the Midwest emo twinkle amp' },
+  crunch: { label: 'Crunch (Marshall JCM800)', kinds: ['guitar'], program: 27, model: 'jcm.nam', ir: 'celestion.wav', gain: 3, hp: 70, reverb: 0.12, double: true, note: 'Emo, punk, hardcore' },
+  highgain: { label: 'Distortion (EVH 5153, boosted)', kinds: ['guitar'], program: 27, model: '5153.nam', ir: 'mesa.wav', gain: 4, hp: 110, reverb: 0.06, double: true, note: 'Djent, metalcore, nu metal',
+    // voiced against a real mic'd distorted guitar: tighter low mids, more 500-800 Hz punch, less fizz
+    preVoice: [['peaking', 720, 4, 0.9]],
+    // then matched to Songsterr's distorted guitar (same song, same notes): steep cuts below ~95 Hz and above
+    // ~5.8 kHz like a mixed rhythm guitar, more body at 180 Hz and bite at 2-4 kHz, less 650 Hz box
+    voice: [['peaking', 210, -7.5, 1.0], ['peaking', 520, 2, 1.2], ['peaking', 650, 1.5, 0.9], ['peaking', 2600, -6, 0.7], ['lowpass', 5600, 0, 0.7], ['lowpass', 7500, 0, 0.6],
+      ['highpass', 95, 0, 0.7], ['highpass', 95, 0, 0.7], ['lowpass', 5800, 0, 0.7], ['lowpass', 5800, 0, 0.7],
+      ['peaking', 180, 12.0, 1.53], ['peaking', 450, 12.0, 0.4], ['peaking', 650, -7.2, 1.02], ['peaking', 1600, 3.2, 0.4], ['peaking', 2800, 12.0, 0.4], ['peaking', 3600, 12.0, 0.72],
+      ['peaking', 85, -8.0, 1.4], ['peaking', 200, 6.2, 1.4], ['peaking', 420, -5.8, 0.85], ['peaking', 1500, -3.3, 1.4], ['peaking', 3200, -3.8, 1.16], ['peaking', 6200, -7.6, 1.4],
+      ['peaking', 3000, -3, 0.6], ['peaking', 6000, -4, 1.4], ['peaking', 400, -3, 1.2], ['peaking', 2000, -1.5, 1.2],
+      ['lowshelf', 20000, (globalThis as any).__trim ?? -6, 0.7]] }, // last one: level trim so the boosts keep headroom
+  acoustic: { label: 'Acoustic', kinds: ['guitar'], program: 25, gain: 0, reverb: 0.2, double: false, note: 'Steel-string acoustic' },
+  bassclean: { label: 'Bass DI + Ampeg 8x10', kinds: ['bass'], program: 33, ir: 'ampeg.wav', gain: 0, reverb: 0, double: false, note: 'Round clean bass' },
+  bassdrive: { label: 'Bass driven (Ampeg)', kinds: ['bass'], program: 34, model: 'ampeg.nam', ir: 'ampeg.wav', gain: -6, hp: 35, reverb: 0, double: false, note: 'Gritty picked bass' },
+};
+
+export interface MasterSettings { bass: number; mid: number; treble: number; reverb: number; volume: number }
+export const DEFAULT_MASTER: MasterSettings = { bass: 0, mid: 0, treble: 0, reverb: 0.5, volume: 0.6 }; // headroom so the limiter only catches peaks
+
+export interface GenrePreset {
+  id: string; label: string; note: string;
+  guitar: ToneData; bass: ToneData; drums: ToneData; master: Partial<MasterSettings>;
+}
+export const GENRES: GenrePreset[] = [
+  { id: 'mwemo', label: 'Midwest emo', note: 'Twinkly JC clean, chorus and dotted-8th delay, roomy kit',
+    guitar: { amp: 'jcclean', gain: 0, level: 0, double: false, human: 0.6, fx: { comp: 0.5, chorus: 0.25, delay: 0.18, delayFb: 0.35, delayDiv: '8d', reverb: 0.3, lowCut: 90, highCut: 9000 } },
+    bass: { amp: 'bassclean', fx: { comp: 0.5 } }, drums: { amp: 'clean', kit: 'garage', human: 0.7 }, master: { reverb: 0.6 } },
+  { id: 'emo', label: 'Emo', note: 'Crunchy Marshall, double-tracked, punchy kit',
+    guitar: { amp: 'crunch', gain: 2, double: true, human: 0.5, fx: { boost: 4, reverb: 0.12, lowCut: 80, highCut: 8500 } },
+    bass: { amp: 'bassdrive', gain: -4, fx: { comp: 0.6 } }, drums: { amp: 'clean', kit: 'punchy', human: 0.55 }, master: { reverb: 0.4 } },
+  { id: 'hardcore', label: 'Hardcore', note: 'Raw Marshall push, big smashed room drums',
+    guitar: { amp: 'crunch', gain: 6, double: true, human: 0.6, fx: { boost: 6, reverb: 0.08, lowCut: 90, mid: 2, highCut: 8000 } },
+    bass: { amp: 'bassdrive', gain: 0, fx: { comp: 0.5 } }, drums: { amp: 'clean', kit: 'hardcore', human: 0.65 }, master: { reverb: 0.35 } },
+  { id: 'djent', label: 'Djent', note: 'Boosted 5153, tight low end, gated clicky kit',
+    guitar: { amp: 'highgain', gain: 2, double: true, human: 0.35, fx: { boost: 8, comp: 0.3, lowCut: 120, mid: 1, highCut: 9500, reverb: 0.05 } },
+    bass: { amp: 'bassdrive', gain: 2, fx: { comp: 0.8 } }, drums: { amp: 'clean', kit: 'djent', human: 0.3 }, master: { reverb: 0.2 } },
+  { id: 'numetal', label: 'Nu metal', note: 'Scooped high gain, huge kit and low end',
+    guitar: { amp: 'highgain', gain: 0, double: true, human: 0.45, fx: { boost: 3, lowCut: 80, mid: -5, highCut: 8000, reverb: 0.08 } },
+    bass: { amp: 'bassdrive', gain: 0, fx: { comp: 0.7 } }, drums: { amp: 'clean', kit: 'numetal', human: 0.45 }, master: { bass: 2, reverb: 0.3 } },
+];
+
+const SOUND_FILES = ['p024', 'p026', 'p027', 'p028', 'p029', 'p030', 'p033', 'p034', 'p035'];
+const DIV: Record<string, number> = { '4': 1, '8': 0.5, '8d': 0.75, '16': 0.25, '4d': 1.5 };
+
+interface TrackVoice {
+  id: string; kind: TrackKind;
+  el: HTMLAudioElement; url: string; src: MediaElementAudioSourceNode;
+  input: GainNode; pre: GainNode; boost: BiquadFilterNode; boostGain: GainNode; comp: DynamicsCompressorNode;
+  amps: NamNode[]; irs: IrNode[];
+  lowCut: BiquadFilterNode; mid: BiquadFilterNode; highCut: BiquadFilterNode;
+  chorusWet: GainNode; chorusLfo: OscillatorNode;
+  delay: DelayNode; delayFb: GainNode; delayWet: GainNode;
+  level: GainNode; mix: GainNode; send: GainNode;
+  pmLp: BiquadFilterNode | null; pmGain: GainNode | null; pmEv: { t: number; pm: boolean; n?: number }[] | null;
+  key: string; ampId: string; tone: ToneData;
+  probeIn: AnalyserNode; probeOut: AnalyserNode; bypassed: boolean; postIn: AudioNode; ampOut: AudioNode;
+  buf: AudioBuffer | null; bsrc: AudioBufferSourceNode | null;
+}
+
+export class StudioEngine implements alphaTab.synth.IExternalMediaHandler {
+  ctx: AudioContext;
+  private engine: Promise<NamEngine>;
+  private soundFonts: Promise<Uint8Array[]> | null = null;
+  private voices = new Map<string, TrackVoice>();
+  private metro: { el: HTMLAudioElement; url: string; gain: GainNode; src: MediaElementAudioSourceNode; key: string; buf: AudioBuffer | null; bsrc: AudioBufferSourceNode | null } | null = null;
+  /** When set, tracks play from decoded buffers on the audio clock (sample-locked, immune to page stalls) */
+  private clock: { t0: number; pos: number } | null = null;
+  private master: GainNode;
+  private low: BiquadFilterNode; private midEq: BiquadFilterNode; private high: BiquadFilterNode;
+  private room: IrNode; private roomIn: GainNode;
+  private limiter: DynamicsCompressorNode;
+  private playing = false;
+  private raf = 0;
+  private _rate = 1;
+  private _vol = 1;
+  private durationMs = 0;
+  private settings: MasterSettings = { ...DEFAULT_MASTER };
+  metronome = false;
+  countIn = false;
+  countInBeats = 4;
+  bpm = 120;
+  output: alphaTab.synth.IExternalMediaSynthOutput | null = null;
+  onBusy: (busy: boolean, msg?: string) => void = () => {};
+
+  constructor() {
+    this.ctx = new AudioContext({ sampleRate: 48000, latencyHint: 'interactive' });
+    this.engine = NamEngine.attach(this.ctx, { assetBaseUrl: '/nam/' });
+    this.master = this.ctx.createGain();
+    this.low = this.ctx.createBiquadFilter(); this.low.type = 'lowshelf'; this.low.frequency.value = 120;
+    this.midEq = this.ctx.createBiquadFilter(); this.midEq.type = 'peaking'; this.midEq.frequency.value = 900; this.midEq.Q.value = 0.7;
+    this.high = this.ctx.createBiquadFilter(); this.high.type = 'highshelf'; this.high.frequency.value = 4000;
+    this.limiter = this.ctx.createDynamicsCompressor();
+    this.limiter.threshold.value = -3; this.limiter.knee.value = 2; this.limiter.ratio.value = 20; this.limiter.attack.value = 0.002; this.limiter.release.value = 0.15;
+    this.roomIn = this.ctx.createGain();
+    this.room = new IrNode(this.ctx);
+    this.roomIn.connect(this.room.input);
+    this.room.output.connect(this.low);
+    this.master.connect(this.low); this.low.connect(this.midEq); this.midEq.connect(this.high); this.high.connect(this.limiter);
+    this.limiter.connect(this.ctx.destination);
+    void fetchIr(this.ctx, '/amps/plate.wav').then((b) => this.room.load(b, { mix: 1 })).catch(() => {});
+    this.applyMaster();
+  }
+
+  // ---------- IExternalMediaHandler ----------
+  get backingTrackDuration() { return this.durationMs; }
+  get playbackRate() { return this._rate; }
+  set playbackRate(v: number) {
+    const wasClock = !!this.clock && this.playing;
+    if (wasClock && v !== 1) { const p = this.stopClock(); for (const el of this.elements()) el.currentTime = p; this.playing = false; this._rate = v; void this.start(); }
+    this._rate = v;
+    for (const el of this.elements()) el.playbackRate = v;
+    for (const vo of this.voices.values()) this.applyDelayTime(vo);
+  }
+  get masterVolume() { return this._vol; }
+  set masterVolume(v: number) { this._vol = v; this.applyMaster(); }
+  seekTo(ms: number) {
+    for (const el of this.elements()) el.currentTime = Math.max(0, ms / 1000);
+    if (this.clock && this.playing) this.startClock(Math.max(0, ms / 1000));
+    this.output?.updatePosition(ms);
+  }
+  play() { void this.start(); }
+  pause() {
+    if (this.clock) { const p = this.stopClock(); for (const el of this.elements()) el.currentTime = p; }
+    this.playing = false;
+    this.loopGen++;
+    cancelAnimationFrame(this.raf);
+    for (const el of this.elements()) el.pause();
+  }
+
+  private elements() {
+    const els = [...this.voices.values()].map((v) => v.el);
+    if (this.metro) els.push(this.metro.el);
+    return els;
+  }
+
+  private starting: Promise<void> | null = null;
+  private start(): Promise<void> {
+    // one start at a time: a second Play press while starting must not launch a second copy of every track
+    if (!this.starting) this.starting = this.startNow().finally(() => { this.starting = null; });
+    return this.starting;
+  }
+  private async startNow() {
+    if (this.ctx.state !== 'running') await this.ctx.resume();
+    if (this.pending.length) { await this.buildPending(); for (const el of this.elements()) el.currentTime = this.pendingPos; }
+    if (this.metroPending) this.buildMetro();
+    if (this.metro && !this.metro.buf) this.metro.buf = await this.decodeUrl(this.metro.url);
+    const els = this.elements();
+    if (!els.length) return;
+    if (this.playing) return;
+    const lead = els[0];
+    if (this.countIn) await this.playCountIn();
+    const t = lead.currentTime;
+    for (const el of els) { el.currentTime = t; el.playbackRate = this._rate; (el as any).preservesPitch = true; }
+    if (this.canClock()) {
+      // sample-locked playback on the audio clock: tracks can't drift apart, even while the page is busy redrawing
+      for (const el of els) el.pause();
+      this.playing = true;
+      this.startClock(t);
+    } else {
+      this.playing = true;
+      const results = await Promise.all(els.map((el) => el.play().then(() => true).catch((e) => { this.errors.push('play: ' + e); return false; })));
+      if (results.some((r) => !r)) this.onNotice('Your browser stopped the audio from starting. Press Play again.');
+    }
+    this.watchdog();
+    this.runLoop();
+  }
+
+  /** Moves the cursor from whichever tracks are playing right now, so rebuilt tracks don't leave it behind */
+  private loopGen = 0;
+  private runLoop() {
+    cancelAnimationFrame(this.raf);
+    const gen = ++this.loopGen;
+    let lastFix = 0;
+    const tick = () => {
+      if (!this.playing || gen !== this.loopGen) return;
+      try {
+        if (this.clock) {
+          const now = this.clockPos();
+          this.output?.updatePosition(now * 1000);
+          if (now * 1000 >= this.durationMs) { this.stopClock(); this.playing = false; for (const el of this.elements()) el.currentTime = now; return; }
+          this.raf = requestAnimationFrame(tick);
+          return;
+        }
+        const els = this.elements();
+        const lead = els.find((el) => !el.paused) ?? els[0];
+        if (lead) {
+          const now = lead.currentTime;
+          const t = performance.now();
+          if (t - lastFix > 250) {
+            lastFix = t;
+            for (const el of els) {
+              if (el === lead) continue;
+              if (el.paused && !lead.paused && !lead.ended) void el.play().catch(() => {});
+              if (Math.abs(el.currentTime - now) > 0.05) el.currentTime = now;
+            }
+          }
+          this.output?.updatePosition(now * 1000);
+          if (els.every((el) => el.ended)) { this.playing = false; return; }
+        }
+      } catch (e) { this.errors.push('cursor: ' + (e as Error)?.message); }
+      this.raf = requestAnimationFrame(tick);
+    };
+    this.raf = requestAnimationFrame(tick);
+  }
+
+  private rmsOf(a: AnalyserNode) {
+    const d = new Float32Array(a.fftSize);
+    a.getFloatTimeDomainData(d);
+    let v = 0; for (const x of d) v += x * x;
+    return Math.sqrt(v / d.length);
+  }
+  onNotice: (msg: string) => void = () => {};
+  lastCheck: { time: string; ctx: string; rate: number; tracks: { id: string; kind: string; amp: string; playing: boolean; t: number; dry: number; wet: number; bypassed: boolean }[]; master: number; errors: string[] } | null = null;
+  errors: string[] = [];
+  private rewired = false;
+  private masterProbe: AnalyserNode | null = null;
+  private pending: { t: { id: string; kind: TrackKind; tone: ToneData; key: string }; url: string; channels: number; seconds: number; rk: string; pmEv?: { t: number; pm: boolean; n?: number }[] | null }[] = [];
+  private pendingOrder: string[] = [];
+
+  /** Measure what every track is doing right now */
+  check() {
+    if (!this.masterProbe) { this.masterProbe = this.ctx.createAnalyser(); this.masterProbe.fftSize = 1024; this.limiter.connect(this.masterProbe); }
+    this.lastCheck = {
+      time: new Date().toLocaleTimeString(), ctx: this.ctx.state + (this.clock ? ' (clock)' : ''), rate: this.ctx.sampleRate,
+      tracks: [...this.voices.values()].map((v) => ({ id: v.id, kind: v.kind, amp: v.kind === 'drums' ? (v.tone.kit ?? 'punchy') : v.ampId, playing: this.clock ? !!v.bsrc : !v.el.paused, t: +(this.clock ? this.clockPos() : v.el.currentTime).toFixed(2), dry: +this.rmsOf(v.probeIn).toFixed(4), wet: +this.rmsOf(v.probeOut).toFixed(4), bypassed: v.bypassed })),
+      master: +this.rmsOf(this.masterProbe).toFixed(4), errors: this.errors.slice(-5),
+    };
+    return this.lastCheck;
+  }
+
+  /** After playback starts: fix stuck audio and silent amps on this device */
+  private watchdog() {
+    if (!this.masterProbe) { this.masterProbe = this.ctx.createAnalyser(); this.masterProbe.fftSize = 1024; this.limiter.connect(this.masterProbe); }
+    let checks = 0;
+    const run = async () => {
+      if (!this.playing) return;
+      checks++;
+      if (this.ctx.state !== 'running') {
+        try { await this.ctx.resume(); } catch (e) { this.errors.push('resume: ' + e); }
+        if ((this.ctx.state as string) !== 'running') this.onNotice('Your browser blocked sound. Click anywhere on the page, then press Play again.');
+      }
+      const vs = [...this.voices.values()];
+      if (checks === 2 && !this.clock && !this.rewired && vs.length && vs.every((v) => !v.el.paused && this.rmsOf(v.probeIn) === 0)) {
+        this.rewired = true;
+        this.errors.push('all tracks silent: reconnecting');
+        const t = vs[0].el.currentTime;
+        this.pause();
+        await this.rewireAll();
+        for (const el of this.elements()) el.currentTime = t;
+        void this.start();
+        return;
+      }
+      for (const v of this.voices.values()) {
+        if (!this.clock && v.el.paused) { v.el.play().catch((e) => this.errors.push('play: ' + e)); continue; }
+        const dry = this.rmsOf(v.probeIn), wet = this.rmsOf(v.probeOut);
+        if (dry > 0.002 && wet < dry * 0.01 && !v.bypassed && v.kind !== 'drums') {
+          // the amp stage is silent on this device: go around it
+          try { v.ampOut.disconnect(v.postIn); } catch { /* ignore */ }
+          v.pre.connect(v.postIn);
+          v.bypassed = true;
+          this.errors.push(`amp silent on ${v.id}`);
+          this.onNotice(`The amp model isn't producing sound on this device, so "${v.id}" is playing without it. Try reloading the page.`);
+        }
+      }
+      if (checks < 4) setTimeout(run, 700);
+    };
+    setTimeout(run, 900);
+  }
+
+  private playCountIn(): Promise<void> {
+    const beat = 60 / (this.bpm * this._rate);
+    const t0 = this.ctx.currentTime + 0.05;
+    for (let i = 0; i < this.countInBeats; i++) {
+      const o = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      o.frequency.value = i === 0 ? 1500 : 1000;
+      g.gain.setValueAtTime(0.0001, t0 + i * beat);
+      g.gain.exponentialRampToValueAtTime(0.5, t0 + i * beat + 0.002);
+      g.gain.exponentialRampToValueAtTime(0.0001, t0 + i * beat + 0.06);
+      o.connect(g); g.connect(this.limiter);
+      o.start(t0 + i * beat); o.stop(t0 + i * beat + 0.08);
+    }
+    return new Promise((r) => setTimeout(r, (0.05 + this.countInBeats * beat) * 1000));
+  }
+
+  // ---------- mixing ----------
+  setMix(id: string, mute: boolean, solo: boolean, anySolo: boolean, vol: number) {
+    const v = this.voices.get(id);
+    if (!v) return;
+    const on = anySolo ? solo : !mute;
+    v.mix.gain.setTargetAtTime(on ? vol : 0, this.ctx.currentTime, 0.01);
+  }
+  /**
+   * Record the whole mix exactly as it plays (tones, effects, mixer), silently, from the top.
+   * Runs in real time: the song plays once into the recorder, then the reverb gets a moment to ring out.
+   */
+  async recordMix(onProgress: (sec: number, total: number) => void): Promise<Blob> {
+    if (this.playing) this.pause();
+    await this.ctx.resume();
+    const ctx = this.ctx;
+    const L: Float32Array[] = [], R: Float32Array[] = [];
+    const tap = ctx.createScriptProcessor(4096, 2, 2);
+    let rec = false;
+    tap.onaudioprocess = (e) => { if (!rec) return; L.push(Float32Array.from(e.inputBuffer.getChannelData(0))); R.push(Float32Array.from(e.inputBuffer.getChannelData(1))); };
+    const sink = ctx.createGain(); sink.gain.value = 0;
+    this.limiter.connect(tap); tap.connect(sink); sink.connect(ctx.destination);
+    try { this.limiter.disconnect(ctx.destination); } catch { /* ignore */ }
+    const metroWas = this.metronome, countWas = this.countIn;
+    if (metroWas) this.setMetronome(false);
+    this.countIn = false;
+    try {
+      this.seekTo(0);
+      rec = true;
+      await this.start();
+      const total = this.durationMs / 1000;
+      await new Promise<void>((done) => {
+        const tick = () => {
+          const pos = this.clock ? this.clockPos() : (this.elements()[0]?.currentTime ?? 0);
+          onProgress(Math.min(pos, total), total);
+          if (!this.playing || pos * 1000 >= this.durationMs) { done(); return; }
+          setTimeout(tick, 250);
+        };
+        tick();
+      });
+      if (this.playing) this.pause();
+      await new Promise((r) => setTimeout(r, 1500)); // let delay and reverb tails ring out
+    } finally {
+      rec = false;
+      try { this.limiter.disconnect(tap); } catch { /* ignore */ }
+      tap.disconnect(); sink.disconnect();
+      this.limiter.connect(ctx.destination);
+      if (metroWas) this.setMetronome(true);
+      this.countIn = countWas;
+      this.seekTo(0);
+    }
+    const join = (parts: Float32Array[]) => { let n = 0; for (const p of parts) n += p.length; const out = new Float32Array(n); let o = 0; for (const p of parts) { out.set(p, o); o += p.length; } return out; };
+    let l = join(L), r = join(R);
+    // trim the silence before the first note (the clock starts a few ms ahead)
+    let first = 0;
+    while (first < l.length && Math.abs(l[first]) < 1e-4 && Math.abs(r[first]) < 1e-4) first++;
+    first = Math.max(0, first - Math.round(0.01 * ctx.sampleRate));
+    l = l.subarray(first); r = r.subarray(first);
+    return this.toWavBlob([l, r], ctx.sampleRate);
+  }
+
+  setMetronome(on: boolean) {
+    this.metronome = on;
+    if (this.metro) this.metro.gain.gain.setTargetAtTime(on ? 0.9 : 0, this.ctx.currentTime, 0.01);
+  }
+  setMaster(p: Partial<MasterSettings>) { this.settings = { ...this.settings, ...p }; this.applyMaster(); }
+  getMaster() { return { ...this.settings }; }
+  private applyMaster() {
+    const s = this.settings, t = this.ctx.currentTime;
+    this.low.gain.setTargetAtTime(s.bass, t, 0.02);
+    this.midEq.gain.setTargetAtTime(s.mid, t, 0.02);
+    this.high.gain.setTargetAtTime(s.treble, t, 0.02);
+    this.roomIn.gain.setTargetAtTime(s.reverb, t, 0.02);
+    this.master.gain.setTargetAtTime(s.volume * this._vol, t, 0.02);
+  }
+
+  private applyDelayTime(v: TrackVoice) {
+    const mult = DIV[v.tone.fx?.delayDiv ?? '8d'] ?? 0.75;
+    v.delay.delayTime.setTargetAtTime(Math.min(1.9, ((60 / this.bpm) * mult) / this._rate), this.ctx.currentTime, 0.05);
+  }
+
+  /** Live tone changes (no re-render needed) */
+  setTrackTone(id: string, tone: ToneData) {
+    const v = this.voices.get(id);
+    if (!v) return;
+    v.tone = tone;
+    const t = this.ctx.currentTime;
+    const fx: Fx = tone.fx ?? {};
+    const drums = v.kind === 'drums';
+    const def = drums ? null : AMPS[tone.amp];
+    v.pre.gain.setTargetAtTime(Math.pow(10, ((tone.gain ?? 0) + (def?.gain ?? 0)) / 20), t, 0.02);
+    v.level.gain.setTargetAtTime(Math.pow(10, (tone.level ?? 0) / 20), t, 0.02);
+    v.send.gain.setTargetAtTime(drums ? 0.05 : (fx.reverb ?? def?.reverb ?? 0.1), t, 0.02);
+    // pedals
+    const boost = drums ? 0 : fx.boost ?? 0;
+    v.boost.gain.setTargetAtTime(boost ? Math.min(6, boost * 0.6) : 0, t, 0.02);
+    v.boostGain.gain.setTargetAtTime(boost ? Math.pow(10, boost / 20) : 1, t, 0.02);
+    v.boost.frequency.value = 720;
+    const comp = drums ? 0 : fx.comp ?? 0;
+    v.comp.threshold.setTargetAtTime(comp ? -10 - comp * 25 : 0, t, 0.02);
+    v.comp.ratio.setTargetAtTime(comp ? 2 + comp * 6 : 1, t, 0.02);
+    v.lowCut.frequency.setTargetAtTime(drums ? 20 : fx.lowCut ?? (v.kind === 'bass' ? 30 : 70), t, 0.02);
+    v.highCut.frequency.setTargetAtTime(drums ? 20000 : fx.highCut ?? (v.kind === 'bass' ? 6000 : 10000), t, 0.02);
+    v.mid.gain.setTargetAtTime(drums ? 0 : fx.mid ?? 0, t, 0.02);
+    v.chorusWet.gain.setTargetAtTime(drums ? 0 : fx.chorus ?? 0, t, 0.02);
+    v.delayWet.gain.setTargetAtTime(drums ? 0 : fx.delay ?? 0, t, 0.02);
+    v.delayFb.gain.setTargetAtTime(Math.min(0.85, fx.delayFb ?? 0.35), t, 0.02);
+    this.applyDelayTime(v);
+  }
+
+  // ---------- rendering ----------
+  private loadSoundFonts() {
+    if (!this.soundFonts) this.soundFonts = Promise.all(SOUND_FILES.map(async (f) => new Uint8Array(await (await fetch(`/sounds/${f}.sf3`)).arrayBuffer())));
+    return this.soundFonts;
+  }
+
+  /** One take of a pitched track; seed changes the picking dynamics */
+  private renderPcm(api: alphaTab.AlphaTabApi, keep: number | 'metronome', human = 0, seed = 1, tone?: ToneData): Promise<AudioBuffer> {
+    return exclusive(() => this.renderPcmNow(api, keep, human, seed, tone));
+  }
+  private async renderPcmNow(api: alphaTab.AlphaTabApi, keep: number | 'metronome', human = 0, seed = 1, tone?: ToneData): Promise<AudioBuffer> {
+    const score = api.score!;
+    const soundFonts = await this.loadSoundFonts();
+    const o = new alphaTab.synth.AudioExportOptions();
+    o.sampleRate = 44100;
+    o.soundFonts = soundFonts;
+    o.metronomeVolume = keep === 'metronome' ? 1 : 0;
+    o.masterVolume = 1;
+    score.tracks.forEach((_, i) => o.trackVolume.set(i, keep === i ? 1 : 0));
+    // humanize the picking, start the export (it reads the notes right away), then put the notes back.
+    // No awaits in between, so takes rendered at the same time can't mix up each other's notes.
+    const touched: [any, number][] = [];
+    if (typeof keep === 'number' && human > 0) {
+      let s = seed * 9301 + 49297;
+      const rnd = () => { s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296; };
+      for (const bar of score.tracks[keep].staves[0].bars) for (const voice of bar.voices) for (const beat of voice.beats) {
+        const onBeat = beat.playbackStart % 960 === 0;
+        for (const n of beat.notes) {
+          touched.push([n, n.dynamics]);
+          const r = rnd();
+          let d = n.dynamics;
+          if (onBeat && r < 0.35 * human) d++;
+          else if (!onBeat && r < 0.45 * human) d--;
+          else if (r > 1 - 0.15 * human) d++;
+          n.dynamics = Math.max(2, Math.min(7, d));
+        }
+      }
+    }
+    const runExport = async (): Promise<Float32Array[]> => {
+      const out: Float32Array[] = [];
+      let n = 0;
+      const ex = await api.exportAudio(o);
+      try {
+        for (;;) {
+          const c = await ex.render(10000);
+          if (!c) break;
+          out.push(c.samples); n += c.samples.length;
+          if (n > 44100 * 2 * 60 * 20) break;
+        }
+      } finally { ex.destroy(); }
+      return out;
+    };
+    let chunks: Float32Array[] = [];
+    // palm mutes: the synth plays them as slightly shorter open notes, so they ring like open strings.
+    // Render them separately with the muted-guitar sound and mix that in, so chugs actually chug.
+    const track = typeof keep === 'number' ? score.tracks[keep] : null;
+    const prog = track?.playbackInfo.program ?? -1;
+    const beats = track && !track.staves[0].isPercussion && prog >= 26 && prog <= 31
+      ? track.staves[0].bars.flatMap((b) => b.voices.flatMap((v) => v.beats)) : [];
+    const hasPm = !(globalThis as any).__noPmSplit && beats.some((b) => b.notes.some((n) => n.isPalmMute));
+    try {
+      if (track && hasPm) {
+        // work on copies of the score, never the one on screen (the editor reads its notes while we render)
+        const J = alphaTab.model.JsonConverter;
+        const plain = J.scoreToJsObject(score);
+        const copyWith = (pm: boolean) => {
+          const c = J.jsObjectToScore(plain, api.settings);
+          const ct = c.tracks[keep as number];
+          for (const bar of ct.staves[0].bars) for (const v of bar.voices) for (const b of v.beats) b.notes = b.notes.filter((n) => n.isPalmMute === pm);
+          c.finish(api.settings);
+          return c;
+        };
+        const anyApi = api as any;
+        const withScore = async (c: alphaTab.model.Score) => {
+          const real = anyApi._score;
+          anyApi._score = c;
+          try { return await runExport(); } finally { if (anyApi._score === c) anyApi._score = real; }
+        };
+        const openScore = copyWith(false), mutedScore = copyWith(true);
+        const open = await withScore(openScore);
+        const muted = concat(await withScore(mutedScore));
+        // shape the palm-muted pass like a palm on the strings: each note dies away fast after the pick,
+        // and the tone is darker. The amp turns that into the chug.
+        const starts = noteOnTimes(mutedScore, api.settings, mutedScore.tracks[keep as number].playbackInfo.primaryChannel);
+        const style = pmStyleOf(tone);
+        shapePalmMute(muted, 44100, starts, style.pre);
+        const flatOpen = concat(open);
+        const len = Math.max(flatOpen.length, muted.length);
+        const mix = new Float32Array(len);
+        for (let k = 0; k < len; k++) mix[k] = (flatOpen[k] ?? 0) + style.pre.gain * (muted[k] ?? 0);
+        chunks = [mix];
+      } else chunks = await runExport();
+    } finally { for (const [n, d] of touched) n.dynamics = d; }
+    let total = 0;
+    for (const c of chunks) total += c.length;
+    // a broken sample in a sound bank can make the synth output NaN, which silences everything downstream
+    let bad = 0;
+    for (const c of chunks) for (let k = 0; k < c.length; k++) if (!Number.isFinite(c[k])) { c[k] = 0; bad++; }
+    if (bad > total * 0.01) this.errors.push(`render ${keep}: ${(100 * bad / total).toFixed(0)}% bad samples (scrubbed)`);
+    const frames = total / 2;
+    const buf = new AudioBuffer({ numberOfChannels: 2, length: Math.max(1, frames), sampleRate: 44100 });
+    const L = buf.getChannelData(0), R = buf.getChannelData(1);
+    let i = 0;
+    for (const c of chunks) for (let k = 0; k < c.length; k += 2) { L[i] = c[k]; R[i] = c[k + 1]; i++; }
+    return buf;
+  }
+
+  private toWav(channels: Float32Array[], rate: number) { return URL.createObjectURL(this.toWavBlob(channels, rate)); }
+  private toWavBlob(channels: Float32Array[], rate: number) {
+    const ch = channels.length;
+    const n = channels[0].length;
+    const data = new DataView(new ArrayBuffer(44 + n * ch * 2));
+    const w = (o: number, s: string) => { for (let i = 0; i < s.length; i++) data.setUint8(o + i, s.charCodeAt(i)); };
+    w(0, 'RIFF'); data.setUint32(4, 36 + n * ch * 2, true); w(8, 'WAVE'); w(12, 'fmt ');
+    data.setUint32(16, 16, true); data.setUint16(20, 1, true); data.setUint16(22, ch, true);
+    data.setUint32(24, rate, true); data.setUint32(28, rate * ch * 2, true);
+    data.setUint16(32, ch * 2, true); data.setUint16(34, 16, true); w(36, 'data'); data.setUint32(40, n * ch * 2, true);
+    let o = 44;
+    for (let i = 0; i < n; i++) for (let c = 0; c < ch; c++) { data.setInt16(o, Math.max(-1, Math.min(1, channels[c][i])) * 32767, true); o += 2; }
+    return new Blob([data.buffer], { type: 'audio/wav' });
+  }
+  private mono(buf: AudioBuffer, delaySamples = 0) {
+    const L = buf.getChannelData(0), R = buf.getChannelData(1);
+    const out = new Float32Array(buf.length);
+    for (let i = delaySamples; i < buf.length; i++) out[i] = (L[i - delaySamples] + R[i - delaySamples]) * 0.5;
+    return out;
+  }
+
+  private makeElement(url: string) {
+    const el = new Audio();
+    el.preload = 'auto';
+    (el as any).preservesPitch = true;
+    el.src = url;
+    el.playbackRate = this._rate;
+    return el;
+  }
+
+  private ampCache = new Map<string, Promise<string>>();
+  private irCache = new Map<string, Promise<AudioBuffer>>();
+
+  private async buildVoice(id: string, kind: TrackKind, tone: ToneData, url: string, key: string, channels: number, pmEv?: { t: number; pm: boolean; n?: number }[] | null): Promise<TrackVoice> {
+    const ctx = this.ctx;
+    const def = kind === 'drums' ? null : AMPS[tone.amp] ?? AMPS.clean;
+    const el = this.makeElement(url);
+    const src = ctx.createMediaElementSource(el);
+    const input = ctx.createGain();
+    const hp = ctx.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = def?.hp ?? 20; hp.Q.value = 0.7;
+    const comp = ctx.createDynamicsCompressor(); comp.threshold.value = 0; comp.ratio.value = 1; comp.attack.value = 0.005; comp.release.value = 0.12;
+    const boost = ctx.createBiquadFilter(); boost.type = 'peaking'; boost.frequency.value = 720; boost.Q.value = 0.9; boost.gain.value = 0;
+    const boostGain = ctx.createGain();
+    const pre = ctx.createGain();
+    const probeIn = ctx.createAnalyser(); probeIn.fftSize = 1024;
+    src.connect(probeIn);
+    src.connect(input); input.connect(hp); hp.connect(comp); comp.connect(boost); boost.connect(boostGain); boostGain.connect(pre);
+    // amp + cab per channel (two takes when double-tracked)
+    const amps: NamNode[] = [], irs: IrNode[] = [];
+    const split = ctx.createChannelSplitter(2), merge = ctx.createGain();
+    pre.connect(split);
+    for (let c = 0; c < (channels === 2 ? 2 : 1); c++) {
+      const srcCh = channels === 2 ? c : 0;
+      let node: AudioNode = ctx.createGain();
+      split.connect(node, srcCh);
+      for (const [type, f, gain, q] of def?.preVoice ?? []) {
+        const bq = ctx.createBiquadFilter(); bq.type = type; bq.frequency.value = f; bq.gain.value = gain; bq.Q.value = q;
+        node.connect(bq); node = bq;
+      }
+      if (def?.model) {
+        const engine = await this.engine;
+        const amp = await engine.createNode();
+        if (!this.ampCache.has(def.model)) this.ampCache.set(def.model, fetchModel(`/amps/${def.model}`));
+        await amp.loadModel(await this.ampCache.get(def.model)!);
+        node.connect(amp); node = amp; amps.push(amp);
+      }
+      if (def?.ir) {
+        const ir = new IrNode(ctx);
+        if (!this.irCache.has(def.ir)) this.irCache.set(def.ir, fetchIr(ctx, `/amps/${def.ir}`));
+        ir.load(await this.irCache.get(def.ir)!, { mix: kind === 'bass' && !def.model ? 0.6 : 1 });
+        node.connect(ir.input); node = ir.output; irs.push(ir);
+      }
+      // a single take sits in the middle; two takes go hard left and right
+      const pan = ctx.createStereoPanner();
+      pan.pan.value = channels === 2 ? (c === 0 ? -1 : 1) : 0; // two takes hard left and right, like a real double-tracked guitar
+      const g = ctx.createGain(); g.gain.value = channels === 2 ? 0.75 : 1;
+      node.connect(g); g.connect(pan); pan.connect(merge);
+    }
+    // drums are already a stereo mix: skip the per-channel amp path
+    let post: AudioNode = merge;
+    if (kind === 'drums') {
+      try { pre.disconnect(split); } catch { /* ignore */ }
+      post = pre;
+    }
+    // palm-mute darkening after the cab: scheduled at each palm-muted pick while playing on the clock
+    let pmLp: BiquadFilterNode | null = null, pmGain: GainNode | null = null;
+    if (kind === 'guitar') {
+      pmLp = ctx.createBiquadFilter(); pmLp.type = 'lowpass'; pmLp.frequency.value = 20000; pmLp.Q.value = 0.5;
+      pmGain = ctx.createGain(); pmGain.gain.value = 1;
+      post.connect(pmLp); pmLp.connect(pmGain); post = pmGain;
+    }
+    if (kind !== 'drums' && def?.voice?.length) {
+      for (const [type, f, gain, q] of def.voice) {
+        const bq = ctx.createBiquadFilter(); bq.type = type; bq.frequency.value = f; bq.gain.value = gain; bq.Q.value = q;
+        post.connect(bq); post = bq;
+      }
+    }
+    const probeOut = ctx.createAnalyser(); probeOut.fftSize = 1024;
+    post.connect(probeOut);
+    const lowCut = ctx.createBiquadFilter(); lowCut.type = 'highpass'; lowCut.frequency.value = 70;
+    const mid = ctx.createBiquadFilter(); mid.type = 'peaking'; mid.frequency.value = 800; mid.Q.value = 0.8; mid.gain.value = 0;
+    const highCut = ctx.createBiquadFilter(); highCut.type = 'lowpass'; highCut.frequency.value = 10000; highCut.Q.value = 0.6;
+    post.connect(lowCut); lowCut.connect(mid); mid.connect(highCut);
+    const level = ctx.createGain();
+    highCut.connect(level);
+    // chorus: two modulated delay lines, opposite phase left/right
+    const chorusWet = ctx.createGain(); chorusWet.gain.value = 0;
+    const chorusLfo = ctx.createOscillator(); chorusLfo.frequency.value = 0.8;
+    const csplit = ctx.createChannelSplitter(2), cmerge = ctx.createChannelMerger(2);
+    highCut.connect(csplit);
+    for (let c = 0; c < 2; c++) {
+      const d = ctx.createDelay(0.05); d.delayTime.value = 0.012;
+      const depth = ctx.createGain(); depth.gain.value = c === 0 ? 0.0035 : -0.0035;
+      chorusLfo.connect(depth); depth.connect(d.delayTime);
+      csplit.connect(d, c); d.connect(cmerge, 0, c);
+    }
+    chorusLfo.start();
+    cmerge.connect(chorusWet); chorusWet.connect(level);
+    // tempo-synced delay with darker repeats
+    const delay = ctx.createDelay(2); const delayFb = ctx.createGain(); const delayWet = ctx.createGain(); delayWet.gain.value = 0;
+    const dlp = ctx.createBiquadFilter(); dlp.type = 'lowpass'; dlp.frequency.value = 3500;
+    highCut.connect(delay); delay.connect(dlp); dlp.connect(delayFb); delayFb.connect(delay); dlp.connect(delayWet); delayWet.connect(level);
+    const mixG = ctx.createGain(); const send = ctx.createGain();
+    level.connect(mixG); mixG.connect(this.master); mixG.connect(send); send.connect(this.roomIn);
+    const buf = await this.decodeUrl(url);
+    const v: TrackVoice = { id, kind, el, url, src, input, pre, boost, boostGain, comp, amps, irs, lowCut, mid, highCut, chorusWet, chorusLfo, delay, delayFb, delayWet, level, mix: mixG, send, key, ampId: tone.amp, tone, probeIn, probeOut, bypassed: false, postIn: lowCut, ampOut: post, buf, bsrc: null, pmLp, pmGain, pmEv: pmEv ?? null };
+    return v;
+  }
+
+  private disposeVoice(v: TrackVoice) {
+    v.el.pause();
+    try { v.src.disconnect(); v.mix.disconnect(); v.send.disconnect(); v.chorusLfo.stop(); } catch { /* ignore */ }
+    for (const a of v.amps) void a.dispose();
+    URL.revokeObjectURL(v.url);
+  }
+
+  /** Make sure every track has audio for the current tab. Only changed tracks are rendered again. */
+  async sync(api: alphaTab.AlphaTabApi, tracks: { id: string; kind: TrackKind; tone: ToneData; key: string }[], metroKey: string) {
+    if (!api.score) return;
+    const wasPlaying = this.playing;
+    const pos = this.elements()[0]?.currentTime ?? 0;
+    const renderKey = (t: { kind: TrackKind; tone: ToneData; key: string }) => t.key + '|' + (t.kind === 'drums' ? `${t.tone.kit}|${t.tone.human}` : `${t.tone.amp}|${this.isDouble(t)}|${t.tone.human}|${t.tone.pmStyle ?? 'tight'}`);
+    const changed = tracks.filter((t) => { const p = this.pending.find((q) => q.t.id === t.id); const k = p ? p.rk : this.voices.get(t.id)?.key; return k !== renderKey(t); });
+    const metroChanged = (this.metroPending?.key ?? this.metro?.key) !== metroKey;
+    if (!changed.length && !metroChanged && tracks.every((t) => this.voices.has(t.id) || this.pending.some((p) => p.t.id === t.id))) return;
+    this.onBusy(true, 'Rendering studio tone…');
+    try {
+      if (wasPlaying) this.pause();
+      for (const [id, v] of this.voices) if (!tracks.some((t) => t.id === id)) { this.disposeVoice(v); this.voices.delete(id); }
+      let songSeconds = 0;
+      let done = 0;
+      const total = changed.length + (metroChanged ? 1 : 0);
+      const progress = () => this.onBusy(true, total > 1 ? `Preparing audio… ${done}/${total}` : 'Preparing audio…');
+      progress();
+      // render every changed track at the same time (or take it from the browser cache)
+      const jobs = changed.map(async (t) => {
+        const ti = tracks.indexOf(t);
+        const ck = await hashKey('v12|' + renderKey(t));
+        const hit = await getCached(ck);
+        let blob: Blob, channels: number, seconds: number;
+        if (hit) { ({ blob, channels, seconds } = hit); }
+        else if (t.kind === 'drums') {
+          const buf = await renderDrums(api, ti, t.tone.kit ?? 'punchy', t.tone.human ?? 0.5, 0);
+          blob = this.toWavBlob([buf.getChannelData(0), buf.getChannelData(1)], buf.sampleRate); channels = 2; seconds = buf.duration;
+          void putCached(ck, { blob, channels, seconds });
+        } else {
+          const human = t.tone.human ?? 0.5;
+          const dbl = this.isDouble(t);
+          const [a, b] = await Promise.all([this.renderPcm(api, ti, human, 1, t.tone), dbl ? this.renderPcm(api, ti, human, 2, t.tone) : Promise.resolve(null)]);
+          seconds = a.duration;
+          if (b) {
+            // the second take: every note lands a few ms differently, like a real second performance
+            const onsets = noteOnTimes(api.score!, api.settings, api.score!.tracks[ti].playbackInfo.primaryChannel);
+            // first take: a few ms of natural looseness; second take: its own, later and looser
+            blob = this.toWavBlob([humanizeTake(this.mono(a), 44100, onsets, ti + 3, 0.003, 0.003), humanizeTake(this.mono(b), 44100, onsets, ti + 7)], 44100); channels = 2;
+          }
+          else { blob = this.toWavBlob([this.mono(a)], 44100); channels = 1; }
+          void putCached(ck, { blob, channels, seconds });
+        }
+        done++; progress();
+        const pmEv = t.kind === 'guitar' ? this.pmEventsFor(api, ti) : null;
+        return { t, url: URL.createObjectURL(blob), channels, seconds, pmEv };
+      });
+      const results = await Promise.all(jobs);
+      for (const r of results) {
+        songSeconds = Math.max(songSeconds, r.seconds);
+        // Chrome keeps audio asleep until the first click; tracks wired up before that stay silent,
+        // so keep the rendered audio ready and wire it up when Play is pressed
+        this.pending = this.pending.filter((p) => p.t.id !== r.t.id);
+        this.pending.push({ ...r, rk: renderKey(r.t) });
+      }
+      this.pendingOrder = tracks.map((t) => t.id);
+      if (this.ctx.state === 'running') await this.buildPending();
+      if (metroChanged) {
+        const buf = await this.renderPcm(api, 'metronome');
+        done++; progress();
+        if (this.metro) { this.metro.el.pause(); this.metro.src.disconnect(); URL.revokeObjectURL(this.metro.url); }
+        const url = this.toWav([this.mono(buf)], 44100);
+        this.metroPending = { url, key: metroKey };
+        if (this.ctx.state === 'running') this.buildMetro();
+        songSeconds = Math.max(songSeconds, buf.duration);
+      }
+      const ordered = new Map<string, TrackVoice>();
+      for (const t of tracks) { const v = this.voices.get(t.id); if (v) ordered.set(t.id, v); }
+      this.voices = ordered;
+      await Promise.all(this.elements().map((el) => new Promise<void>((r) => { if (el.readyState >= 1) r(); else el.addEventListener('loadedmetadata', () => r(), { once: true }); })));
+      this.durationMs = Math.max(songSeconds, 0, ...this.elements().map((el) => (Number.isFinite(el.duration) ? el.duration : 0))) * 1000;
+      for (const el of this.elements()) el.currentTime = pos;
+      this.pendingPos = pos;
+    } catch (e) {
+      this.errors.push('render: ' + (e as Error)?.message);
+      throw e;
+    } finally {
+      this.onBusy(false);
+    }
+    if (wasPlaying) void this.start();
+  }
+
+  private pendingPos = 0;
+  private metroPending: { url: string; key: string } | null = null;
+  private buildMetro() {
+    const m = this.metroPending;
+    if (!m) return;
+    this.metroPending = null;
+    if (this.metro) { this.metro.el.pause(); try { this.metro.src.disconnect(); } catch { /* ignore */ } URL.revokeObjectURL(this.metro.url); }
+    const el = this.makeElement(m.url);
+    const src = this.ctx.createMediaElementSource(el);
+    const gain = this.ctx.createGain();
+    gain.gain.value = this.metronome ? 0.9 : 0;
+    src.connect(gain); gain.connect(this.limiter);
+    this.metro = { el, url: m.url, gain, src, key: m.key, buf: null, bsrc: null };
+    const mm = this.metro;
+    void this.decodeUrl(m.url).then((b) => { mm.buf = b; });
+  }
+
+  private async decodeUrl(url: string): Promise<AudioBuffer | null> {
+    try { return await this.ctx.decodeAudioData(await (await fetch(url)).arrayBuffer()); } catch (e) { this.errors.push('decode: ' + (e as Error)?.message); return null; }
+  }
+
+  // ---------- clock playback ----------
+  private canClock() {
+    const vs = [...this.voices.values()];
+    return this._rate === 1 && vs.length > 0 && vs.every((v) => v.buf) && (!this.metro || !!this.metro.buf);
+  }
+  private clockPos() { return this.clock ? this.clock.pos + Math.max(0, this.ctx.currentTime - this.clock.t0) : 0; }
+  private startVoiceSource(v: { buf: AudioBuffer | null; bsrc: AudioBufferSourceNode | null }, dests: AudioNode[], when: number, at: number) {
+    if (v.bsrc) { try { v.bsrc.stop(); v.bsrc.disconnect(); } catch { /* ignore */ } v.bsrc = null; }
+    if (!v.buf || at >= v.buf.duration) return;
+    const s = this.ctx.createBufferSource();
+    s.buffer = v.buf;
+    for (const d of dests) s.connect(d);
+    s.start(when, Math.max(0, at));
+    v.bsrc = s;
+  }
+  private startClock(at: number) {
+    const when = this.ctx.currentTime + 0.06;
+    for (const v of this.voices.values()) { this.startVoiceSource(v, [v.input, v.probeIn], when, at); this.schedulePm(v, when, at); }
+    if (this.metro) this.startVoiceSource(this.metro, [this.metro.gain], when, at);
+    this.clock = { t0: when, pos: at };
+  }
+  /** Darken and ease off each palm-muted note after the amp, like a real chug; open notes ring bright */
+  private schedulePm(v: TrackVoice, when: number, at: number) {
+    if (!v.pmLp || !v.pmGain) return;
+    const f = v.pmLp.frequency, g = v.pmGain.gain;
+    f.cancelScheduledValues(0); g.cancelScheduledValues(0);
+    f.setValueAtTime(20000, when); g.setValueAtTime(1, when);
+    if (!v.pmEv?.length) return;
+    const PMF = pmStyleOf(v.tone).post;
+    const distorted = v.tone.amp === 'highgain' || v.tone.amp === 'crunch';
+    for (let ei = 0; ei < v.pmEv.length; ei++) {
+      const ev = v.pmEv[ei];
+      // open a touch early so the pick itself comes through bright
+      const tt = when + (ev.t - at) - (ev.pm ? PMF.lead : 0);
+      if (tt < when) continue;
+      if (ev.pm) {
+        // each pick a little different: how bright it starts and how fast the palm closes it down
+        f.setValueAtTime(PMF.start * (0.85 + 0.27 * noteRand(ei, 5)), tt);
+        f.setTargetAtTime(PMF.end * (0.9 + 0.2 * noteRand(ei, 6)), tt + 0.004, PMF.tau * (0.85 + 0.35 * noteRand(ei, 7)));
+        // glide up over 3 ms instead of jumping, so quick runs of palm mutes flow instead of pumping
+        const lift = PMF.boost * ((ev.n ?? 2) <= 1 ? PMF.single : 1) * (0.94 + 0.1 * noteRand(ei, 8));
+        g.setTargetAtTime(lift, tt, 0.001);
+        g.setTargetAtTime(PMF.gainEnd * lift, tt + PMF.gainDelay, PMF.gainTau);
+      } else {
+        f.setValueAtTime(20000, tt);
+        g.setTargetAtTime(1, tt, 0.001);
+        if (distorted) g.setTargetAtTime(OPEN.end, tt + OPEN.delay, OPEN.tau);
+      }
+    }
+  }
+  private resetPm() {
+    for (const v of this.voices.values()) if (v.pmLp && v.pmGain) {
+      v.pmLp.frequency.cancelScheduledValues(0); v.pmGain.gain.cancelScheduledValues(0);
+      v.pmLp.frequency.value = 20000; v.pmGain.gain.value = 1;
+    }
+  }
+  /** Start times of a guitar track's notes, marking which are palm-muted (from the song, no audio needed) */
+  private pmEventsFor(api: alphaTab.AlphaTabApi, ti: number): { t: number; pm: boolean; n?: number }[] | null {
+    try {
+      const score = api.score!;
+      const tr = score.tracks[ti];
+      if (!tr) return null;
+      const J = alphaTab.model.JsonConverter;
+      const plain = J.scoreToJsObject(score);
+      const only = (pm: boolean) => {
+        const c = J.jsObjectToScore(plain, api.settings);
+        for (const bar of c.tracks[ti].staves[0].bars) for (const v of bar.voices) for (const b of v.beats) b.notes = b.notes.filter((n) => n.isPalmMute === pm);
+        c.finish(api.settings);
+        return noteOns(c, api.settings, c.tracks[ti].playbackInfo.primaryChannel);
+      };
+      return [...only(true).map((o) => ({ t: o.t, n: o.n, pm: true })), ...only(false).map((o) => ({ t: o.t, n: o.n, pm: false }))].sort((a, b) => a.t - b.t);
+    } catch (e) { this.errors.push('palm mute timing: ' + (e as Error)?.message); return null; }
+  }
+  private stopClock() {
+    const stop = (v: { bsrc: AudioBufferSourceNode | null }) => { if (v.bsrc) { try { v.bsrc.stop(); v.bsrc.disconnect(); } catch { /* ignore */ } v.bsrc = null; } };
+    for (const v of this.voices.values()) stop(v);
+    if (this.metro) stop(this.metro);
+    const p = this.clockPos();
+    this.clock = null;
+    this.resetPm();
+    return p;
+  }
+
+  private buildChain: Promise<void> = Promise.resolve();
+  private buildPending(): Promise<void> {
+    // one rebuild at a time, so two rebuilds can't both keep a copy of the same track playing
+    const run = this.buildChain.then(() => this.buildPendingNow());
+    this.buildChain = run.catch(() => undefined);
+    return run;
+  }
+  private async buildPendingNow() {
+    const list = this.pending.splice(0);
+    for (const r of list) {
+      const v = await this.buildVoice(r.t.id, r.t.kind, r.t.tone, r.url, r.rk, r.channels, r.pmEv);
+      const old = this.voices.get(r.t.id);
+      if (this.clock && this.playing) {
+        const when = this.ctx.currentTime + 0.03;
+        this.startVoiceSource(v, [v.input, v.probeIn], when, this.clockPos() + 0.03);
+        this.schedulePm(v, when, this.clockPos() + 0.03);
+        v.el.currentTime = this.clockPos();
+      } else {
+        const live = this.elements().find((el) => !el.paused);
+        const at = live ? live.currentTime : old ? old.el.currentTime : null;
+        if (at != null) v.el.currentTime = at;
+        if (this.playing && live) void v.el.play().catch(() => {});
+      }
+      this.voices.set(r.t.id, v);
+      if (old) {
+        v.mix.gain.value = old.mix.gain.value;
+        if (old.bsrc) { try { old.bsrc.stop(); old.bsrc.disconnect(); } catch { /* ignore */ } old.bsrc = null; }
+        this.disposeVoice(old);
+      }
+      this.setTrackTone(r.t.id, r.t.tone);
+    }
+    const ordered = new Map<string, TrackVoice>();
+    for (const id of this.pendingOrder) { const v = this.voices.get(id); if (v) ordered.set(id, v); }
+    for (const [id, v] of this.voices) if (!ordered.has(id)) { if (v.bsrc) { try { v.bsrc.stop(); } catch { /* ignore */ } } v.el.pause(); }
+    // tracks that were removed from the song stop playing
+    for (const [id] of this.voices) if (!ordered.has(id)) this.voices.delete(id);
+    this.voices = ordered;
+    await Promise.all(this.elements().map((el) => new Promise<void>((res) => { if (el.readyState >= 1) res(); else el.addEventListener('loadedmetadata', () => res(), { once: true }); })));
+    this.durationMs = Math.max(0, ...this.elements().map((el) => (Number.isFinite(el.duration) ? el.duration : 0)), ...[...this.voices.values()].map((v) => v.buf?.duration ?? 0)) * 1000;
+  }
+
+
+  /** Rebuild every track's audio wiring (used if a track stays silent) */
+  private async rewireAll() {
+    for (const v of this.voices.values()) this.pending.push({ t: { id: v.id, kind: v.kind, tone: v.tone, key: '' }, url: v.url, channels: v.amps.length === 2 || v.irs.length === 2 ? 2 : v.kind === 'drums' ? 2 : 1, seconds: 0, rk: v.key, pmEv: v.pmEv });
+    for (const v of this.voices.values()) { v.el.pause(); try { v.src.disconnect(); v.mix.disconnect(); } catch { /* ignore */ } }
+    this.voices = new Map();
+    await this.buildPending();
+  }
+
+  isDouble(t: { kind: TrackKind; tone: ToneData }) {
+    if (t.kind !== 'guitar') return false;
+    return t.tone.double ?? AMPS[t.tone.amp]?.double ?? false;
+  }
+
+  get isPlaying() { return this.playing; }
+}
