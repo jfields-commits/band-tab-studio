@@ -18,6 +18,8 @@ Code: https://github.com/jfields-commits/band-tab-studio (branch `main`).
 - Distorted guitar voicing is matched to Songsterr; double-tracked takes hard left/right with loose per-note timing.
 - Inside a song the top bar keeps only Audio → tab, Versions and Shortcuts. Tone, tuning and name live in each instrument's ⚙ settings;
   metronome, count-in, high-quality sound, export and tempo/notes live in the ☰ menu at the bottom right. The theme picker is on the main menu only.
+- Themes: the original Y2K pack stays. "Desktop 2001" (id `luna`, `src/desktop.ts`) is an experimental full-desktop theme:
+  taskbar, Start menu, title-bar windows, Picky the helper. It only adds UI while the theme is on and must fully clean up when switched off.
 - Bar numbers on every bar. Phone layout only applies under 640 px; the desktop layout stays as is.
 - Never fetch from songsterr.com (their policy forbids automated access). Import works from Guitar Pro files.
 

@@ -6,6 +6,8 @@ import { SongStore, toB64 } from './store';
 applyTheme();
 import { startUpdateCheck } from './update-check';
 startUpdateCheck();
+import { initDesktopTheme } from './desktop';
+initDesktopTheme();
 import { h, toast, promptText, confirmBox, modal } from './ui';
 import type { Editor } from './editor';
 
