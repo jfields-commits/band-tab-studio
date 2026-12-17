@@ -342,7 +342,7 @@ export class Editor {
 
     // bandmates' cursors, in their own color with their name
     for (const p of this.sync.peers) {
-      if (p.track !== this.track) continue;
+      if (p.track !== this.track || (p.idle ?? 0) > 180) continue; // away: no cursor in the tab
       const ab = this.atBeat(this.track, p.bar, p.beat);
       const bb = ab && lookup.findBeat(ab);
       if (!bb) continue;
@@ -1128,11 +1128,21 @@ export class Editor {
   private renderPeers(peers: Presence[]) {
     this.peersEl.innerHTML = '';
     this.peersEl.append(h('button', { class: 'avatar me', style: { background: this.sync.color }, title: `You (${this.userName}) – click to change your name`, onclick: () => this.rename() }, initials(this.userName)));
-    for (const p of peers) {
+    // one avatar per person, even with the song open on two devices: the most recently active one
+    const byName = new Map<string, Presence>();
+    for (const p of peers) { if (p.name === this.userName) continue; const o = byName.get(p.name); if (!o || (p.idle ?? 0) < (o.idle ?? 0)) byName.set(p.name, p); }
+    const AWAY = 180;
+    const people = [...byName.values()].sort((a, b) => (a.idle ?? 0) - (b.idle ?? 0));
+    for (const p of people) {
+      const away = (p.idle ?? 0) > AWAY;
       const where = `${this.store.snap().tracks[p.track]?.name ?? ''}, bar ${p.bar + 1}`;
-      this.peersEl.append(h('span', { class: 'avatar', style: { background: p.color }, title: `${p.name} – ${where}`, onclick: () => { if (p.track !== this.track) this.selectTrack(p.track); this.moveTo(p.bar, p.beat); } }, initials(p.name)));
+      const mins = Math.round((p.idle ?? 0) / 60);
+      this.peersEl.append(h('span', { class: 'avatar' + (away ? ' away' : ''), style: { background: p.color }, title: away ? `${p.name} – away for ${mins} min (last at ${where})` : `${p.name} – ${where}`, onclick: () => { if (p.track !== this.track) this.selectTrack(p.track); this.moveTo(p.bar, p.beat); } }, initials(p.name)));
     }
-    this.peersEl.append(h('span', { class: 'who peers-text' }, peers.length ? `${peers.map((p) => p.name).join(', ')} editing with you` : 'Only you here'));
+    const here = people.filter((p) => (p.idle ?? 0) <= AWAY).map((p) => p.name);
+    const away = people.filter((p) => (p.idle ?? 0) > AWAY).map((p) => p.name);
+    const text = here.length ? `${here.join(', ')} editing with you` : away.length ? `${away.join(', ')} ${away.length > 1 ? 'are' : 'is'} away` : 'Only you here';
+    this.peersEl.append(h('span', { class: 'who peers-text' }, text));
     this.drawOverlay();
   }
 

@@ -61,7 +61,7 @@ export default async (req: Request) => {
       const p = body.presence;
       await s.setJSON(`pres/${song}/${p.client.slice(0, 20)}`, {
         client: p.client.slice(0, 20), name: auth.s!.name, color: String(p.color ?? '#888').slice(0, 9),
-        track: Number(p.track) || 0, bar: Number(p.bar) || 0, beat: Number(p.beat) || 0, string: Number(p.string) || 1, ts: Date.now(),
+        track: Number(p.track) || 0, bar: Number(p.bar) || 0, beat: Number(p.beat) || 0, string: Number(p.string) || 1, idle: Math.max(0, Math.min(86_400, Number(p.idle) || 0)), ts: Date.now(),
       });
     }
     if (body.leave && typeof body.leave === 'string') await s.delete(`pres/${song}/${body.leave.slice(0, 20)}`);

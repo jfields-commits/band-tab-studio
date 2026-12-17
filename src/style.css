@@ -675,3 +675,24 @@ html[data-theme] body { transition: background .3s; }
   .xp-menubar { overflow-x: auto; }
 }
 body:has(.editor) .xp-icons, body:has(.xp-login) .xp-icons { display: none; }
+/* Desktop 2001 on phones: keep the bottom strip clear. Picky lives in the taskbar, the ☰ button sits above
+   Netlify's corner badge, and the taskbar's buttons and clock stay left of it */
+@media (max-width: 640px) {
+  .xp-taskbar { padding-right: 176px; }
+  .xp-tray { order: 2; border-left: 1px solid #092e99; padding: 0 8px; margin-left: 40px; }
+  .xp-tasks { order: 3; padding-left: 4px; }
+  .xp-task { max-width: 120px; }
+  .xp-picky { left: 104px; bottom: 0; z-index: 10010; }
+  .xp-picky-body { animation: none; height: 30px; display: flex; align-items: center; }
+  .xp-picky-body svg { width: 26px !important; height: 29px !important; }
+  .xp-picky .xp-balloon { position: fixed; left: 8px; right: 8px; bottom: 40px; width: auto; margin: 0; }
+  .xp-picky .xp-balloon::after { left: 112px; }
+  .xp-picky .xp-balloon::before { left: 113px; }
+  [data-theme=luna] .corner-menu { bottom: 74px; right: 10px; }
+  [data-theme=luna] .side { padding: 4px 6px; }
+  [data-theme=luna] .side .track { padding: 4px 6px; }
+  [data-theme=luna] #toasts { bottom: 96px; left: 10px; right: 10px; }
+  [data-theme=luna] .update-bar { bottom: 96px; }
+}
+[data-theme=luna] .corner-btn { border-radius: 50%; }
+[data-theme=luna] .corner-item { background: transparent; border: 0; border-radius: 0; }

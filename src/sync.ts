@@ -3,6 +3,8 @@ import { SongStore, toB64, fromB64 } from './store';
 
 export interface Presence {
   client: string; name: string; color: string; track: number; bar: number; beat: number; string: number; ts: number;
+  /** seconds since this person last touched the app */
+  idle?: number;
 }
 
 const COLORS = ['#f97316', '#22c55e', '#38bdf8', '#f43f5e', '#a78bfa', '#2dd4bf', '#facc15', '#f472b6', '#84cc16', '#fb923c'];
@@ -48,8 +50,13 @@ export class SyncProvider {
     this.loaded = true;
     this.loop();
     window.addEventListener('beforeunload', this.leave);
+    window.addEventListener('pagehide', this.leave); // phones often skip beforeunload
     document.addEventListener('visibilitychange', this.onVis);
+    for (const ev of ['pointerdown', 'keydown', 'wheel']) window.addEventListener(ev, this.touch, { passive: true, capture: true });
   }
+
+  /** any tap, click, key or scroll counts as being here */
+  private touch = () => { this.lastActivity = Date.now(); };
 
   stop() {
     this.stopped = true;
@@ -57,7 +64,9 @@ export class SyncProvider {
     void this.flush();
     this.leave();
     window.removeEventListener('beforeunload', this.leave);
+    window.removeEventListener('pagehide', this.leave);
     document.removeEventListener('visibilitychange', this.onVis);
+    for (const ev of ['pointerdown', 'keydown', 'wheel']) window.removeEventListener(ev, this.touch, { capture: true });
   }
 
   private leave = () => {
@@ -65,7 +74,16 @@ export class SyncProvider {
       navigator.sendBeacon?.('/api/sync', new Blob([JSON.stringify({ song: this.song, leave: this.client })], { type: 'application/json' }));
     } catch { /* ignore */ }
   };
-  private onVis = () => { if (!document.hidden) { this.lastActivity = Date.now(); this.kick(); } };
+  // a hidden tab (another tab in front, phone locked or app switched away) is not "here": say goodbye now,
+  // and say hello again as soon as it comes back
+  private onVis = () => {
+    if (document.hidden) { this.leave(); return; }
+    this.lastActivity = Date.now();
+    this.scheduleFlush(10);
+    this.kick();
+  };
+  /** Away long enough that heartbeats stop and the avatar disappears for everyone */
+  private get gone() { return Date.now() - this.lastActivity > 30 * 60_000; }
 
   setCursor(track: number, bar: number, beat: number, string = 1) {
     const c = this.cursor;
@@ -83,19 +101,20 @@ export class SyncProvider {
   private async flush() {
     if (this.sending) { this.scheduleFlush(200); return; }
     const updates = this.pending.splice(0);
-    const presenceDue = Date.now() - this.lastPresenceSent > 4000 || updates.length > 0 || true;
-    if (!updates.length && !presenceDue) return;
+    const present = !document.hidden && !this.gone;
+    if (!updates.length && !present) return;
     this.sending = true;
     if (updates.length) this.onStatus('saving');
     try {
-      const body: any = { song: this.song, presence: { client: this.client, color: this.color, ...this.cursor } };
+      const body: any = { song: this.song };
+      if (present) body.presence = { client: this.client, color: this.color, ...this.cursor, idle: Math.round((Date.now() - this.lastActivity) / 1000) };
       if (updates.length) body.update = toB64(Y.mergeUpdates(updates));
       const r = await fetch('/api/sync', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
       if (r.status === 401) { this.onAuthLost(); return; }
       if (!r.ok) throw new Error('sync failed');
       const d = await r.json();
       if (d.key) this.seen.add(String(d.key).split('/').pop()!);
-      this.lastPresenceSent = Date.now();
+      if (present) this.lastPresenceSent = Date.now();
       this.onStatus('online');
     } catch {
       // keep the updates for the next try
@@ -150,6 +169,6 @@ export class SyncProvider {
     const ms = document.hidden ? 8000 : idle ? 4000 : this.peers.length ? 700 : 1000;
     if (!this.stopped) this.pollTimer = window.setTimeout(this.loop, ms);
     // heartbeat presence
-    if (Date.now() - this.lastPresenceSent > 5000) this.scheduleFlush(10);
+    if (!document.hidden && !this.gone && Date.now() - this.lastPresenceSent > 5000) this.scheduleFlush(10);
   };
 }
