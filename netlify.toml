@@ -10,3 +10,8 @@
   [headers.values]
     X-Robots-Tag = "noindex"
     Referrer-Policy = "same-origin"
+
+[[headers]]
+  for = "/version.json"
+  [headers.values]
+    Cache-Control = "no-cache"

@@ -4,6 +4,8 @@ import { applyTheme, themePicker } from './themes';
 import * as Y from 'yjs';
 import { SongStore, toB64 } from './store';
 applyTheme();
+import { startUpdateCheck } from './update-check';
+startUpdateCheck();
 import { h, toast, promptText, confirmBox, modal } from './ui';
 import type { Editor } from './editor';
 

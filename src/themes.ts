@@ -15,6 +15,12 @@ export const THEMES: Theme[] = [
   { id: 'lan', label: 'Y2K · LAN party', score: { main: '#b6ffcf', secondary: '#5fae84', staff: '#1f5a4a', bar: '#a8ff00' } },
   { id: 'away', label: 'Y2K · Away message', score: { main: '#0a0a0a', secondary: '#4b5a73', staff: '#a9bbd6', bar: '#2457c8' } },
   { id: 'flip', label: 'Y2K · Flip phone', score: { main: '#1d2026', secondary: '#5d6370', staff: '#c3c7cf', bar: '#ff3e9a' } },
+  { id: 'plastic', label: 'Y2K · Plastic guitar tour', score: { main: '#f2f4ff', secondary: '#9aa4d6', staff: '#3a3f7a', bar: '#ff9a1f' } },
+  { id: 'skate', label: 'Y2K · Skate video', score: { main: '#1a1a1a', secondary: '#555048', staff: '#a39d90', bar: '#e23b2e' } },
+  { id: 'top8', label: 'Y2K · Top 8 profile', score: { main: '#ffffff', secondary: '#ff9fd8', staff: '#5a3d6b', bar: '#ff3fbf' } },
+  { id: 'scene', label: 'Y2K · Scene kid', score: { main: '#111111', secondary: '#4b4b4b', staff: '#bdbdbd', bar: '#00e0ff' } },
+  { id: 'wheel', label: 'Y2K · Click wheel', score: { main: '#1c1c1e', secondary: '#6e6e73', staff: '#c7c7cc', bar: '#33c76a' } },
+  { id: 'tuner', label: 'Y2K · Street tuner', score: { main: '#e9f3ff', secondary: '#8fa6c8', staff: '#2c3a66', bar: '#b04bff' } },
 ];
 const KEY = 'bts-theme';
 export function currentTheme(): Theme {

@@ -10,7 +10,7 @@ import {
 } from './model';
 import { StudioEngine, AMPS, MasterSettings, GENRES } from './studio';
 import { KITS } from './drums';
-import { currentTheme, themePicker, Theme } from './themes';
+import { currentTheme, Theme } from './themes';
 
 interface Clip {
   kind: 'bars' | 'beats';
@@ -139,6 +139,8 @@ export class Editor {
     this.api.renderStarted.on(() => { this.rendering = true; });
     this.api.postRenderFinished.on(() => { this.rendering = false; this.drawOverlay(); if (this.barTools) this.showBarTools(); });
     this.studio = new StudioEngine();
+    try { this.studio.hq = localStorage.getItem('bts-hq') === 'on'; } catch { /* ignore */ }
+    if (location.hostname === 'localhost') (window as any).__studio = this.studio;
     this.studio.onBusy = (busy, msg) => { if (this.busyEl) { this.busyEl.textContent = busy ? (msg ?? 'Working…') : ''; this.busyEl.classList.toggle('on', busy); } };
     this.studio.onNotice = (m) => toast(m, 6000);
     const wake = () => { if (this.studio && this.studio.ctx.state !== 'running') void this.studio.ctx.resume(); };
@@ -1158,10 +1160,6 @@ export class Editor {
     speed.addEventListener('input', () => { speedVal.textContent = speed.value + '%'; if (this.api) this.api.playbackSpeed = +speed.value / 100; });
     const loop = h('button', { class: 'toggle loop-btn', title: 'Loop the selected bars or beats' }, '⟲ Loop');
     loop.addEventListener('click', () => { this.loopOn = !this.loopOn; loop.classList.toggle('on', this.loopOn); this.applyLoop(); });
-    const metro = h('button', { class: 'toggle', title: 'Metronome' }, '♪ Click');
-    metro.addEventListener('click', () => { const on = !metro.classList.contains('on'); metro.classList.toggle('on', on); this.studio?.setMetronome(on); });
-    const count = h('button', { class: 'toggle', title: 'Count in one bar before playing' }, '1-2-3-4');
-    count.addEventListener('click', () => { const on = !count.classList.contains('on'); count.classList.toggle('on', on); if (this.studio) { this.studio.countIn = on; this.studio.countInBeats = this.store.snap().master[0]?.num ?? 4; } });
     const palBtn = h('button', { class: 'toggle', title: 'Notation tools' }, '✎ Tools');
     palBtn.addEventListener('click', () => { if (this.palette.visible) { this.palette.hide(); localStorage.setItem('bts-palette', 'off'); } else { this.palette.show(); localStorage.removeItem('bts-palette'); this.drawOverlay(); } });
     const zoom = h('select', { title: 'Zoom' }, ...[0.8, 0.9, 1.05, 1.2, 1.4].map((z) => h('option', { value: String(z), selected: z === (window.innerWidth < 640 ? 0.8 : 1.05) }, Math.round(z * 100) + '%')));
@@ -1170,7 +1168,8 @@ export class Editor {
     this.trackList = h('div', { class: 'tracks' });
     this.drawer = h('div', { class: 'drawer hidden' });
 
-    const tabs: [string, string][] = [['tone', 'Tone'], ['audio', 'Audio → tab'], ['song', 'Song'], ['versions', 'Versions'], ['keys', 'Shortcuts']];
+    // tone lives in each instrument's ⚙ settings; export, tempo and notes in the corner menu
+    const tabs: [string, string][] = [['audio', 'Audio → tab'], ['versions', 'Versions'], ['keys', 'Shortcuts']];
     const tabBtns = h('div', { class: 'drawer-tabs' }, ...tabs.map(([id, label]) => h('button', { 'data-tab': id, onclick: () => this.openDrawer(id) }, label)));
 
     return h('div', { class: 'editor' },
@@ -1180,13 +1179,12 @@ export class Editor {
         this.statusEl,
         h('div', { class: 'spacer' }),
         this.peersEl,
-        themePicker(),
         tabBtns,
       ),
       h('div', { class: 'transport' },
         this.playBtn, stop, this.posEl, (this.busyEl = h('span', { class: 'busy' })),
         h('label', { class: 'speed' }, 'Speed', speed, speedVal),
-        loop, metro, count, palBtn,
+        loop, palBtn,
         h('div', { class: 'spacer' }),
         h('label', null, 'Zoom ', zoom),
       ),
@@ -1195,8 +1193,100 @@ export class Editor {
         h('aside', { class: 'side' }, this.trackList),
         this.scoreArea,
         this.drawer,
+        this.buildCornerMenu(),
       ),
     );
+  }
+
+  // ======================= corner menu (bottom right) =======================
+  private cornerPanel: HTMLDivElement | null = null;
+  private buildCornerMenu(): HTMLElement {
+    const btn = h('button', { class: 'corner-btn', title: 'Playback, export and song options', 'aria-label': 'More options' }, '☰');
+    const wrap = h('div', { class: 'corner-menu' }, btn);
+    const close = () => { this.cornerPanel?.remove(); this.cornerPanel = null; btn.classList.remove('on'); document.removeEventListener('pointerdown', outside, true); };
+    const outside = (e: Event) => { if (this.cornerPanel && !wrap.contains(e.target as Node)) close(); };
+    btn.addEventListener('click', () => {
+      if (this.cornerPanel) { close(); return; }
+      const st = this.studio;
+      const sw = (label: string, hint: string, on: boolean, set: (v: boolean) => void) => {
+        const b = h('button', { class: 'corner-item switch' + (on ? ' on' : ''), title: hint }, h('span', null, label), h('span', { class: 'sw' }));
+        b.addEventListener('click', () => { const v = !b.classList.contains('on'); b.classList.toggle('on', v); set(v); });
+        return b;
+      };
+      const item = (label: string, onClick: () => void, hint = '') => h('button', { class: 'corner-item', title: hint, onclick: () => { close(); onClick(); } }, label);
+      const tracks = this.store.snap().tracks;
+      const p = h('div', { class: 'corner-panel' },
+        h('div', { class: 'corner-group' }, 'Playback'),
+        sw('Metronome', 'Click on every beat', !!st?.metronome, (v) => st?.setMetronome(v)),
+        sw('Count in', 'Count one bar before playing', !!st?.countIn, (v) => { if (st) { st.countIn = v; st.countInBeats = this.store.snap().master[0]?.num ?? 4; } }),
+        sw('High-quality sound', 'Renders at 48 kHz and records distorted guitars as four takes, like a studio mix. Takes longer to prepare and uses more processing.', !!st?.hq, (v) => this.setHq(v)),
+        h('div', { class: 'corner-group' }, 'Instruments'),
+        ...tracks.map((t, i) => item(`⚙ ${t.name}`, () => this.trackSettings(i), 'Tone, tuning and name')),
+        h('div', { class: 'corner-group' }, 'Song'),
+        item('⇩ Export…', () => this.exportDialog()),
+        item('✎ Tempo and notes…', () => this.songDialog()),
+      );
+      this.cornerPanel = p;
+      wrap.append(p);
+      btn.classList.add('on');
+      document.addEventListener('pointerdown', outside, true);
+    });
+    return wrap;
+  }
+
+  private setHq(on: boolean) {
+    if (!this.studio) return;
+    try { localStorage.setItem('bts-hq', on ? 'on' : 'off'); } catch { /* ignore */ }
+    this.studio.hq = on;
+    this.studioDirty = true;
+    this.scheduleStudio(50);
+    toast(on ? 'High-quality sound on. Preparing the audio…' : 'High-quality sound off');
+  }
+
+  private exportDialog() {
+    let pick = 'wav';
+    const opts: [string, string, string][] = [
+      ['wav', 'Audio (.wav)', 'The full mix as it sounds here, with tones and effects'],
+      ['gp', 'Guitar Pro (.gp)', 'Opens in Guitar Pro, Songsterr and most tab apps'],
+      ['midi', 'MIDI (.mid)', 'Notes only, for a DAW'],
+      ['pdf', 'PDF / print', 'The tab on paper'],
+    ];
+    const list = h('div', { class: 'export-list' }, ...opts.map(([id, label, note]) => {
+      const b = h('button', { class: 'export-opt' + (id === pick ? ' on' : ''), onclick: () => { pick = id; list.querySelectorAll('.export-opt').forEach((x) => x.classList.toggle('on', x === b)); } }, h('b', null, label), h('small', null, note));
+      return b;
+    }));
+    modal('Export as', list, [
+      { label: 'Cancel', onClick: () => {} },
+      { label: 'Export', primary: true, onClick: () => {
+        if (pick === 'wav') void this.exportWavToast();
+        else if (pick === 'gp') this.exportGp();
+        else if (pick === 'midi') this.api.downloadMidi();
+        else this.api.print();
+      } },
+    ]);
+  }
+
+  private async exportWavToast() {
+    const b = h('button', { class: 'export-progress', disabled: false }, 'Getting the audio ready…');
+    const bar = h('div', { class: 'export-bar' }, b);
+    document.body.append(bar);
+    try { await this.exportWav(b); } finally { bar.remove(); }
+  }
+
+  private songDialog() {
+    const s = this.store.snap();
+    const tempo = h('input', { type: 'number', min: '20', max: '400', value: String(s.tempo) });
+    const notes = h('textarea', { rows: '6', placeholder: 'Lyrics, key, ideas, who plays what…' }, s.notes);
+    modal('Song', h('div', { class: 'form' }, h('label', null, 'Tempo (BPM)', tempo), h('label', null, 'Notes', notes),
+      h('p', { class: 'hint' }, `${s.master.length} bars · ${s.tracks.length} track${s.tracks.length > 1 ? 's' : ''}`)), [
+      { label: 'Cancel', onClick: () => {} },
+      { label: 'Save', primary: true, onClick: () => {
+        this.store.t(() => {
+          this.store.setMeta('tempo', Math.max(20, Math.min(400, parseInt(tempo.value, 10) || 120)));
+          this.store.setMeta('notes', notes.value);
+        });
+      } },
+    ]);
   }
 
   private renderSide() {
@@ -1241,40 +1331,48 @@ export class Editor {
     if (this.drawerTab === 'song') this.renderSongTab();
   }
 
+  /** Open an instrument's settings (name, tuning, tone) in the side drawer */
   private trackSettings(i: number) {
+    if (i !== this.track) this.selectTrack(i);
+    this.drawerTab = 'tone';
+    this.drawer.classList.remove('hidden');
+    this.renderToneTab();
+    this.root.querySelectorAll('.drawer-tabs button').forEach((b) => b.classList.remove('on'));
+  }
+
+  /** Name, tuning, capo, move and delete: the top of an instrument's settings */
+  private trackSection(i: number): HTMLElement[] {
     const t = this.store.snap().tracks[i];
     const name = h('input', { value: t.name });
-    const body = h('div', { class: 'form' }, h('label', null, 'Name', name));
-    let tuneSel: HTMLSelectElement | null = null, custom: HTMLInputElement | null = null, capo: HTMLInputElement | null = null;
+    name.addEventListener('change', () => { const v = name.value.trim(); if (v && v !== t.name) this.store.setTrack(i, 'name', v); });
+    const out: HTMLElement[] = [h('label', null, 'Name', name)];
     if (t.kind !== 'drums') {
       const group = TUNINGS[tuningGroup(t.kind, t.tuning.length)] ?? [];
-      tuneSel = h('select', null, ...group.map((g) => h('option', { value: g.strings.join(','), selected: g.strings.join() === t.tuning.join() }, g.name)),
+      const tuneSel = h('select', null, ...group.map((g) => h('option', { value: g.strings.join(','), selected: g.strings.join() === t.tuning.join() }, g.name)),
         h('option', { value: 'custom', selected: !group.some((g) => g.strings.join() === t.tuning.join()) }, 'Custom…'));
-      custom = h('input', { value: t.tuning.slice().reverse().map(midiToName).join(' '), placeholder: 'Low to high, like D2 A2 D3 G3 B3 E4' });
-      tuneSel.addEventListener('change', () => { if (tuneSel!.value !== 'custom') custom!.value = tuneSel!.value.split(',').map(Number).reverse().map(midiToName).join(' '); });
-      capo = h('input', { type: 'number', min: '0', max: '12', value: String(t.capo || 0) });
-      body.append(h('label', null, 'Tuning', tuneSel), h('label', null, 'Strings (low to high)', custom), h('label', null, 'Capo', capo));
-    }
-    modal(`Track settings`, body, [
-      { label: 'Delete track', danger: true, onClick: async () => {
-        if (this.store.snap().tracks.length <= 1) { toast('A song needs at least one track'); return false; }
-        if (!(await confirmBox('Delete this track?', `"${t.name}" and everything in it will be removed for everyone. You can undo.`))) return false;
-        this.store.removeTrack(i); this.selectTrack(Math.max(0, i - 1));
-      } },
-      { label: 'Move up', onClick: () => { this.store.moveTrack(i, -1); this.selectTrack(Math.max(0, i - 1)); } },
-      { label: 'Cancel', onClick: () => {} },
-      { label: 'Save', primary: true, onClick: () => {
+      const custom = h('input', { value: t.tuning.slice().reverse().map(midiToName).join(' '), placeholder: 'Low to high, like D2 A2 D3 G3 B3 E4' });
+      const capo = h('input', { type: 'number', min: '0', max: '12', value: String(t.capo || 0) });
+      const apply = () => {
+        const notes = custom.value.trim().split(/[\s,]+/).map(nameToMidi);
+        if (notes.some((n) => n === null) || notes.length !== t.tuning.length) { toast(`Enter ${t.tuning.length} notes like D2 A2 D3 G3 B3 E4`); return; }
         this.store.t(() => {
-          this.store.setTrack(i, 'name', name.value.trim() || t.name);
-          if (custom && capo) {
-            const notes = custom.value.trim().split(/[\s,]+/).map(nameToMidi);
-            if (notes.some((n) => n === null) || notes.length !== t.tuning.length) { toast(`Enter ${t.tuning.length} notes like D2 A2 D3 G3 B3 E4`); return; }
-            this.store.setTrack(i, 'tuning', (notes as number[]).reverse());
-            this.store.setTrack(i, 'capo', Math.max(0, Math.min(12, parseInt(capo.value, 10) || 0)));
-          }
+          this.store.setTrack(i, 'tuning', (notes as number[]).reverse());
+          this.store.setTrack(i, 'capo', Math.max(0, Math.min(12, parseInt(capo.value, 10) || 0)));
         });
-      } },
-    ]);
+      };
+      tuneSel.addEventListener('change', () => { if (tuneSel.value !== 'custom') { custom.value = tuneSel.value.split(',').map(Number).reverse().map(midiToName).join(' '); apply(); } });
+      custom.addEventListener('change', apply);
+      capo.addEventListener('change', apply);
+      out.push(h('label', null, 'Tuning', tuneSel), h('label', null, 'Strings (low to high)', custom), h('label', null, 'Capo', capo));
+    }
+    out.push(h('div', { class: 'row track-actions' },
+      h('button', { onclick: () => { this.store.moveTrack(i, -1); this.trackSettings(Math.max(0, i - 1)); } }, '↑ Move up'),
+      h('button', { class: 'danger', onclick: async () => {
+        if (this.store.snap().tracks.length <= 1) { toast('A song needs at least one track'); return; }
+        if (!(await confirmBox('Delete this track?', `"${t.name}" and everything in it will be removed for everyone. You can undo.`))) return;
+        this.store.removeTrack(i); this.selectTrack(Math.max(0, i - 1)); this.openDrawer('tone');
+      } }, 'Delete track')));
+    return out;
   }
 
   openDrawer(tab: string) {
@@ -1300,8 +1398,10 @@ export class Editor {
     const song = this.store.snap();
     const t = song.tracks[this.track];
     this.drawer.innerHTML = '';
-    this.drawer.append(this.drawerHead('Tone studio'));
-    if (!t) return;
+    if (!t) { this.drawer.append(this.drawerHead('Instrument settings')); return; }
+    // keep typing focus if the panel redraws while editing the name
+    this.drawer.append(this.drawerHead(`${t.name} settings`), ...this.trackSection(this.track),
+      h('div', { class: 'section-label tone-head' }, 'Tone'));
     // genre presets for the whole band
     this.drawer.append(h('div', { class: 'section-label' }, 'Genre presets (whole band)'),
       h('div', { class: 'genre-row' }, ...GENRES.map((g) => h('button', { class: 'genre', title: g.note, onclick: () => this.applyGenre(g.id) }, g.label))));
@@ -1382,7 +1482,7 @@ export class Editor {
         out.textContent = c ? [`Audio: ${c.ctx} @ ${c.rate} Hz · output level ${c.master}`, ...c.tracks.map((t) => `${t.id} (${t.kind}, ${t.amp}): ${t.playing ? 'playing' : 'paused'} at ${t.t}s · in ${t.dry} → amp ${t.wet}${t.bypassed ? ' (amp bypassed)' : ''}`), ...(c.errors.length ? ['Errors:', ...c.errors] : ['No errors'])].join('\n') : 'Not started yet. Press Play first.';
       } }, '🔊 Sound check (press while playing)'), out);
     this.drawer.append(
-      h('div', { class: 'section-label' }, 'Band mix'),
+      h('div', { class: 'section-label' }, 'Band mix (whole song)'),
       mk('bass', 'Bass', -12, 12, 1), mk('mid', 'Mid', -12, 12, 1), mk('treble', 'Treble', -12, 12, 1),
       mk('reverb', 'Room', 0, 1.5, 0.05), mk('volume', 'Master', 0, 1.5, 0.05),
       h('p', { class: 'hint' }, 'A limiter on the output keeps the mix from clipping.'),
@@ -1445,7 +1545,7 @@ export class Editor {
       toast("Couldn't record the audio. Try again.");
     } finally {
       btn.disabled = false;
-      btn.textContent = label;
+      btn.textContent = label ?? '';
     }
   }
 

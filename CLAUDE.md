@@ -16,6 +16,8 @@ Code: https://github.com/jfields-commits/band-tab-studio (branch `main`).
 ## Decisions Joe has made (keep them)
 - Palm mutes always use the darker style (darkens and fades), slightly louder than other notes (~+1.5 dB). No style selector.
 - Distorted guitar voicing is matched to Songsterr; double-tracked takes hard left/right with loose per-note timing.
+- Inside a song the top bar keeps only Audio → tab, Versions and Shortcuts. Tone, tuning and name live in each instrument's ⚙ settings;
+  metronome, count-in, high-quality sound, export and tempo/notes live in the ☰ menu at the bottom right. The theme picker is on the main menu only.
 - Bar numbers on every bar. Phone layout only applies under 640 px; the desktop layout stays as is.
 - Never fetch from songsterr.com (their policy forbids automated access). Import works from Guitar Pro files.
 
