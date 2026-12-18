@@ -66,6 +66,7 @@ code, kbd { background: var(--input-bg); border: 1px solid var(--line); border-r
 .status.online::before { content: '●'; color: var(--ok); margin-right: 5px; }
 .status.saving::before { content: '●'; color: var(--accent); margin-right: 5px; }
 .status.offline { color: #fca5a5; }
+.status.offline::before { content: '●'; color: #f87171; margin-right: 5px; }
 .peers { display: flex; gap: 4px; }
 .avatar { width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; font-size: 11px; font-weight: 700; color: #0b0b0b; border: 2px solid var(--panel); }
 .avatar.me { outline: 2px solid #ffffff40; padding: 0; cursor: pointer; }
@@ -401,6 +402,8 @@ html[data-theme] body { transition: background .3s; }
   .top .title-input { flex: 1; min-width: 0; width: auto; font-size: 15px; }
   .top .status { font-size: 0; }
   .top .status::before { font-size: 12px; }
+  /* phones hide the status words, but being offline must stay readable until the connection is back */
+  .top .status.offline { font-size: 12px; font-weight: 600; white-space: nowrap; }
   .top > .spacer { display: none; }
   .drawer-tabs { order: 10; width: 100%; overflow-x: auto; flex-wrap: nowrap; scrollbar-width: none; padding-bottom: 2px; }
   .drawer-tabs::-webkit-scrollbar { display: none; }

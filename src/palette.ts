@@ -6,6 +6,8 @@ export interface ToolCtx {
   note: NoteData | null; // note on the cursor string
   master: MasterBarData | null;
   drums: boolean;
+  /** note shown above the cursor's bar (text on its first beat) */
+  barNote?: string;
 }
 export interface ToolHost {
   setDuration(d: number): void;
@@ -16,6 +18,7 @@ export interface ToolHost {
   setTremolo(v: number | undefined): void;
   barAction(a: 'ro' | 'rc' | 'alt' | 'dbl' | 'ts' | 'tempo' | 'section'): void;
   beatText(): void;
+  barNote(): void;
   action(a: 'copy' | 'cut' | 'paste' | 'pasteBars' | 'duplicate' | 'insertBeat' | 'deleteNote' | 'deleteBeat' | 'insertBar' | 'appendBar' | 'deleteBar' | 'undo' | 'redo'): void;
 }
 
@@ -101,6 +104,7 @@ export const TOOLS: Tool[] = [
   { id: 'ts', group: 'Bars & structure', icon: '4/4', name: 'Time signature', drums: true, run: (x) => x.barAction('ts') },
   { id: 'tempo', group: 'Bars & structure', icon: '♩=', name: 'Tempo change', drums: true, active: (c) => !!c.master?.tempo, run: (x) => x.barAction('tempo') },
   { id: 'sect', group: 'Bars & structure', icon: 'sect.', name: 'Section marker (Verse, Chorus…)', drums: true, active: (c) => !!c.master?.section, run: (x) => x.barAction('section') },
+  { id: 'barnote', group: 'Bars & structure', icon: '✎ bar', name: 'Note above bar ("play this softly"…)', drums: true, active: (c) => !!c.barNote, run: (x) => x.barNote() },
   { id: 'txt', group: 'Bars & structure', icon: 'TXT', name: 'Text above beat', drums: true, active: bb('txt'), run: (x) => x.beatText() },
 
   { id: 'copy', group: 'Edit', icon: '⧉', name: 'Copy', key: 'Ctrl+C', drums: true, run: (x) => x.action('copy') },

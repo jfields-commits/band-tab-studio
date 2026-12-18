@@ -4,6 +4,7 @@ import { SyncProvider, Presence, colorFor } from './sync';
 import { songToTex } from './tex';
 import { Palette, ToolHost, ToolCtx } from './palette';
 import { h, $, toast, promptText, modal, confirmBox } from './ui';
+import { restoreWithBackup } from './restore';
 import {
   BeatData, NoteData, MasterBarData, DRUM_PIECES, DURATIONS, TUNINGS, AMP_PRESETS, tuningGroup, tuningName,
   midiToName, nameToMidi, clone, emptyBarBeats, TrackKind, ToneData,
@@ -78,7 +79,7 @@ export class Editor {
     this.setStatus('saving');
     this.sync.onStatus = (s) => this.setStatus(s);
     this.sync.onPeers = (p) => this.renderPeers(p);
-    this.sync.onAuthLost = () => { toast('Session expired, please sign in again'); location.reload(); };
+    this.sync.onAuthLost = () => { toast('Session expired, please sign in again'); void this.sync.saveLocal().then(() => location.reload()); };
     try {
       await this.sync.start();
     } catch (e) {
@@ -575,8 +576,33 @@ export class Editor {
         if (t === null) return;
         self.editBeat((b) => { if (t.trim()) b.txt = t.trim(); else delete b.txt; }, false);
       },
+      barNote: () => void self.barNote(),
       action: (a) => self.action(a),
     };
+  }
+
+  /** A short note above a bar for whoever plays or edits it. Stored as text on the bar's first beat,
+   *  so it shows in the tab, survives Guitar Pro export and moves with the bar. */
+  private async barNote() {
+    if (this.preview) return toast('Previewing a version. Restore it or go back to edit.');
+    const range = this.selRange();
+    const from = range ? range[0].bar : this.cur.bar;
+    const to = range ? range[1].bar : this.cur.bar;
+    const bars = this.bars();
+    const cur = bars[from]?.[0]?.txt ?? '';
+    const where = from === to ? `bar ${from + 1}` : `bars ${from + 1}–${to + 1}`;
+    const t = await promptText(`Note above ${where}`, cur, 'e.g. "play this softly"');
+    if (t === null) return;
+    const text = t.trim().slice(0, 120);
+    this.store.t(() => {
+      const now = this.bars();
+      for (let bi = from; bi <= to; bi++) {
+        const b = clone(now[bi]?.[0] ?? { d: 4, rest: true, notes: [] });
+        if (text) b.txt = text; else delete b.txt;
+        this.store.setBeat(this.track, bi, 0, b);
+      }
+    });
+    toast(text ? `Note added above ${where}` : `Note removed from ${where}`);
   }
 
   private async barAction(a: 'ro' | 'rc' | 'alt' | 'dbl' | 'ts' | 'tempo' | 'section') {
@@ -1003,7 +1029,7 @@ export class Editor {
   };
 
   private updatePalette() {
-    this.palette.update({ beat: this.beat(), note: this.noteAtCursor() ?? (this.isDrums() ? this.beat()?.notes[0] ?? null : null), master: this.master(), drums: this.isDrums() } as ToolCtx);
+    this.palette.update({ beat: this.beat(), note: this.noteAtCursor() ?? (this.isDrums() ? this.beat()?.notes[0] ?? null : null), master: this.master(), drums: this.isDrums(), barNote: this.bars()[this.cur.bar]?.[0]?.txt } as ToolCtx);
   }
 
   // ======================= playback =======================
@@ -1061,7 +1087,8 @@ export class Editor {
   }
 
   // ======================= versions =======================
-  async saveVersion(label: string, auto = false) {
+  /** Returns true once the server has stored the version */
+  async saveVersion(label: string, auto = false): Promise<boolean> {
     const state = this.store.snap();
     try {
       const r = await fetch('/api/versions', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ song: this.songId, label, auto, state }) });
@@ -1070,7 +1097,8 @@ export class Editor {
       this.dirtySinceVersion = false;
       if (!auto) toast('Version saved');
       if (this.drawerTab === 'versions') void this.renderVersionsTab();
-    } catch { if (!auto) toast('Could not save the version'); }
+      return true;
+    } catch { if (!auto) toast('Could not save the version'); return false; }
   }
 
   private async previewVersion(id: string) {
@@ -1085,11 +1113,14 @@ export class Editor {
       h('span', null, `Previewing version from ${new Date(v.ts).toLocaleString()}${v.label ? ` – "${v.label}"` : ''}`),
       h('button', { class: 'primary', onclick: async () => {
         if (!(await confirmBox('Restore this version?', 'The song will be replaced for everyone. You can undo this, and the current state is saved as a version first.', 'Restore'))) return;
-        await this.saveVersion('Before restore', true);
         const snap = this.preview!;
-        this.exitPreview();
-        this.store.replaceAll(snap);
-        toast('Version restored');
+        const ok = await restoreWithBackup({
+          snap,
+          backup: () => this.saveVersion('Before restore', true),
+          restore: (v) => { this.exitPreview(); this.store.replaceAll(v); },
+          askRetry: () => confirmBox('Could not save a safety copy', 'The current song was not changed. Restoring needs a safety copy of it first, and that could not be saved (check your connection).', 'Try again'),
+        });
+        if (ok) toast('Version restored');
       } }, 'Restore this version'),
       h('button', { onclick: () => this.exitPreview() }, 'Back to current'),
     );

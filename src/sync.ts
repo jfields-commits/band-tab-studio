@@ -1,5 +1,6 @@
 import * as Y from 'yjs';
 import { SongStore, toB64, fromB64 } from './store';
+import { pendingStore } from './pending';
 
 export interface Presence {
   client: string; name: string; color: string; track: number; bar: number; beat: number; string: number; ts: number;
@@ -23,6 +24,10 @@ export class SyncProvider {
   private snapId = '';
   private lastTs = 0;
   private pending: Uint8Array[] = [];
+  /** edits sent but not yet acknowledged by the server */
+  private inflight: Uint8Array[] = [];
+  private flushFailed = false;
+  private persisting: Promise<void> = Promise.resolve();
   private flushTimer: number | null = null;
   private pollTimer: number | null = null;
   private stopped = false;
@@ -36,17 +41,40 @@ export class SyncProvider {
   onAuthLost: () => void = () => {};
   loaded = false;
 
-  constructor(public song: string, public store: SongStore) {
+  constructor(public song: string, public store: SongStore, private local = pendingStore) {
     store.doc.on('update', (u: Uint8Array, origin: unknown) => {
       if (origin === 'remote') return;
       this.pending.push(u);
+      this.persist();
       this.lastActivity = Date.now();
       this.scheduleFlush();
     });
   }
 
+  /** Edits not yet acknowledged by the server */
+  get unsent() { return this.pending.length + this.inflight.length; }
+
+  /** Keep a copy of every unacknowledged edit on this device */
+  private persist() {
+    const all = [...this.inflight, ...this.pending];
+    const merged = all.length ? Y.mergeUpdates(all) : null;
+    this.persisting = this.persisting.then(() => this.local.save(this.song, merged)).catch(() => {});
+  }
+  /** Resolves once the local copy of unsent edits is written (call before a reload) */
+  saveLocal() { return this.persisting; }
+
   async start() {
     await this.pull();
+    // edits from an earlier visit that never reached the server (offline, reload, expired sign-in)
+    try {
+      const left = await this.local.load(this.song);
+      if (left && left.length) {
+        Y.applyUpdate(this.store.doc, left, 'remote');
+        this.pending.unshift(left);
+        this.persist();
+        this.scheduleFlush(10);
+      }
+    } catch { /* no local storage: nothing to recover */ }
     this.loaded = true;
     this.loop();
     window.addEventListener('beforeunload', this.leave);
@@ -101,6 +129,7 @@ export class SyncProvider {
   private async flush() {
     if (this.sending) { this.scheduleFlush(200); return; }
     const updates = this.pending.splice(0);
+    this.inflight = updates;
     const present = !document.hidden && !this.gone;
     if (!updates.length && !present) return;
     this.sending = true;
@@ -110,15 +139,28 @@ export class SyncProvider {
       if (present) body.presence = { client: this.client, color: this.color, ...this.cursor, idle: Math.round((Date.now() - this.lastActivity) / 1000) };
       if (updates.length) body.update = toB64(Y.mergeUpdates(updates));
       const r = await fetch('/api/sync', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
-      if (r.status === 401) { this.onAuthLost(); return; }
+      if (r.status === 401) {
+        this.pending.unshift(...updates);
+        this.inflight = [];
+        this.persist();
+        this.onAuthLost();
+        return;
+      }
       if (!r.ok) throw new Error('sync failed');
       const d = await r.json();
       if (d.key) this.seen.add(String(d.key).split('/').pop()!);
       if (present) this.lastPresenceSent = Date.now();
-      this.onStatus('online');
+      this.inflight = [];
+      this.flushFailed = false;
+      if (updates.length) this.persist();
+      // "Saved" only once nothing is waiting, including edits made while this request was out
+      if (this.pending.length) { this.onStatus('saving'); this.scheduleFlush(50); }
+      else this.onStatus('online');
     } catch {
       // keep the updates for the next try
       this.pending.unshift(...updates);
+      this.inflight = [];
+      this.flushFailed = true;
       this.onStatus('offline');
       this.scheduleFlush(3000);
     } finally {
@@ -159,7 +201,7 @@ export class SyncProvider {
     try {
       if (!document.hidden) {
         await this.pull();
-        this.onStatus(this.pending.length ? 'saving' : 'online');
+        this.onStatus(this.unsent ? (this.flushFailed ? 'offline' : 'saving') : 'online');
       }
     } catch (e) {
       if ((e as Error).message !== 'auth') this.onStatus('offline');

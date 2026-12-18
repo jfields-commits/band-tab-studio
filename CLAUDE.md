@@ -11,6 +11,7 @@ Code: https://github.com/jfields-commits/band-tab-studio (branch `main`).
 - `src/drums.ts`: drum engine (records one-shots, sequences hits with humanize, buses, room).
 - `src/audio2tab.ts` + `src/riff3.ts`: audio-to-tab transcription (Basic Pitch + riff logic).
 - `src/importers.ts`: Guitar Pro / MusicXML import. `src/themes.ts` + `src/style.css`: themes.
+- `src/sync.ts`: live sync; unsent edits are kept on the device (`src/pending.ts`, IndexedDB) until the server acknowledges them.
 - `src/main.ts`: sign-in, song list (main menu), bug/idea form. `netlify/functions/*.mts`: API (auth, songs, sync, versions, feedback).
 
 ## Decisions Joe has made (keep them)
@@ -24,7 +25,8 @@ Code: https://github.com/jfields-commits/band-tab-studio (branch `main`).
 - Never fetch from songsterr.com (their policy forbids automated access). Import works from Guitar Pro files.
 
 ## Testing
-- `npx tsc --noEmit -p .` and `npm run build` must pass.
+- `npx tsc --noEmit -p .`, `npm test` (Vitest, `tests/`) and `npm run build` must pass.
+- How simultaneous edits resolve, and the known limits: `docs/collaboration.md`.
 - `npm run build && npm run dev:server` runs the whole app locally at http://localhost:8888 with a local store.
   The local-only passcode is in `scripts/dev-server.mts`. Never use or type the real band passcode.
 - Test changes in a real browser (Playwright with Chrome works) before deploying.
