@@ -1,0 +1,32 @@
+name: Bug report
+description: Report something that used to work or behaves incorrectly.
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: "This repository is public. Use a small fictional example where possible. Leave out passcodes, private song material, member details, and unredacted logs."
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Start from a fresh or fictional tab and list the smallest set of steps.
+    validations:
+      required: true
+  - type: textarea
+    id: behavior
+    attributes:
+      label: Expected and actual behavior
+      description: Describe what you expected and what happened instead.
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Browser and device
+      placeholder: "Chrome on Windows, for example"
+  - type: textarea
+    id: impact
+    attributes:
+      label: Impact and frequency
+      description: Say how often it happens and whether there is a workaround.

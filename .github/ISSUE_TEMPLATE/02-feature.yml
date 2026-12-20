@@ -1,0 +1,27 @@
+name: Feature request
+description: Describe an improvement with a clear outcome for the band.
+title: "[Feature] "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: "This repository is public. Use a small fictional example where possible. Leave out passcodes, private song material, member details, and unredacted logs."
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem to solve
+      description: Describe who is affected and what gets in their way today.
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: Desired outcome
+      description: Give a concrete example of what someone should be able to do.
+    validations:
+      required: true
+  - type: textarea
+    id: constraints
+    attributes:
+      label: Constraints and alternatives
+      description: Mention any workarounds, tradeoffs, or behavior that should stay the same.

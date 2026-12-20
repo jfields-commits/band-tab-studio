@@ -47,3 +47,7 @@ npm run typecheck
 ```
 
 The functions live in `netlify/functions` (auth, songs, sync, versions) and use Netlify Blobs for storage. The front end is Vite + TypeScript, with alphaTab (MPL-2.0) for notation and playback and Yjs for collaboration.
+
+## Bugs, features, and ideas
+
+Use the [GitHub issue forms](https://github.com/jfields-commits/band-tab-studio/issues/new/choose) to report a bug, request a feature, or start a brainstorm. See the [GitHub intake guide](docs/github-intake.md) for how to turn an issue into a Spec Kit task.

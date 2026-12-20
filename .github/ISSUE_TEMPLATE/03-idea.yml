@@ -1,0 +1,24 @@
+name: Brainstorm an idea
+description: Capture an early idea and explore it before choosing what to build.
+title: "[Idea] "
+body:
+  - type: markdown
+    attributes:
+      value: "This repository is public. Use a small fictional example where possible. Leave out passcodes, private song material, member details, and unredacted logs."
+  - type: textarea
+    id: idea
+    attributes:
+      label: Idea or question
+      description: Describe the possibility you want to explore.
+    validations:
+      required: true
+  - type: textarea
+    id: motivation
+    attributes:
+      label: Why it might help
+      description: Describe the band's workflow or problem that prompted the idea.
+  - type: textarea
+    id: options
+    attributes:
+      label: Options and open questions
+      description: Capture alternatives, unknowns, or a small experiment that might help.
