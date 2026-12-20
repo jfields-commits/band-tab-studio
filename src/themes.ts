@@ -16,6 +16,8 @@ export const THEMES: Theme[] = [
   { id: 'away', label: 'Y2K · Away message', score: { main: '#0a0a0a', secondary: '#4b5a73', staff: '#a9bbd6', bar: '#2457c8' } },
   { id: 'flip', label: 'Y2K · Flip phone', score: { main: '#1d2026', secondary: '#5d6370', staff: '#c3c7cf', bar: '#ff3e9a' } },
   { id: 'luna', label: 'Experimental · Desktop 2001', score: { main: '#000000', secondary: '#555555', staff: '#a0a0a0', bar: '#316ac5' } },
+  { id: 'win98', label: 'Experimental · Desktop 98', score: { main: '#000000', secondary: '#404040', staff: '#808080', bar: '#000080' } },
+  { id: 'macos9', label: 'Experimental · Platinum desktop', score: { main: '#000000', secondary: '#4a4a4a', staff: '#9a9aa8', bar: '#3a3aa8' } },
 ];
 const KEY = 'bts-theme';
 export function currentTheme(): Theme {
