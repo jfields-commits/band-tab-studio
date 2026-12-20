@@ -5,6 +5,7 @@ import { songToTex } from './tex';
 import { Palette, ToolHost, ToolCtx } from './palette';
 import { h, $, toast, promptText, modal, confirmBox, focusedByPointer } from './ui';
 import { Versions } from './versions';
+import { Talk, renderPanel as renderTalk, showBar, Anchor } from './comments';
 import {
   BeatData, NoteData, MasterBarData, DRUM_PIECES, DURATIONS, TUNINGS, AMP_PRESETS, tuningGroup, tuningName,
   midiToName, nameToMidi, clone, emptyBarBeats, TrackKind, ToneData, barTiming, beatsText, restsToFill,
@@ -56,6 +57,7 @@ export class Editor {
   private mix = new Map<string, { mute: boolean; solo: boolean; vol: number }>();
   private preview: SongSnap | null = null;
   private versions!: Versions;
+  talk: Talk;
   private destroyed = false;
   private rendering = false;
   private playerReady = false;
@@ -71,6 +73,7 @@ export class Editor {
     this.sync = new SyncProvider(songId, this.store);
     this.sync.color = colorFor(userName);
     this.palette = new Palette(this.host(), () => this.palette.hide());
+    this.talk = new Talk(this.store, userName);
     this.root = this.buildUI();
     this.versions = new Versions({
       songId,
@@ -111,7 +114,10 @@ export class Editor {
       this.scheduleRender();
       this.renderSide();
       if (local) this.scheduleIndex();
+      this.noteChanges(local);
     });
+    this.noteChanges(false);
+    this.store.onTalk(() => this.onTalkChange());
     this.renderSide();
     this.scheduleIndex(3000);
     this.scheduleRender(0);
@@ -372,6 +378,9 @@ export class Editor {
       }
       this.overlay.append(h('div', { class: 'peer-tag', style: { left: px + 'px', top: tagY + 'px', background: p.color } }, p.name));
     }
+
+    // comments and reactions on bars
+    if (!this.preview) this.drawTalkMarkers();
 
     // bars that don't add up to their time signature (#9)
     if (!this.preview) this.drawBarTiming(tr.bars, song.master);
@@ -876,6 +885,7 @@ export class Editor {
         toast(`Deleted ${to - from + 1} bar${to > from ? 's' : ''} (all tracks)`);
         return this.moveTo(from, 0);
       }
+      case 'comment': this.openComments(this.store.barKey(this.cur.bar) ?? null); return;
       case 'fillRests': {
         const range = this.selRange();
         const from = range ? range[0].bar : this.cur.bar, to = range ? range[1].bar : this.cur.bar;
@@ -1090,6 +1100,7 @@ export class Editor {
       btn('Paste as new bars', 'Ctrl+Shift+V – inserts after the selection', () => this.action('pasteBars')),
       btn('Duplicate', 'Ctrl+D – copies these bars right after, on every track', () => this.action('duplicate')),
       btn('Delete', 'Ctrl+Del – removes these bars from every track', () => this.action('deleteBar')),
+      btn('💬 Comment', 'Comment or react on these bars', () => this.openComments(this.store.barKey(r[0].bar) ?? null)),
       btn('Loop', 'Loop these bars', () => { if (!this.loopOn) (this.root.querySelector('.transport .loop-btn') as HTMLButtonElement | null)?.click(); else this.applyLoop(); }));
     // place it above the first selected bar
     const lookup = this.api.renderer.boundsLookup;
@@ -1317,6 +1328,111 @@ export class Editor {
     this.renderPeers(this.sync.peers);
   }
 
+  // ======================= comments, reactions and recent changes =======================
+  openComments(barKey: string | null) {
+    showBar(barKey);
+    if (this.drawerTab !== 'comments' || this.drawer.classList.contains('hidden')) this.openDrawer('comments');
+    else this.renderComments();
+  }
+  private talkDirty = false;
+  private onTalkChange() {
+    this.drawOverlay();
+    this.updateCornerBadge();
+    if (this.drawerTab !== 'comments' || this.drawer.classList.contains('hidden')) return;
+    // don't redraw under someone typing a comment; catch up when they leave the box
+    const a = document.activeElement as HTMLElement | null;
+    if (a && this.drawer.contains(a) && (a.tagName === 'TEXTAREA' || a.tagName === 'INPUT')) {
+      if (!this.talkDirty) { this.talkDirty = true; a.addEventListener('blur', () => { this.talkDirty = false; setTimeout(() => { if (this.drawerTab === 'comments') this.renderComments(); }, 150); }, { once: true }); }
+      return;
+    }
+    this.renderComments();
+  }
+  private updateCornerBadge() {
+    const n = this.talk.unread(this.songId);
+    const b = this.root.querySelector('.corner-btn') as HTMLElement | null;
+    if (!b) return;
+    b.classList.toggle('has-news', n > 0);
+    b.setAttribute('aria-label', n ? `More options, ${n} new comment${n > 1 ? 's' : ''}` : 'More options');
+  }
+  private sectionAt(i: number): string | undefined {
+    const m = this.store.snap().master;
+    for (let j = Math.min(i, m.length - 1); j >= 0; j--) if (m[j]?.section) return m[j].section;
+    return undefined;
+  }
+  private barLabel(i: number) { const sec = this.sectionAt(i); return `Bar ${i + 1}${sec ? ` · ${sec}` : ''}`; }
+  private renderComments() {
+    renderTalk(this.drawer, {
+      talk: this.talk, songId: this.songId,
+      here: () => {
+        const key = this.store.barKey(this.cur.bar);
+        if (!key) return null;
+        const anchor: Anchor = { bar: key, barNo: this.cur.bar, section: this.sectionAt(this.cur.bar) };
+        const tr = this.tr();
+        const note = this.noteAtCursor();
+        const noteAnchor = note && tr ? { ...anchor, track: tr.id, beat: this.cur.beat, string: tr.kind === 'drums' ? undefined : this.cur.string } : undefined;
+        return { anchor, label: this.barLabel(this.cur.bar).replace('Bar', 'bar'), noteAnchor, noteLabel: note && tr ? `${tr.name}, beat ${this.cur.beat + 1}${tr.kind === 'drums' ? '' : `, string ${this.cur.string}`}` : undefined };
+      },
+      jump: (i, a) => {
+        if (a?.track) { const ti = this.store.snap().tracks.findIndex((t) => t.id === a.track); if (ti >= 0 && ti !== this.track) this.selectTrack(ti); }
+        if (a?.string) this.cur.string = a.string;
+        this.moveTo(i, a?.beat ?? 0);
+      },
+      barLabel: (i) => this.barLabel(i),
+      trackName: (id) => this.store.snap().tracks.find((t) => t.id === id)?.name ?? 'a deleted track',
+      drawerHead: (t) => this.drawerHead(t),
+    });
+    this.updateCornerBadge();
+  }
+  /** 💬 2 and reaction emoji at the top left of bars people talked about */
+  private drawTalkMarkers() {
+    const lookup = this.api.renderer.boundsLookup!;
+    const keys = this.store.barKeys();
+    const count = new Map<string, number>();
+    for (const c of this.talk.all()) if (!c.parent && !c.resolved) count.set(c.anchor.bar, (count.get(c.anchor.bar) ?? 0) + 1);
+    keys.forEach((k, bi) => {
+      const n = count.get(k) ?? 0;
+      const reacts = this.talk.reactionsFor('bar:' + k);
+      if (!n && !reacts.size) return;
+      const ab = this.atBeat(this.track, bi, 0);
+      const bb = ab && lookup.findBeat(ab);
+      if (!bb) return;
+      const rb = bb.barBounds.realBounds;
+      const em = [...reacts.entries()].map(([e, names]) => `${e}${names.length > 1 ? names.length : ''}`).join(' ');
+      this.overlay.append(h('button', {
+        class: 'bar-talk', style: { left: rb.x + 18 + 'px', top: rb.y - 13 + 'px' }, onmousedown: (e: Event) => e.stopPropagation(),
+        title: `${n ? `${n} comment${n > 1 ? 's' : ''}` : ''}${n && reacts.size ? ' · ' : ''}${[...reacts.entries()].map(([e, names]) => `${e} ${names.join(', ')}`).join(' · ')}`,
+        'aria-label': `Bar ${bi + 1}: ${n} comment${n === 1 ? '' : 's'}${reacts.size ? ', reactions ' + em : ''}. Open`,
+        onclick: () => this.openComments(k),
+      }, n ? `💬 ${n}` : '', n && em ? ' ' : '', em));
+    });
+  }
+  /** Remember what each bar looked like, and log my own edits as "recent changes" for bandmates to react to */
+  private talkPrev: { keys: string[]; bars: Map<string, string[]> } | null = null;
+  private noteChanges(local: boolean) {
+    const s = this.store.snap();
+    const keys = this.store.barKeys();
+    const bars = new Map(s.tracks.map((t) => [t.id, t.bars.map((b) => JSON.stringify(b))]));
+    const prev = this.talkPrev;
+    this.talkPrev = { keys, bars };
+    if (!local || !prev || this.preview) return;
+    if (keys.length !== prev.keys.length) {
+      const added = keys.length > prev.keys.length;
+      let at = 0;
+      while (at < Math.min(keys.length, prev.keys.length) && keys[at] === prev.keys[at]) at++;
+      const n = Math.abs(keys.length - prev.keys.length);
+      const src = added ? keys : prev.keys;
+      this.talk.record(added ? 'added' : 'removed', Array.from({ length: n }, (_, j) => ({ key: src[at + j] ?? src[at], no: at + j })));
+      return;
+    }
+    for (const [id, now] of bars) {
+      const before = prev.bars.get(id);
+      if (!before || before.length !== now.length) continue;
+      const changed: { key: string; no: number }[] = [];
+      now.forEach((b, i) => { if (b !== before[i] && keys[i] === prev.keys[i]) changed.push({ key: keys[i], no: i }); });
+      if (changed.length && changed.length <= 8) this.talk.record('edited', changed, id);
+    }
+  }
+
   // ======================= search index (song list search, #12) =======================
   private indexTimer = 0;
   private lastIndex = '';
@@ -1428,6 +1544,7 @@ export class Editor {
         h('div', { class: 'corner-group' }, 'Instruments'),
         ...tracks.map((t, i) => item(`⚙ ${t.name}`, () => this.trackSettings(i), 'Tone, tuning and name')),
         h('div', { class: 'corner-group' }, 'Song'),
+        item(`💬 Comments & changes${this.talk.unread(this.songId) ? ` (${this.talk.unread(this.songId)} new)` : ''}`, () => this.openComments(null)),
         item('⇩ Export…', () => this.exportDialog()),
         item('✎ Tempo and notes…', () => this.songDialog()),
       );
@@ -1594,6 +1711,7 @@ export class Editor {
       if (tab === 'song') this.renderSongTab();
       if (tab === 'versions') void this.versions.renderPanel(this.drawer);
       if (tab === 'keys') this.renderKeysTab();
+      if (tab === 'comments') this.renderComments();
     }
     this.root.querySelectorAll('.drawer-tabs button').forEach((b) => b.classList.toggle('on', (b as HTMLElement).dataset.tab === this.drawerTab));
   }

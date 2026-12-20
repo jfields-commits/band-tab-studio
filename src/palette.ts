@@ -19,7 +19,7 @@ export interface ToolHost {
   barAction(a: 'ro' | 'rc' | 'alt' | 'dbl' | 'ts' | 'tempo' | 'section'): void;
   beatText(): void;
   barNote(): void;
-  action(a: 'copy' | 'cut' | 'paste' | 'pasteBars' | 'duplicate' | 'insertBeat' | 'deleteNote' | 'deleteBeat' | 'insertBar' | 'appendBar' | 'deleteBar' | 'fillRests' | 'undo' | 'redo'): void;
+  action(a: 'copy' | 'cut' | 'paste' | 'pasteBars' | 'duplicate' | 'insertBeat' | 'deleteNote' | 'deleteBeat' | 'insertBar' | 'appendBar' | 'deleteBar' | 'fillRests' | 'comment' | 'undo' | 'redo'): void;
 }
 
 interface Tool {
@@ -106,6 +106,7 @@ export const TOOLS: Tool[] = [
   { id: 'sect', group: 'Bars & structure', icon: 'sect.', name: 'Section marker (Verse, Chorus…)', drums: true, active: (c) => !!c.master?.section, run: (x) => x.barAction('section') },
   { id: 'barnote', group: 'Bars & structure', icon: '✎ bar', name: 'Note above bar ("play this softly"…)', drums: true, active: (c) => !!c.barNote, run: (x) => x.barNote() },
   { id: 'fill', group: 'Rhythm', icon: '+𝄽', name: 'Fill bar with rests (tops up a short bar)', drums: true, run: (x) => x.action('fillRests') },
+  { id: 'cmt', group: 'Bars & structure', icon: '💬', name: 'Comment or react on this bar', drums: true, run: (x) => x.action('comment') },
   { id: 'txt', group: 'Bars & structure', icon: 'TXT', name: 'Text above beat', drums: true, active: bb('txt'), run: (x) => x.beatText() },
 
   { id: 'copy', group: 'Edit', icon: '⧉', name: 'Copy', key: 'Ctrl+C', drums: true, run: (x) => x.action('copy') },
@@ -145,12 +146,12 @@ const SHORT: Record<string, string> = {
   h: 'Hammer/pull', sl: 'Slide', ss: 'Shift slide', sib: 'In below', sia: 'In above', sod: 'Out down', sou: 'Out up',
   bh: '½ bend', bf: 'Full bend', br: 'Bend+rel.', pb: 'Pre-bend', v: 'Vibrato', vw: 'Wide vib.', tp8: 'Trem. 8th', tp16: 'Trem. 16th', tp32: 'Trem. 32nd',
   nh: 'Natural h.', ah: 'Artif. h.', ph: 'Pinch h.', th: 'Tapped h.', tt: 'Tap', lht: 'LH tap', slap: 'Slap', pop: 'Pop', su: 'Strum up', sd: 'Strum down',
-  ro: 'Repeat start', rc: 'Repeat end', alt: 'Ending 1, 2…', dbl: 'Double bar', ts: 'Time sig.', tempo: 'Tempo', sect: 'Verse/Chorus', barnote: 'Bar note', txt: 'Beat text',
+  cmt: 'Comment', ro: 'Repeat start', rc: 'Repeat end', alt: 'Ending 1, 2…', dbl: 'Double bar', ts: 'Time sig.', tempo: 'Tempo', sect: 'Verse/Chorus', barnote: 'Bar note', txt: 'Beat text',
 };
 /** Shown without opening "More" */
 const CORE = new Set(['d1', 'd2', 'd4', 'd8', 'd16', 'dot', 'tup3', 'rest', 'tie', 'fill',
   'pm', 'x', 'lr', 'acc', 'g', 'h', 'sl', 'bf', 'v', 'vw', 'nh', 'ph', 'tt', 'dyp', 'dymf', 'dyf', 'cres', 'dec',
-  'ro', 'rc', 'alt', 'sect', 'ts', 'copy', 'cut', 'paste', 'undo', 'redo']);
+  'ro', 'rc', 'alt', 'sect', 'ts', 'cmt', 'copy', 'cut', 'paste', 'undo', 'redo']);
 const kbd = (k?: string) => (k ? k.replace('Ctrl+Shift+', 'Ctrl⇧').replace('Ctrl+', 'Ctrl ').replace('Alt+', 'Alt').replace('Shift+', '⇧') : '');
 
 const store = {

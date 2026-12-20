@@ -67,20 +67,34 @@ export class SongStore {
   meta = this.doc.getMap<any>('meta');
   master = this.doc.getArray<MasterBarData>('master');
   tracks = this.doc.getArray<Y.Map<any>>('tracks');
+  /** Talk about the music, outside undo, versions and restores: comments, emoji reactions, recent changes */
+  comments = this.doc.getMap<any>('comments');
+  reactions = this.doc.getMap<number>('reactions');
+  activity = this.doc.getArray<any>('activity');
   undo: Y.UndoManager;
   private snapCache: SongSnap | null = null;
   listeners = new Set<(local: boolean) => void>();
+  /** called when only comments, reactions or activity changed */
+  talkListeners = new Set<(local: boolean) => void>();
+  private musicChanged = true;
 
   constructor() {
     this.undo = new Y.UndoManager([this.meta, this.master, this.tracks], {
       trackedOrigins: new Set(['local']),
       captureTimeout: 400,
     });
+    this.doc.on('afterTransaction', (tr: Y.Transaction) => {
+      const touches = (t: Y.AbstractType<any>) => tr.changed.has(t) || tr.changedParentTypes.has(t);
+      const talkOnly = (touches(this.comments) || touches(this.reactions) || touches(this.activity)) && !touches(this.meta) && !touches(this.master) && !touches(this.tracks);
+      this.musicChanged = !talkOnly;
+    });
     this.doc.on('update', (_u: Uint8Array, origin: unknown) => {
+      const local = origin === 'local' || origin === 'talk' || origin instanceof Y.UndoManager;
+      if (!this.musicChanged) { for (const l of this.talkListeners) l(local); return; }
       this.snapCache = null;
       if (origin === 'remote') this.scheduleRepair();
-      const local = origin === 'local' || origin instanceof Y.UndoManager;
       for (const l of this.listeners) l(local);
+      for (const l of this.talkListeners) l(local);
     });
   }
 
@@ -115,6 +129,16 @@ export class SongStore {
     this.listeners.add(fn);
     return () => this.listeners.delete(fn);
   }
+
+  onTalk(fn: (local: boolean) => void) {
+    this.talkListeners.add(fn);
+    return () => this.talkListeners.delete(fn);
+  }
+  /** Stable id of master bar i: survives edits to the bar, moves with it when bars are inserted or deleted */
+  barKey(i: number): string | undefined { return i >= 0 && i < this.master.length ? slotKey(this.master, i) : undefined; }
+  barKeys(): string[] { return this.master.toArray().map((_, i) => slotKey(this.master, i) ?? ''); }
+  /** Changes to comments and reactions (origin 'local' so they sync, but not tracked by undo) */
+  talk(fn: () => void) { this.doc.transact(fn, 'talk'); }
 
   isEmpty() {
     return this.master.length === 0 && this.tracks.length === 0;
