@@ -79,7 +79,7 @@ code, kbd { background: var(--input-bg); border: 1px solid var(--line); border-r
 .transport label { flex-direction: row; align-items: center; gap: 6px; }
 .transport .play { width: 44px; font-size: 16px; background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
 .transport .pos { font-variant-numeric: tabular-nums; color: var(--muted); font-size: 13px; min-width: 92px; }
-.transport .speed input { width: 110px; }
+.transport .speed input, .transport .song-volume input { width: 110px; }
 .val { font-variant-numeric: tabular-nums; font-size: 12px; color: var(--text); min-width: 34px; }
 .preview-banner { display: none; }
 .previewing .preview-banner { display: flex; align-items: center; gap: 10px; padding: 8px 14px; background: #1e293b; border-bottom: 1px solid #334155; color: #bfdbfe; }
@@ -436,12 +436,11 @@ html[data-theme] body { transition: background .3s; }
   .drawer-tabs { order: 10; width: 100%; overflow-x: auto; flex-wrap: nowrap; scrollbar-width: none; padding-bottom: 2px; }
   .drawer-tabs::-webkit-scrollbar { display: none; }
   .drawer-tabs button { flex: none; padding: 6px 11px; font-size: 13px; }
-  .transport { flex-wrap: nowrap; overflow-x: auto; gap: 6px; padding: 6px 10px; scrollbar-width: none; }
-  .transport::-webkit-scrollbar { display: none; }
+  .transport { gap: 6px; padding: 6px 10px; }
   .transport > * { flex: none; }
   .transport .spacer { display: none; }
   .transport .pos { min-width: 0; font-size: 12px; }
-  .transport .speed input { width: 80px; }
+  .transport .speed input, .transport .song-volume input { width: 64px; }
   .transport button { padding: 6px 10px; }
   .main { flex-direction: column; }
   .side { display: flex; width: 100%; flex-direction: row; overflow-x: auto; overflow-y: hidden; border-right: none; border-bottom: 1px solid var(--line); padding: 6px 8px; flex: none; scrollbar-width: none; }

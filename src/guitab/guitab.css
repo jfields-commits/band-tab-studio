@@ -1,0 +1,11 @@
+.guitab-box { display: flex; flex-direction: column; gap: 10px; }
+.guitab-box .gt-warn { color: #fcd34d; background: #2a2210; border: 1px solid #4a3a12; padding: 8px 10px; border-radius: 8px; font-size: 12px; line-height: 1.45; }
+.guitab-box .gt-info { color: var(--muted); font-size: 12px; line-height: 1.45; margin: 0; }
+.guitab-box .gt-credit { color: var(--muted); font-size: 11px; line-height: 1.4; margin: 0; }
+.guitab-box .gt-credit a { color: inherit; }
+.guitab-box .gt-err { color: #fca5a5; font-size: 12px; line-height: 1.45; }
+.guitab-box .gt-opts { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; align-items: end; }
+.guitab-box .gt-row { display: flex; gap: 6px; flex-wrap: wrap; }
+.guitab-box.hidden, .tuning-pick.hidden { display: none; }
+.tuning-pick { display: flex; flex-direction: column; gap: 6px; }
+.tuning-pick .tp-note { color: var(--muted); font-size: 12px; margin: 0; }

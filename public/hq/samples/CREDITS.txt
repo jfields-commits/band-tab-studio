@@ -1,0 +1,31 @@
+Band Tab Studio: "Render HQ audio" sample credits
+==================================================
+
+Clean guitar and bass samples (public/hq/samples/guitar, public/hq/samples/bass)
+  Recordings: "guitar el" and "bass" from the Karoryfer Samples collection
+              (https://www.karoryfer.com/karoryfer-samples)
+  Collected and edited (trimmed, normalised) by Nicholaus Brosowsky in
+              https://github.com/nbrosowsky/tonejs-instruments  (samples/guitar-electric, samples/bass-electric)
+  Source info: sample-source-info.txt in that repository lists "guitar el - Karoryfer" and "bass - Karoryfer".
+
+  Licence of the samples: Creative Commons Attribution 3.0 (CC BY 3.0)
+              https://creativecommons.org/licenses/by/3.0/
+              You may share and adapt them, including commercially, if you give credit (this file and the
+              credit line in the HQ dialog do that).
+  Licence of the repository code: MIT, (c) 2018 Nicholaus P. Brosowsky (the code is not used here, only the files).
+
+  What we use: 17 guitar notes (C#2 to C6, every minor third) and 15 bass notes (E1 to A#4, every minor third),
+  mp3, 6.1 MB in total. Downloaded once by scripts/fetch-hq-samples.mjs and committed; the app never fetches them
+  from GitHub. A note is pitch-shifted by at most 1.5 semitones inside the sampled range.
+
+  Checked on the files: above 4 kHz the guitar samples are 40-50 dB below their low mids, so they were recorded
+  through a mic'd amp. They are therefore played without the cab impulse response (SAMPLES_MIKED in src/hq/sampler.ts).
+
+Distorted guitar
+  No samples: a physical model (extended Karplus-Strong string) written for this app in src/hq/pluck.ts.
+
+Drums
+  The existing drum engine and kit (public/kits/gu-std.sf3, see public/kits/GeneralUser-LICENSE.txt).
+
+MP3 encoder
+  See public/vendor/lame/README.txt (LAME, LGPL).

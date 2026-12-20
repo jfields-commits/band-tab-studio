@@ -1,6 +1,7 @@
 import type { Config } from '@netlify/functions';
 import { getStore } from '@netlify/blobs';
 import { json, requireSession } from '../lib/auth';
+import { purgeRenders } from '../lib/renders';
 
 const store = () => getStore({ name: 'band-tabs', consistency: 'strong' });
 const idOk = (id: unknown): id is string => typeof id === 'string' && /^[a-z0-9]{6,20}$/.test(id);
@@ -73,6 +74,7 @@ export default async (req: Request) => {
       const { blobs } = await s.list({ prefix });
       await Promise.all(blobs.map((b) => s.delete(b.key)));
     }
+    await purgeRenders(id).catch(() => {}); // HQ renders of this song go too
     return json({ ok: true });
   }
   return json({ error: 'method' }, 405);

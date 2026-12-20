@@ -67,7 +67,7 @@ export interface Fx {
 }
 
 export interface ToneData {
-  amp: 'clean' | 'jcclean' | 'crunch' | 'highgain' | 'acoustic' | 'bassclean' | 'bassdrive';
+  amp: 'clean' | 'jcclean' | 'crunch' | 'highgain' | 'tightRhythm' | 'scoopedRhythm' | 'midLead' | 'acoustic' | 'bassclean' | 'bassdrive';
   gain?: number; // dB into the amp
   level?: number; // dB after the cab
   double?: boolean; // two takes panned left/right
@@ -158,6 +158,9 @@ export const AMP_PRESETS: Record<ToneData['amp'], { label: string; program: numb
   jcclean: { label: 'JC clean', program: 27, drive: 0 },
   crunch: { label: 'Crunch', program: 27, drive: 0.35 },
   highgain: { label: 'Distortion', program: 27, drive: 0.7 },
+  tightRhythm: { label: 'Tight rhythm', program: 27, drive: 0.7 },
+  scoopedRhythm: { label: 'Scooped rhythm', program: 27, drive: 0.7 },
+  midLead: { label: 'Mid-forward lead', program: 27, drive: 0.35 },
   acoustic: { label: 'Acoustic', program: 24, drive: 0 },
   bassclean: { label: 'Bass DI', program: 33, drive: 0 },
   bassdrive: { label: 'Bass driven', program: 34, drive: 0.4 },

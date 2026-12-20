@@ -83,7 +83,7 @@ function noteOns(score: alphaTab.model.Score, settings: alphaTab.Settings, ch: n
  * same tone as an open one and holds its level, while open notes ring and ease off ~5 dB. 'dark' is the
  * darkening, fading chug measured from a real recording.
  */
-const PM_STYLES = {
+export const PM_STYLES = {
   tight: { pre: { tauF: 0.02, fLow: 20000, fHigh: 20000, tauA: 1, floor: 1, gain: 1, rise: 0.005 },
            post: { start: 20000, end: 20000, tau: 0.03, gainEnd: 1, gainDelay: 0.02, gainTau: 0.06, lead: 0.01, boost: 0.72, single: 1.22 } },
   dark: { pre: { tauF: 0.02, fLow: 300, fHigh: 3500, tauA: 0.12, floor: 0.1, gain: 1, rise: 0.005 },
@@ -92,9 +92,9 @@ const PM_STYLES = {
 /** open notes ease off like a real ringing chord (Songsterr's drop about 5 dB in the first 80 ms) */
 const OPEN = { end: 0.56, delay: 0.04, tau: 0.025, ...((globalThis as any).__open ?? {}) };
 // the band always wants the darker chug
-const pmStyleOf = (_tone?: ToneData) => PM_STYLES.dark;
+export const pmStyleOf = (_tone?: ToneData) => PM_STYLES.dark;
 /** repeatable 0..1 random per note, so each pick differs a little but renders the same every time */
-const noteRand = (i: number, salt: number) => { let x = (i * 374761393 + salt * 668265263) >>> 0; x = (x ^ (x >>> 13)) * 1274126177 >>> 0; return ((x ^ (x >>> 16)) >>> 0) / 4294967296; };
+export const noteRand = (i: number, salt: number) => { let x = (i * 374761393 + salt * 668265263) >>> 0; x = (x ^ (x >>> 13)) * 1274126177 >>> 0; return ((x ^ (x >>> 16)) >>> 0) / 4294967296; };
 /** after-the-amp palm mute: filter opens at start Hz and closes toward end Hz; level eases to gainEnd */
 
 /** Interleaved stereo: a filter that starts bright at the pick and closes quickly, plus a gentle level decay */
@@ -143,10 +143,23 @@ export const AMPS: Record<ToneData['amp'], AmpDef> = {
       ['peaking', 85, -8.0, 1.4], ['peaking', 200, 6.2, 1.4], ['peaking', 420, -5.8, 0.85], ['peaking', 1500, -3.3, 1.4], ['peaking', 3200, -3.8, 1.16], ['peaking', 6200, -7.6, 1.4],
       ['peaking', 3000, -3, 0.6], ['peaking', 6000, -4, 1.4], ['peaking', 400, -3, 1.2], ['peaking', 2000, -1.5, 1.2],
       ['lowshelf', 20000, (globalThis as any).__trim ?? -6, 0.7]] }, // last one: level trim so the boosts keep headroom
+  tightRhythm: { label: 'Tight rhythm (EVH 5153)', kinds: ['guitar'], program: 27, model: '5153.nam', ir: 'mesa.wav', gain: 4, hp: 115, reverb: 0.04, double: true, note: 'Focused low end for fast palm-muted riffs',
+    preVoice: [['peaking', 850, 3, 0.9]], voice: [['peaking', 300, -3, 0.9], ['peaking', 1700, 2, 1], ['lowpass', 6300, 0, 0.7]] },
+  scoopedRhythm: { label: 'Scooped rhythm (EVH 5153)', kinds: ['guitar'], program: 27, model: '5153.nam', ir: 'mesa.wav', gain: 3, hp: 85, reverb: 0.06, double: true, note: 'Heavy low end with a wider mid scoop',
+    voice: [['peaking', 135, 2, 0.8], ['peaking', 720, -5, 0.9], ['peaking', 2350, 2, 0.9], ['lowpass', 6800, 0, 0.7]] },
+  midLead: { label: 'Mid-forward lead (Marshall JCM800)', kinds: ['guitar'], program: 27, model: 'jcm.nam', ir: 'celestion.wav', gain: 6, hp: 85, reverb: 0.14, double: true, note: 'Saturated mids for leads and harmonies',
+    voice: [['peaking', 260, -2, 0.8], ['peaking', 1100, 3, 0.9], ['peaking', 2400, 2, 1.2], ['lowpass', 7100, 0, 0.7]] },
   acoustic: { label: 'Acoustic', kinds: ['guitar'], program: 25, gain: 0, reverb: 0.2, double: false, note: 'Steel-string acoustic' },
   bassclean: { label: 'Bass DI + Ampeg 8x10', kinds: ['bass'], program: 33, ir: 'ampeg.wav', gain: 0, reverb: 0, double: false, note: 'Round clean bass' },
   bassdrive: { label: 'Bass driven (Ampeg)', kinds: ['bass'], program: 34, model: 'ampeg.nam', ir: 'ampeg.wav', gain: -6, hp: 35, reverb: 0, double: false, note: 'Gritty picked bass' },
 };
+
+// These presets voice the same dry guitar renders through the existing amp and cabinet pairs.
+export function dryAmp(amp: ToneData['amp']): ToneData['amp'] {
+  if (amp === 'tightRhythm' || amp === 'scoopedRhythm') return 'highgain';
+  if (amp === 'midLead') return 'crunch';
+  return amp;
+}
 
 export interface MasterSettings { bass: number; mid: number; treble: number; reverb: number; volume: number }
 export const DEFAULT_MASTER: MasterSettings = { bass: 0, mid: 0, treble: 0, reverb: 0.5, volume: 0.6 }; // headroom so the limiter only catches peaks
@@ -174,7 +187,7 @@ export const GENRES: GenrePreset[] = [
 ];
 
 const SOUND_FILES = ['p024', 'p026', 'p027', 'p028', 'p029', 'p030', 'p033', 'p034', 'p035'];
-const DIV: Record<string, number> = { '4': 1, '8': 0.5, '8d': 0.75, '16': 0.25, '4d': 1.5 };
+export const DIV: Record<string, number> = { '4': 1, '8': 0.5, '8d': 0.75, '16': 0.25, '4d': 1.5 };
 
 interface TrackVoice {
   id: string; kind: TrackKind;
@@ -203,6 +216,7 @@ export class StudioEngine implements alphaTab.synth.IExternalMediaHandler {
   private low: BiquadFilterNode; private midEq: BiquadFilterNode; private high: BiquadFilterNode;
   private room: IrNode; private roomIn: GainNode;
   private limiter: DynamicsCompressorNode;
+  private outputGain: GainNode;
   private playing = false;
   private raf = 0;
   private _rate = 1;
@@ -233,7 +247,9 @@ export class StudioEngine implements alphaTab.synth.IExternalMediaHandler {
     this.roomIn.connect(this.room.input);
     this.room.output.connect(this.low);
     this.master.connect(this.low); this.low.connect(this.midEq); this.midEq.connect(this.high); this.high.connect(this.limiter);
-    this.limiter.connect(this.ctx.destination);
+    this.outputGain = this.ctx.createGain();
+    this.limiter.connect(this.outputGain);
+    this.outputGain.connect(this.ctx.destination);
     void fetchIr(this.ctx, '/amps/plate.wav').then((b) => this.room.load(b, { mix: 1 })).catch(() => {});
     this.applyMaster();
   }
@@ -249,7 +265,10 @@ export class StudioEngine implements alphaTab.synth.IExternalMediaHandler {
     for (const vo of this.voices.values()) this.applyDelayTime(vo);
   }
   get masterVolume() { return this._vol; }
-  set masterVolume(v: number) { this._vol = v; this.applyMaster(); }
+  set masterVolume(v: number) {
+    this._vol = Math.max(0, Math.min(1, v));
+    this.outputGain.gain.setTargetAtTime(this._vol, this.ctx.currentTime, 0.02);
+  }
   seekTo(ms: number) {
     for (const el of this.elements()) el.currentTime = Math.max(0, ms / 1000);
     if (this.clock && this.playing) this.startClock(Math.max(0, ms / 1000));
@@ -441,7 +460,7 @@ export class StudioEngine implements alphaTab.synth.IExternalMediaHandler {
     tap.onaudioprocess = (e) => { if (!rec) return; L.push(Float32Array.from(e.inputBuffer.getChannelData(0))); R.push(Float32Array.from(e.inputBuffer.getChannelData(1))); };
     const sink = ctx.createGain(); sink.gain.value = 0;
     this.limiter.connect(tap); tap.connect(sink); sink.connect(ctx.destination);
-    try { this.limiter.disconnect(ctx.destination); } catch { /* ignore */ }
+    try { this.outputGain.disconnect(ctx.destination); } catch { /* ignore */ }
     const metroWas = this.metronome, countWas = this.countIn;
     if (metroWas) this.setMetronome(false);
     this.countIn = false;
@@ -465,7 +484,7 @@ export class StudioEngine implements alphaTab.synth.IExternalMediaHandler {
       rec = false;
       try { this.limiter.disconnect(tap); } catch { /* ignore */ }
       tap.disconnect(); sink.disconnect();
-      this.limiter.connect(ctx.destination);
+      this.outputGain.connect(ctx.destination);
       if (metroWas) this.setMetronome(true);
       this.countIn = countWas;
       this.seekTo(0);
@@ -492,7 +511,7 @@ export class StudioEngine implements alphaTab.synth.IExternalMediaHandler {
     this.midEq.gain.setTargetAtTime(s.mid, t, 0.02);
     this.high.gain.setTargetAtTime(s.treble, t, 0.02);
     this.roomIn.gain.setTargetAtTime(s.reverb, t, 0.02);
-    this.master.gain.setTargetAtTime(s.volume * this._vol, t, 0.02);
+    this.master.gain.setTargetAtTime(s.volume, t, 0.02);
   }
 
   private applyDelayTime(v: TrackVoice) {
@@ -797,9 +816,10 @@ export class StudioEngine implements alphaTab.synth.IExternalMediaHandler {
     if (!api.score) return;
     const wasPlaying = this.playing;
     const pos = this.elements()[0]?.currentTime ?? 0;
-    const renderKey = (t: { kind: TrackKind; tone: ToneData; key: string }) => t.key + '|' + (t.kind === 'drums' ? `${t.tone.kit}|${t.tone.human}` : `${t.tone.amp}|${this.isDouble(t)}|${t.tone.human}|${t.tone.pmStyle ?? 'tight'}`) + (this.hq ? '|hq' + this.takes(t) : '');
+    const renderKey = (t: { kind: TrackKind; tone: ToneData; key: string }, amp = t.tone.amp) => t.key + '|' + (t.kind === 'drums' ? `${t.tone.kit}|${t.tone.human}` : `${amp}|${this.isDouble(t)}|${t.tone.human}|${t.tone.pmStyle ?? 'tight'}`) + (this.hq ? '|hq' + this.takes(t) : '');
     const changed = tracks.filter((t) => { const p = this.pending.find((q) => q.t.id === t.id); const k = p ? p.rk : this.voices.get(t.id)?.key; return k !== renderKey(t); });
-    const metroChanged = (this.metroPending?.key ?? this.metro?.key) !== metroKey;
+    const metroRenderKey = `${this.sr}|${metroKey}`;
+    const metroChanged = (this.metroPending?.key ?? this.metro?.key) !== metroRenderKey;
     if (!changed.length && !metroChanged && tracks.every((t) => this.voices.has(t.id) || this.pending.some((p) => p.t.id === t.id))) return;
     this.onBusy(true, 'Rendering studio tone…');
     try {
@@ -810,10 +830,26 @@ export class StudioEngine implements alphaTab.synth.IExternalMediaHandler {
       const total = changed.length + (metroChanged ? 1 : 0);
       const progress = () => this.onBusy(true, total > 1 ? `Preparing audio… ${done}/${total}` : 'Preparing audio…');
       progress();
+      // Fetch amp and cabinet assets while the offline synth renders the notes.
+      // Voice construction uses these same promises rather than fetching them again.
+      for (const { kind, tone } of changed) {
+        if (kind === 'drums') continue;
+        const { model, ir } = AMPS[tone.amp] ?? AMPS.clean;
+        if (model && !this.ampCache.has(model)) {
+          const load = fetchModel(`/amps/${model}`);
+          this.ampCache.set(model, load);
+          void load.catch(() => this.ampCache.delete(model));
+        }
+        if (ir && !this.irCache.has(ir)) {
+          const load = fetchIr(this.ctx, `/amps/${ir}`);
+          this.irCache.set(ir, load);
+          void load.catch(() => this.irCache.delete(ir));
+        }
+      }
       // render every changed track at the same time (or take it from the browser cache)
       const jobs = changed.map(async (t) => {
         const ti = tracks.indexOf(t);
-        const ck = await hashKey('v13|' + renderKey(t));
+        const ck = await hashKey('v13|' + renderKey(t, dryAmp(t.tone.amp)));
         const hit = await getCached(ck);
         let blob: Blob, channels: number, seconds: number;
         if (hit) { ({ blob, channels, seconds } = hit); }
@@ -850,15 +886,19 @@ export class StudioEngine implements alphaTab.synth.IExternalMediaHandler {
         this.pending.push({ ...r, rk: renderKey(r.t) });
       }
       this.pendingOrder = tracks.map((t) => t.id);
-      if (this.ctx.state === 'running') await this.buildPending();
-      if (metroChanged) {
-        const buf = await this.renderPcm(api, 'metronome');
+      const voicesReady = this.ctx.state === 'running' ? this.buildPending() : Promise.resolve();
+      const [voices, click] = await Promise.allSettled([
+        voicesReady,
+        metroChanged ? this.prepareMetronome(api, metroRenderKey) : Promise.resolve(null),
+      ]);
+      if (voices.status === 'rejected') throw voices.reason;
+      if (click.status === 'rejected') throw click.reason;
+      if (click.value) {
         done++; progress();
         if (this.metro) { this.metro.el.pause(); this.metro.src.disconnect(); URL.revokeObjectURL(this.metro.url); }
-        const url = this.toWav([this.mono(buf)], buf.sampleRate);
-        this.metroPending = { url, key: metroKey };
+        this.metroPending = { url: URL.createObjectURL(click.value.blob), key: metroRenderKey };
         if (this.ctx.state === 'running') this.buildMetro();
-        songSeconds = Math.max(songSeconds, buf.duration);
+        songSeconds = Math.max(songSeconds, click.value.seconds);
       }
       const ordered = new Map<string, TrackVoice>();
       for (const t of tracks) { const v = this.voices.get(t.id); if (v) ordered.set(t.id, v); }
@@ -874,6 +914,16 @@ export class StudioEngine implements alphaTab.synth.IExternalMediaHandler {
       this.onBusy(false);
     }
     if (wasPlaying) void this.start();
+  }
+
+  private async prepareMetronome(api: alphaTab.AlphaTabApi, renderKey: string) {
+    const key = await hashKey(`metronome-v1|${renderKey}`);
+    const hit = await getCached(key);
+    if (hit) return hit;
+    const buf = await this.renderPcm(api, 'metronome');
+    const audio = { blob: this.toWavBlob([this.mono(buf)], buf.sampleRate), channels: 1, seconds: buf.duration };
+    void putCached(key, audio);
+    return audio;
   }
 
   private pendingPos = 0;
@@ -926,7 +976,8 @@ export class StudioEngine implements alphaTab.synth.IExternalMediaHandler {
     f.setValueAtTime(20000, when); g.setValueAtTime(1, when);
     if (!v.pmEv?.length) return;
     const PMF = pmStyleOf(v.tone).post;
-    const distorted = v.tone.amp === 'highgain' || v.tone.amp === 'crunch';
+    const amp = dryAmp(v.tone.amp);
+    const distorted = amp === 'highgain' || amp === 'crunch';
     for (let ei = 0; ei < v.pmEv.length; ei++) {
       const ev = v.pmEv[ei];
       // open a touch early so the pick itself comes through bright
@@ -1033,7 +1084,8 @@ export class StudioEngine implements alphaTab.synth.IExternalMediaHandler {
   /** How many takes a track is recorded with: 1, 2 (double-tracked) or 4 (HQ quad-tracked distorted guitar) */
   takes(t: { kind: TrackKind; tone: ToneData }) {
     if (!this.isDouble(t)) return 1;
-    return this.hq && (t.tone.amp === 'highgain' || t.tone.amp === 'crunch') ? 4 : 2;
+    const amp = dryAmp(t.tone.amp);
+    return this.hq && (amp === 'highgain' || amp === 'crunch') ? 4 : 2;
   }
   isDouble(t: { kind: TrackKind; tone: ToneData }) {
     if (t.kind !== 'guitar') return false;

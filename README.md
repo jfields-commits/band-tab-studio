@@ -51,3 +51,7 @@ The functions live in `netlify/functions` (auth, songs, sync, versions) and use 
 ## Bugs, features, and ideas
 
 Use the [GitHub issue forms](https://github.com/jfields-commits/band-tab-studio/issues/new/choose) to report a bug, request a feature, or start a brainstorm. See the [GitHub intake guide](docs/github-intake.md) for how to turn an issue into a Spec Kit task.
+
+## HQ audio render
+
+The song menu and each library row have a 🎧 HQ render option. It renders the tab offline in studio quality, uploads an MP3 so any bandmate can listen, and keeps the last 3 renders per song. Details are in `ARCHITECTURE.md`. Sample credits: `public/hq/samples/CREDITS.txt`.

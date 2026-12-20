@@ -18,6 +18,7 @@ initRigTheme();
 import { initConsoleTheme } from './console';
 initConsoleTheme();
 import { h, toast, promptText, confirmBox, modal } from './ui';
+import './hq/hq.css';
 import type { Editor } from './editor';
 
 const app = document.getElementById('app')!;
@@ -87,8 +88,8 @@ function showLogin() {
 
 function route() {
   initPicky();
-  const m = /^#\/song\/([a-z0-9]+)/.exec(location.hash);
-  if (m) void openSong(m[1]); else void showLibrary();
+  const m = /^#\/song\/([a-z0-9]+)(\/hq)?/.exec(location.hash);
+  if (m) void openSong(m[1], !!m[2]); else void showLibrary();
 }
 window.addEventListener('hashchange', () => { if (user) route(); });
 
@@ -155,7 +156,11 @@ async function showLibrary() {
     libView === 'songs' ? list : panel,
   ));
   let data: { songs: any[]; trash: any[] };
+  for (const d of hqDisposers.splice(0)) d();
+  // the newest HQ render of each song, fetched alongside the songs (a failure just means no 🎧 marks)
+  const latestP: Promise<Record<string, any>> = libView === 'songs' ? import('./hq/api').then((m) => m.latestAll()).catch(() => ({})) : Promise.resolve({});
   try { data = await api('/api/songs'); } catch (e) { if ((e as Error).message !== 'auth') (libView === 'songs' ? list : panel).textContent = 'Could not load songs.'; return; }
+  hqLatest = await latestP;
   const songs = data.songs;
   const trash = data.trash ?? [];
   songsCache = songs.map((x: any) => x.title);
@@ -196,14 +201,40 @@ function matchSong(s: any, q: string): string {
 
 let libTitles = new Map<string, string>();
 const songsMetaTitle = (id: string) => libTitles.get(id) ?? 'a song';
+/** Newest HQ render per song (from /api/renders?latest=1) and the players currently open on the list */
+let hqLatest: Record<string, any> = {};
+const hqDisposers: (() => void)[] = [];
+
+/** 🎧 on a song row: with a render it opens the player under the row, without one it goes to the song's "Render HQ audio" dialog */
+function hqButton(s: any, row: () => HTMLElement) {
+  const m = hqLatest[s.id];
+  const edited = !!m && (s.updated ?? 0) > (m.songUpdated ?? 0);
+  const btn = h('button', { class: 'mini hq-btn' + (m ? '' : ' none'), title: m ? `HQ render by ${m.by}, ${timeAgo(m.at)}${edited ? '. The song was edited since.' : ''}` : 'Render HQ audio…', 'aria-label': m ? `Play the HQ render of ${s.title}` : `Render HQ audio of ${s.title}`, 'aria-expanded': 'false',
+    onclick: async () => {
+      if (!m) { location.hash = `#/song/${s.id}/hq`; return; }
+      const open = row().nextElementSibling as HTMLElement | null;
+      if (open?.classList.contains('hq-inline')) { open.remove(); btn.setAttribute('aria-expanded', 'false'); return; }
+      btn.setAttribute('aria-expanded', 'true');
+      const { hqPlayer } = await import('./hq/panel');
+      const { listRenders } = await import('./hq/api');
+      const renders = await listRenders(s.id).catch(() => [m]);
+      const p = hqPlayer({ song: s.id, renders: renders.length ? renders : [m], staleness: (r) => ((s.updated ?? 0) > (r.songUpdated ?? 0) ? 'edited' : null), onRender: () => { location.hash = `#/song/${s.id}/hq`; } });
+      hqDisposers.push(p.dispose);
+      row().after(h('div', { class: 'hq-inline' }, p.el));
+    } }, '🎧', m && edited ? h('span', { class: 'hq-dot' }) : null);
+  return btn;
+}
+
 function songRow(s: any, hit: string) {
   // the title is a real link, so Tab reaches it and Enter opens the song; the whole row stays clickable
   const leaveSetlist = () => { try { sessionStorage.removeItem('bts-setlist'); } catch { /* ignore */ } };
-  return h('div', { class: 'song' + (s.branchOf ? ' branch' : ''), role: 'listitem', onclick: () => { leaveSetlist(); location.hash = `#/song/${s.id}`; } },
+  const row: HTMLElement = h('div', { class: 'song' + (s.branchOf ? ' branch' : ''), role: 'listitem', onclick: () => { leaveSetlist(); location.hash = `#/song/${s.id}`; } },
     h('a', { class: 'song-info', href: `#/song/${s.id}`, onclick: (e: Event) => { e.stopPropagation(); leaveSetlist(); } }, h('b', null, s.branchOf ? `🌿 ${s.branchName ?? s.title}` : s.title),
       s.branchOf ? h('small', { class: 'song-branchof' }, `Branch of ${songsMetaTitle(s.branchOf)}`) : null,
-      h('small', null, `Edited ${timeAgo(s.updated)}${s.by ? ' by ' + s.by : ''}`), hit ? h('small', { class: 'song-hit' }, hit) : null),
+      h('small', null, `Edited ${timeAgo(s.updated)}${s.by ? ' by ' + s.by : ''}`), hit ? h('small', { class: 'song-hit' }, hit) : null,
+      hqLatest[s.id] ? h('small', { class: 'song-hq' }, `🎧 HQ render, ${timeAgo(hqLatest[s.id].at)}`, (s.updated ?? 0) > (hqLatest[s.id].songUpdated ?? 0) ? h('span', { class: 'hq-badge' }, 'Edited since render') : null) : null),
     h('div', { class: 'song-actions', onclick: (e: Event) => e.stopPropagation() },
+      hqButton(s, () => row),
       h('button', { class: 'mini', title: 'Rename', 'aria-label': `Rename ${s.title}`, onclick: async () => {
         const t = await promptText('Rename song', s.title); if (!t) return;
         await api('/api/songs', { method: 'PATCH', body: JSON.stringify({ id: s.id, title: t.trim() }) }); void showLibrary();
@@ -220,6 +251,7 @@ function songRow(s: any, hit: string) {
         void showLibrary();
       } }, '🗑')),
   );
+  return row;
 }
 
 function renderTrash(panel: HTMLElement, trash: any[]) {
@@ -283,7 +315,7 @@ function openFeedback(songs: string[]) {
   }).catch(() => { recent.innerHTML = ''; });
 }
 
-async function openSong(id: string) {
+async function openSong(id: string, hq = false) {
   editor?.destroy(); editor = null;
   app.innerHTML = '';
   app.append(h('div', { class: 'center' }, h('p', { class: 'muted' }, 'Opening song…')));
@@ -317,6 +349,11 @@ async function openSong(id: string) {
   ed.meta = meta;
   setlistNav(ed.root, id);
   try { await ed.start(); } catch { /* shown by editor */ }
+  if (hq) {
+    // "Render HQ audio…" on the main menu: open the dialog and start. The address goes back to the plain song link first.
+    history.replaceState(null, '', `#/song/${id}`);
+    void ed.openHqRender(true);
+  }
 }
 
 /** Opened from a setlist: "2 of 8 · Next: Song name ▸" in the transport row */

@@ -2,13 +2,18 @@ import { h, toast } from './ui';
 import type { BeatData, NoteData } from './model';
 import type { TrackSnap } from './store';
 import { transcribeRiff3, lowestRiffNote, suggestTuning } from './riff3';
+import { buildGuitabSection, buildTuningPicker, creditLine } from './guitab/panel';
 
-interface Host {
+export interface Host {
   tempo: () => number;
   track: () => TrackSnap;
   insert: (bars: BeatData[][], asNew: boolean) => void;
   playPreview: () => void;
   setTuning?: (strings: number[]) => void;
+  /** Guitab: apply the detected tempo to the song */
+  setTempo?: (bpm: number) => void;
+  /** Guitab: the time signature at the cursor bar */
+  meter?: () => { num: number; den: number };
 }
 
 interface DetNote { start: number; dur: number; pitch: number; amp: number }
@@ -724,7 +729,7 @@ export function buildBars(notes: DetNote[], opts: { bpm: number; grid: number; n
 const NOTE_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
 function noteName(m: number) { return NOTE_NAMES[((m % 12) + 12) % 12]; }
 
-function asciiTab(bars: BeatData[][], strings: number, perLine = 4): string {
+export function asciiTab(bars: BeatData[][], strings: number, perLine = 4): string {
   const systems: string[] = [];
   for (let start = 0; start < bars.length; start += perLine) {
     const lines = Array.from({ length: strings }, () => '|');
@@ -772,6 +777,17 @@ function playNotes(notes: DetNote[], onEnd: () => void) {
   setTimeout(() => { if (previewCtx === ctx) { stopNotes(); onEnd(); } }, (Math.max(...notes.map((n) => n.start + n.dur)) - t0 + 1) * 1000);
 }
 
+/**
+ * Legacy (Basic Pitch + riff logic) without the panel, for the dev evaluation page.
+ * Returns the fingered events in seconds from the start of the file.
+ */
+export async function legacyTranscribe(file: Blob, tuning: number[], capo: number, opts: { fixedBpm?: number } = {}): Promise<{ events: { start: number; end: number; notes: { s: number; f: number }[] }[]; bpm: number; origin: number }> {
+  const { mono } = await decodeTo22k(file);
+  const frames = await detectFrames(mono, () => {});
+  const r = transcribeRiff3(mono, frames, tuning, capo, { fixedBpm: opts.fixedBpm });
+  return { events: r.events.map((e) => ({ start: e.start, end: e.end, notes: e.notes.map((n) => ({ s: n.s, f: n.f })) })), bpm: r.bpm, origin: r.origin };
+}
+
 export function buildAudioPanel(host: Host): HTMLElement {
   let file: Blob | null = null;
   let detected: DetNote[] = [];
@@ -782,6 +798,12 @@ export function buildAudioPanel(host: Host): HTMLElement {
   let riffFrames: number[][] | null = null;
   let riffGridBpm = 0; // precise tempo the notes are placed with (the box shows it rounded)
   const audio = h('audio', { controls: true, class: 'hidden' });
+  // shared by both engines: the tuning of the recording (Legacy uses it in place of the track's tuning)
+  const picker = buildTuningPicker(host);
+  const legacyTr = (): TrackSnap => {
+    const tr = host.track();
+    return tr.kind === 'guitar' ? { ...tr, tuning: picker.get() } : tr;
+  };
   const fileInput = h('input', { type: 'file', accept: 'audio/*,.wav,.mp3,.m4a,.ogg' });
   const status = h('div', { class: 'hint' });
   const bar = h('div', { class: 'progress hidden' }, h('div'));
@@ -820,6 +842,7 @@ export function buildAudioPanel(host: Host): HTMLElement {
     status.textContent = `Loaded ${name}`;
     detected = []; bars = []; riffEvents = null; riffFrames = null;
     previewBox.classList.add('hidden'); actions.classList.add('hidden');
+    guitab.reset();
   };
   fileInput.addEventListener('change', () => { const f = fileInput.files?.[0]; if (f) setFile(f, f.name); });
 
@@ -844,7 +867,7 @@ export function buildAudioPanel(host: Host): HTMLElement {
 
   const rebuild = () => {
     if (!detected.length) return;
-    const tr = host.track();
+    const tr = legacyTr();
     if (tr.kind === 'drums') { status.textContent = 'Pick a guitar or bass track first. Audio to tab is for pitched instruments.'; return; }
     const riff = mode.value === 'riff';
     if (riff && riffEvents) {
@@ -864,7 +887,7 @@ export function buildAudioPanel(host: Host): HTMLElement {
   };
   const runRiff3 = (fixedBpm?: number) => {
     if (!lastMono || !riffFrames) return;
-    const tr = host.track();
+    const tr = legacyTr();
     const r = transcribeRiff3(lastMono, riffFrames, tr.tuning, tr.capo, { fixedBpm });
     riffEvents = r.events; origin = r.origin; riffGridBpm = r.bpm; bpm.value = String(Math.round(r.bpm));
     detected = r.events.flatMap((e) => e.notes.map((n) => ({ start: e.start, dur: Math.max(0.05, e.end - e.start), pitch: tr.tuning[n.s - 1] + tr.capo + n.f, amp: 0.8 })));
@@ -895,7 +918,7 @@ export function buildAudioPanel(host: Host): HTMLElement {
       const { mono: pcm, original } = await decodeTo22k(file);
       if (original.duration > 90) toast('Long file: only the start will fit in the bars you picked');
       lastMono = pcm;
-      const tr = host.track();
+      const tr = legacyTr();
       if (tr.kind === 'drums') { status.textContent = 'Pick a guitar or bass track first. Audio to tab is for pitched instruments.'; return; }
       if (mode.value === 'riff') {
         status.textContent = 'Listening with the AI model… (first run downloads it, ~1 MB; about a minute per minute of audio)';
@@ -904,7 +927,7 @@ export function buildAudioPanel(host: Host): HTMLElement {
         await new Promise((r) => setTimeout(r, 30));
         let tuneNote = '';
         const t0 = host.track();
-        if (autoTune.checked && t0.kind === 'guitar' && t0.tuning.length === 6 && host.setTuning) {
+        if (autoTune.checked && !picker.explicit() && t0.kind === 'guitar' && t0.tuning.length === 6 && host.setTuning) {
           const low = lowestRiffNote(pcm, riffFrames, autoTempo.checked ? undefined : +bpm.value);
           const sug = low != null ? suggestTuning(low - t0.capo, t0.tuning) : null;
           if (sug) { host.setTuning(sug.strings); tuneNote = `The riff goes down to ${noteName(low!)}, so I switched "${t0.name}" to ${sug.name}. `; }
@@ -958,19 +981,31 @@ export function buildAudioPanel(host: Host): HTMLElement {
   });
   actions.append(
     hearBtn,
-    h('button', { class: 'primary', onclick: () => host.insert(bars, false) }, 'Insert at cursor bar'),
-    h('button', { onclick: () => host.insert(bars, true) }, 'Insert as new bars after cursor'),
+    h('button', { class: 'primary', onclick: () => { picker.applyToTrack(); host.insert(bars, false); } }, 'Insert at cursor bar'),
+    h('button', { onclick: () => { picker.applyToTrack(); host.insert(bars, true); } }, 'Insert as new bars after cursor'),
   );
 
-  return h('div', { class: 'audio-panel' },
-    h('p', { class: 'hint warn' }, 'Best results: record just the riff (no backing track), start right on beat 1, and pick the track with the right tuning first. Check the result and fix any odd notes.'),
-    h('label', null, 'Audio file (WAV, MP3…)', fileInput),
-    recBtn,
-    audio,
+  // engine switch: Guitab (default) or the Legacy Basic Pitch controls below
+  const guitab = buildGuitabSection(host, { getFile: () => file, picker, ascii: asciiTab });
+  const engine = h('select', null,
+    h('option', { value: 'guitab' }, 'Guitab AI (recommended)'),
+    h('option', { value: 'legacy' }, 'Legacy (Basic Pitch)'));
+  const legacyBox = h('div', { class: 'audio-panel' });
+  try { engine.value = localStorage.getItem('bts-a2t-engine') === 'legacy' ? 'legacy' : 'guitab'; } catch { /* no storage */ }
+  const showEngine = () => {
+    const g = engine.value === 'guitab';
+    guitab.el.classList.toggle('hidden', !g);
+    legacyBox.classList.toggle('hidden', g);
+    if (g) guitab.refresh();
+    try { localStorage.setItem('bts-a2t-engine', engine.value); } catch { /* ignore */ }
+  };
+  engine.addEventListener('change', showEngine);
+
+  legacyBox.append(
     h('label', null, 'Detection', mode),
     h('label', { class: 'check' }, power, ' Power chords and accents (riff mode; off = single notes)'),
     h('label', { class: 'check' }, autoTempo, ' Detect tempo automatically'),
-    h('label', { class: 'check' }, autoTune, ' Match the track’s tuning to the recording (e.g. Drop B)'),
+    h('label', { class: 'check' }, autoTune, ' Match the track’s tuning to the recording (only when you have not picked a tuning above)'),
     h('div', { class: 'grid2' },
       h('label', null, 'Tempo (BPM)', bpm), h('div', { class: 'tap' }, tap),
       h('label', null, 'Snap to', grid), h('label', null, 'Max bars', maxBars)),
@@ -978,6 +1013,18 @@ export function buildAudioPanel(host: Host): HTMLElement {
     h('label', { class: 'check' }, mono, ' Single notes only (AI mode)'),
     h('label', { class: 'knob' }, h('span', null, 'Sensitivity'), sens),
     run, bar, status, previewBox, actions,
-    h('p', { class: 'hint' }, 'Notes snap to the tempo grid and go on playable strings for the selected track\'s tuning. Runs entirely in your browser.'),
+    h('p', { class: 'hint' }, 'Notes snap to the tempo grid and go on playable strings for the selected tuning. Runs entirely in your browser.'),
+    h('p', { class: 'hint' }, 'Legacy uses Spotify’s Basic Pitch (Apache 2.0).'),
+  );
+  showEngine();
+  return h('div', { class: 'audio-panel' },
+    h('p', { class: 'hint warn' }, 'Best results: record just the riff (no backing track), start right on beat 1, and pick the right tuning first. Check the result and fix any odd notes.'),
+    h('label', null, 'Engine', engine),
+    picker.el,
+    h('label', null, 'Audio file (WAV, MP3…)', fileInput),
+    recBtn,
+    audio,
+    guitab.el,
+    legacyBox,
   );
 }

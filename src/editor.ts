@@ -1225,9 +1225,13 @@ export class Editor {
     if (!this.playerReady) return toast('Loading… try again in a second');
     const playing = this.api.playerState === alphaTab.synth.PlayerState.Playing;
     if (!playing) {
-      await this.studio?.ctx.resume();
+      try { await this.studio?.ctx.resume(); } catch {
+        return toast('Could not start audio. Click the page and try Play again.');
+      }
+      if (this.studio?.ctx.state !== 'running') return toast('Could not start audio. Click the page and try Play again.');
       if (this.studioDirty) { clearTimeout(this.studioTimer); this.studioReady = this.studioReady.then(() => this.syncStudio()); }
       await this.studioReady;
+      if (this.studioDirty) return; // syncStudio already showed the preparation error
     }
     this.api.playPause();
   }
@@ -1686,7 +1690,13 @@ export class Editor {
 
   // ======================= chords, key and theory mode =======================
   private theoryChip!: HTMLButtonElement;
-  private showChords = this.flag('bts-chords', true);
+  private showChords = this.flag('bts-chords', false);
+
+  private setShowChords(show: boolean) {
+    this.showChords = show;
+    this.saveFlag('bts-chords', show);
+    this.drawOverlay();
+  }
   private theoryMode = this.flag('bts-theory', false);
   private flag(k: string, d: boolean) { try { const v = localStorage.getItem(k); return v === null ? d : v === '1'; } catch { return d; } }
   private saveFlag(k: string, v: boolean) { try { localStorage.setItem(k, v ? '1' : '0'); } catch { /* ignore */ } }
@@ -1740,6 +1750,8 @@ export class Editor {
     const d = this.drawer;
     d.innerHTML = '';
     d.append(this.drawerHead('Chords & key'));
+    const barLabels = h('input', { type: 'checkbox', checked: this.showChords, onchange: (e: Event) => this.setShowChords((e.target as HTMLInputElement).checked) });
+    d.append(h('label', { class: 'check' }, barLabels, ' Show chord names over bars'));
     // key
     const opts: [string, string][] = [['', `Auto: ${hm.auto ? theory.keyName(hm.auto) : 'not enough notes yet'}`]];
     for (let t = 0; t < 12; t++) for (const m of [false, true]) opts.push([`${t}${m ? 'm' : ''}`, theory.keyName({ tonic: t, minor: m })]);
@@ -1953,6 +1965,14 @@ export class Editor {
     const speedVal = h('span', { class: 'val' }, '100%');
     const speed = h('input', { type: 'range', min: '25', max: '150', step: '5', value: '100', title: 'Playback speed' });
     speed.addEventListener('input', () => { speedVal.textContent = speed.value + '%'; if (this.api) this.api.playbackSpeed = +speed.value / 100; });
+    const volumeValue = h('span', { class: 'val', 'aria-hidden': 'true' }, '100%');
+    const volume = h('input', { type: 'range', min: '0', max: '100', value: '100', 'aria-label': 'Song volume', 'aria-valuetext': '100%' });
+    volume.addEventListener('input', () => {
+      const percent = `${volume.value}%`;
+      volumeValue.textContent = percent;
+      volume.setAttribute('aria-valuetext', percent);
+      if (this.studio) this.studio.masterVolume = Number(volume.value) / 100;
+    });
     const loop = h('button', { class: 'toggle loop-btn', title: 'Loop the selected bars or beats' }, '⟲ Loop');
     loop.addEventListener('click', () => { this.loopOn = !this.loopOn; loop.classList.toggle('on', this.loopOn); this.applyLoop(); });
     const palBtn = h('button', { class: 'toggle', title: 'Notation tools' }, '✎ Tools');
@@ -1979,6 +1999,7 @@ export class Editor {
       h('div', { class: 'transport' },
         this.playBtn, stop, this.posEl, (this.busyEl = h('span', { class: 'busy' })),
         h('label', { class: 'speed' }, 'Speed', speed, speedVal),
+        h('label', { class: 'song-volume' }, 'Volume', volume, volumeValue),
         loop, palBtn, (this.theoryChip = h('button', { class: 'theory-chip', title: 'Chord and key at the cursor. Click for chord ideas and the whole song in roman numerals.', onclick: () => this.openDrawer('theory') }, '🎼')),
         h('div', { class: 'spacer' }),
         h('label', null, 'Zoom ', zoom),
@@ -2017,7 +2038,6 @@ export class Editor {
         sw('Count in', 'Count one bar before playing', !!st?.countIn, (v) => { if (st) { st.countIn = v; st.countInBeats = this.store.snap().master[0]?.num ?? 4; } }),
         sw('High-quality sound', 'Renders at 48 kHz and records distorted guitars as four takes, like a studio mix. Takes longer to prepare and uses more processing.', !!st?.hq, (v) => this.setHq(v)),
         h('div', { class: 'corner-group' }, 'Theory'),
-        sw('Chord names over bars', 'Shows the chord each bar makes, from every track', this.showChords, (v) => { this.showChords = v; this.saveFlag('bts-chords', v); this.drawOverlay(); }),
         sw('Theory mode', 'Adds roman numerals (i, IV, V…) so everyone sees the harmony of the whole song', this.theoryMode, (v) => { this.theoryMode = v; this.saveFlag('bts-theory', v); this.drawOverlay(); if (this.drawerTab === 'theory') this.renderTheory(); }),
         item('🎼 Chords & key…', () => this.openDrawer('theory'), 'Key, the chord at the cursor, ideas, and votes'),
         h('div', { class: 'corner-group' }, 'Instruments'),
@@ -2028,6 +2048,7 @@ export class Editor {
         item('📣 Tell the band what I did…', () => void this.postToChat()),
         item(`💬 Comments & changes${this.talk.unread(this.songId) ? ` (${this.talk.unread(this.songId)} new)` : ''}`, () => this.openComments(null)),
         item('⇩ Export…', () => this.exportDialog()),
+        item('🎧 HQ render…', () => void this.openHqRender(false), 'Render the song in studio quality, shared with the whole band'),
         item('✎ Tempo and notes…', () => this.songDialog()),
       );
       this.cornerPanel = p;
@@ -2056,6 +2077,24 @@ export class Editor {
     this.studioDirty = true;
     this.scheduleStudio(50);
     toast(on ? 'High-quality sound on. Preparing the audio…' : 'High-quality sound off');
+  }
+
+  /** The HQ render dialog (☰ menu, or the main menu's "Render HQ audio…" with auto = true, which starts rendering at once) */
+  async openHqRender(auto: boolean) {
+    const { openHqPanel } = await import('./hq/panel');
+    // let a pending redraw of the tab finish, so the score the renderer reads is the song as it is now
+    this.scheduleRender(0);
+    // wait (up to 10 s) for the tab to be drawn: the score the renderer reads is then the song as it is now
+    for (let i = 0; i < 100 && (this.rendering || !this.api?.score || !this.playerReady); i++) await new Promise((r) => setTimeout(r, 100));
+    await new Promise((r) => setTimeout(r, 120));
+    await openHqPanel({
+      songId: this.songId,
+      title: this.store.snap().title,
+      snap: () => this.store.snap(),
+      api: () => this.api,
+      blocked: () => (this.preview ? 'Previewing a version. Restore it or go back to the song before rendering.' : !this.api?.score ? 'The tab is still loading. Try again in a moment.' : null),
+      updatedAt: () => Date.now(),
+    }, auto);
   }
 
   private exportDialog() {
@@ -2104,13 +2143,30 @@ export class Editor {
     ]);
   }
 
+  private trackControlsKey = '';
+
   private renderSide() {
     if (!this.trackList) return;
     const s = this.store.snap();
     if (document.activeElement !== this.titleInput && s.title && this.titleInput.value !== s.title) this.titleInput.value = s.title;
+    const controlsKey = JSON.stringify([this.track, this.showAll, s.tracks.map((t) => {
+      const { mute, solo } = this.mixFor(t.id);
+      return [t.id, t.name, t.kind, t.tuning, t.tone.amp, mute, solo];
+    })]);
+    if (controlsKey !== this.trackControlsKey) {
+      this.renderTrackControls(s.tracks);
+      this.trackControlsKey = controlsKey;
+    }
+    if (this.drawerTab === 'tone') this.renderToneTab();
+    if (this.drawerTab === 'song') this.renderSongTab();
+    if (this.drawerTab === 'theory' && !this.drawer.classList.contains('hidden') && !this.drawer.contains(document.activeElement)) this.renderTheory();
+    this.renderKeypad();
+  }
+
+  private renderTrackControls(tracks: SongSnap['tracks']) {
     this.trackList.innerHTML = '';
     this.trackList.append(h('div', { class: 'side-title' }, 'Tracks'));
-    s.tracks.forEach((t, i) => {
+    tracks.forEach((t, i) => {
       const m = this.mixFor(t.id);
       const vol = h('input', { type: 'range', min: '0', max: '1.5', step: '0.05', value: String(m.vol), title: 'Volume', 'aria-label': `${t.name} volume` });
       vol.addEventListener('input', () => { m.vol = +vol.value; this.applyMixer(); });
@@ -2144,10 +2200,6 @@ export class Editor {
     });
     const all = h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: this.showAll, onchange: (e: Event) => { this.showAll = (e.target as HTMLInputElement).checked; this.scheduleRender(0); } }), ' Show all tracks');
     this.trackList.append(add, all);
-    if (this.drawerTab === 'tone') this.renderToneTab();
-    if (this.drawerTab === 'song') this.renderSongTab();
-    if (this.drawerTab === 'theory' && !this.drawer.classList.contains('hidden') && !this.drawer.contains(document.activeElement)) this.renderTheory();
-    this.renderKeypad();
   }
 
   /** Open an instrument's settings (name, tuning, tone) in the side drawer */
@@ -2420,6 +2472,8 @@ export class Editor {
       insert: (bars, asNew) => this.insertTranscribed(bars, asNew),
       playPreview: () => {},
       setTuning: (strings) => { this.store.setTrack(this.track, 'tuning', strings); },
+      setTempo: (b) => this.store.setMeta('tempo', b),
+      meter: () => this.master() ?? { num: 4, den: 4 },
     }));
   }
 

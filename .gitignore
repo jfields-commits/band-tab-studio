@@ -3,3 +3,5 @@ dist
 .env
 .netlify
 .local-blobs
+public/guitab-models/
+public/ort/

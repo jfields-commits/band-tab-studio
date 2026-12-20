@@ -22,7 +22,7 @@ for (const f of fs.readdirSync(path.join(ROOT, 'netlify/functions')).filter((x) 
   const m = await import(`${ROOT}/netlify/functions/${f}.mts`);
   const p = m.config.path; fns.push({ paths: Array.isArray(p) ? p : [p], handler: m.default });
 }
-const types: Record<string, string> = { '.js': 'text/javascript', '.css': 'text/css', '.html': 'text/html', '.json': 'application/json', '.sf2': 'application/octet-stream', '.woff2': 'font/woff2', '.woff': 'font/woff', '.otf': 'font/otf', '.bin': 'application/octet-stream', '.svg': 'image/svg+xml' };
+const types: Record<string, string> = { '.js': 'text/javascript', '.css': 'text/css', '.html': 'text/html', '.json': 'application/json', '.sf2': 'application/octet-stream', '.woff2': 'font/woff2', '.woff': 'font/woff', '.otf': 'font/otf', '.bin': 'application/octet-stream', '.svg': 'image/svg+xml', '.wasm': 'application/wasm', '.mjs': 'text/javascript', '.mp3': 'audio/mpeg', '.onnx': 'application/octet-stream' };
 http.createServer(async (req, res) => {
   const url = new URL(req.url!, `http://localhost:${PORT}`);
   const fn = fns.find((f) => f.paths.includes(url.pathname));

@@ -1,9 +1,15 @@
-// Picky: the band's guitar-pick helper, everywhere in the app. It pops up now and then with a useful
+// Picky: the band's guitar-pick helper in the desktop themes. It can pop up with a useful
 // prompt ("Want help making this breakdown heavier?") and an action button, and answers questions with
 // Claude (through /api/picky). Every musical suggestion is checked here, can be previewed and played, and
 // is applied as one undoable step. Without an AI key Picky still gives built-in tips.
 import { h, toast } from './ui';
 import { BeatData, DURATIONS, barTiming, restsToFill } from './model';
+import { currentTheme } from './themes';
+
+function pickyTheme() {
+  const id = currentTheme().id;
+  return id === 'luna' || id === 'win98';
+}
 
 export interface PickyAction {
   type: 'replaceBars' | 'insertBars' | 'setTempo' | 'setSection';
@@ -78,9 +84,20 @@ class PickyUI {
       h('div', { class: 'picky-ask' }, this.input, h('button', { class: 'primary', onclick: () => void this.ask(this.input.value) }, 'Ask')),
       h('div', { class: 'picky-tip' }, h('span', { class: 'picky-tiptext' }, '💡 ' + TIPS[this.tip]), h('button', { class: 'mini ghost', onclick: () => this.nextTip() }, 'Next tip')));
     this.root.append(this.panel, this.bubble, body);
-    document.body.append(this.root);
     this.bubble.classList.add('hidden');
+    this.updateTheme();
+    window.addEventListener('bts-theme', () => this.updateTheme());
     window.addEventListener('bts-picky-open', () => this.open());
+  }
+
+  private updateTheme() {
+    if (pickyTheme()) {
+      if (!this.root.isConnected) document.body.append(this.root);
+    } else {
+      this.close();
+      this.bubble.classList.add('hidden');
+      this.root.remove();
+    }
   }
 
   setHost(hst: PickyHost | null) {
@@ -103,12 +120,13 @@ class PickyUI {
     this.quickRow.innerHTML = '';
     for (const q of this.host?.quick() ?? []) this.quickRow.append(h('button', { class: 'picky-chip', onclick: () => void this.ask(q.ask, q.label) }, q.label));
   }
-  open() { this.panel.classList.remove('hidden'); this.bubble.classList.add('hidden'); this.refresh(); setTimeout(() => this.input.focus(), 30); }
+  open() { if (!pickyTheme()) return; this.panel.classList.remove('hidden'); this.bubble.classList.add('hidden'); this.refresh(); setTimeout(() => this.input.focus(), 30); }
   close() { this.panel.classList.add('hidden'); if (this.previewing) { this.host?.endPreview(); this.previewing = null; } }
   toggle() { if (this.panel.classList.contains('hidden')) this.open(); else this.close(); }
 
   /** Pop up with a suggestion now and then: at most once per topic per visit, and not too often */
   nudge(topic: string, text: string, yes?: { label: string; ask: string }) {
+    if (!pickyTheme()) return;
     if (store.get('bts-picky-quiet') === '1' || this.nudged.has(topic) || !this.panel.classList.contains('hidden')) return;
     if (Date.now() - this.lastNudge < 3 * 60_000) return;
     this.nudged.add(topic);
@@ -131,7 +149,7 @@ class PickyUI {
 
   async ask(q: string, shown?: string) {
     q = q.trim();
-    if (!q || this.busy) return;
+    if (!pickyTheme() || !q || this.busy) return;
     this.input.value = '';
     this.say('me', shown ?? q);
     const thinking = this.say('picky', 'Thinking… 🎸');

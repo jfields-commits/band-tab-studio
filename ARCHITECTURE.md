@@ -68,3 +68,13 @@ always saves a safety copy first and leaves the song untouched if that fails (`s
 
 `npx tsc --noEmit -p .`, `npm test` (Vitest, `tests/`) and `npm run build`. Most tests run in Node; the
 dialog tests use a small browser stand-in (happy-dom). For a full local app: `npm run build && npm run dev:server`.
+
+## HQ render (shared studio-quality audio)
+
+- `src/hq/` renders a song offline at 48 kHz: guitar through a Karplus-Strong string model (`pluck.ts`), clean guitar and bass from Karoryfer samples (`sampler.ts`, files in `public/hq/samples`), drums from `src/drums.ts`. Stems go through the same NAM amp and cab IR chain as live playback (`chain.ts`), then `loudness.ts` (glue compressor, -14 LUFS, true-peak limiter at -1 dBTP) and `encode.ts` (MP3 CBR 192 via `wasm-media-encoders`, LAME wasm shipped as a separate unmodified file).
+- Presets (`presets.ts`): Full band, Guitars up, No guitars, No drums. Rhythm guitars are double-tracked hard L/R with loose timing; palm mutes are darker and about +1.5 dB (`HQ_PM`).
+- `hash.ts` hashes the musical content, so the player shows "Out of date" after an edit. Bump `HQ_ENGINE` whenever the HQ sound changes.
+- Upload: `src/hq/api.ts` sends 2 MiB parts to `netlify/functions/renders.mts` (`/api/renders`, session required, Blobs store `band-renders`, last 3 per song kept, 40 MiB cap). Deleting a song forever purges its renders.
+- UI: `panel.ts` (dialog + player), song-row 🎧 button in `main.ts`, and "HQ render..." in the in-song menu in `editor.ts`.
+- `localStorage['bts-hq-src']` = `auto|ks|samples|sf` forces the source for A/B listening.
+- Credits: guitar and bass samples are Karoryfer via tonejs-instruments (CC BY 3.0); see `public/hq/samples/CREDITS.txt` and `public/vendor/lame/README.txt`.
