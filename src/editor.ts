@@ -23,6 +23,9 @@ interface Clip {
 
 interface Pos { bar: number; beat: number }
 
+/** A bandmate who hasn't touched the song for this long shows as away: dimmed avatar, no cursor in the tab */
+const AWAY_SECONDS = 60;
+
 const cmpPos = (a: Pos, b: Pos) => a.bar - b.bar || a.beat - b.beat;
 
 export class Editor {
@@ -162,6 +165,7 @@ export class Editor {
     this.api.playerStateChanged.on(() => this.updateTransport());
     this.api.playerPositionChanged.on((e) => {
       this.posEl.textContent = fmtTime(e.currentTime) + ' / ' + fmtTime(e.endTime);
+      if (this.api.playerState === alphaTab.synth.PlayerState.Playing) this.sync.markActive(); // listening counts as here
     });
     this.api.error.on((e) => console.warn('alphaTab', e));
 
@@ -347,7 +351,7 @@ export class Editor {
 
     // bandmates' cursors, in their own color with their name
     for (const p of this.sync.peers) {
-      if (p.track !== this.track || (p.idle ?? 0) > 180) continue; // away: no cursor in the tab
+      if (p.track !== this.track || (p.idle ?? 0) > AWAY_SECONDS) continue; // away: no cursor in the tab
       const ab = this.atBeat(this.track, p.bar, p.beat);
       const bb = ab && lookup.findBeat(ab);
       if (!bb) continue;
@@ -1252,7 +1256,7 @@ export class Editor {
     // one avatar per person, even with the song open on two devices: the most recently active one
     const byName = new Map<string, Presence>();
     for (const p of peers) { if (p.name === this.userName) continue; const o = byName.get(p.name); if (!o || (p.idle ?? 0) < (o.idle ?? 0)) byName.set(p.name, p); }
-    const AWAY = 180;
+    const AWAY = AWAY_SECONDS;
     const people = [...byName.values()].sort((a, b) => (a.idle ?? 0) - (b.idle ?? 0));
     for (const p of people) {
       const away = (p.idle ?? 0) > AWAY;

@@ -42,6 +42,12 @@ export async function session(req: Request): Promise<{ name: string } | null> {
   const raw = (req.headers.get('cookie') ?? '').split(/;\s*/).find((c) => c.startsWith(COOKIE + '='));
   const tok = bearer || (raw ? raw.slice(COOKIE.length + 1) : '');
   if (!tok) { console.log('auth: no token'); return null; }
+  return verifyToken(tok);
+}
+
+/** Check a sign-in token directly (used where a request can't carry headers, like a leave beacon) */
+export async function verifyToken(tok: string): Promise<{ name: string } | null> {
+  if (!configOk() || !tok) return null;
   const [payload, sig] = tok.split('.');
   if (!payload || !sig) { console.log('auth: malformed token'); return null; }
   if (!safeEqual(await hmac(payload), sig)) { console.log('auth: bad signature'); return null; }

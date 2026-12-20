@@ -1,6 +1,7 @@
 import type { Config } from '@netlify/functions';
 import { getStore } from '@netlify/blobs';
-import { json, requireSession } from '../lib/auth';
+import { json, requireSession, verifyToken } from '../lib/auth';
+import { livePresence, LEFT_TTL } from '../lib/presence';
 import { compact } from '../lib/compact';
 
 // Live sync for one song: every client edit is saved as its own small blob
@@ -13,15 +14,36 @@ const COMPACT_AT = 120;
 const keyTs = (k: string) => parseInt(k.split('/').pop()!.split('-')[0], 10);
 
 async function presence(s: ReturnType<typeof store>, song: string) {
-  const { blobs } = await s.list({ prefix: `pres/${song}/` });
+  const [pres, left] = await Promise.all([s.list({ prefix: `pres/${song}/` }), s.list({ prefix: `left/${song}/` })]);
   const now = Date.now();
-  const all = await Promise.all(blobs.map((b) => s.get(b.key, { type: 'json' }) as Promise<any>));
-  return all.filter((p) => p && now - p.ts < 15_000);
+  const [recs, lefts] = await Promise.all([
+    Promise.all(pres.blobs.map((b) => s.get(b.key, { type: 'json' }) as Promise<any>)),
+    Promise.all(left.blobs.map((b) => s.get(b.key, { type: 'json' }) as Promise<any>)),
+  ]);
+  // tidy up old markers now and then
+  left.blobs.forEach((b, i) => { const l = lefts[i]; if (!l || now - l.ts > LEFT_TTL) void s.delete(b.key).catch(() => {}); });
+  return livePresence(recs, lefts, now).map(({ seq: _seq, ...p }) => p);
+}
+
+async function leave(s: ReturnType<typeof store>, song: string, client: string, seq: unknown) {
+  const c = client.slice(0, 20);
+  await s.setJSON(`left/${song}/${c}`, { client: c, seq: typeof seq === 'number' && isFinite(seq) ? seq : undefined, ts: Date.now() });
+  await s.delete(`pres/${song}/${c}`);
 }
 
 export default async (req: Request) => {
   const auth = await requireSession(req);
-  if (auth.error) return auth.error;
+  if (auth.error) {
+    // a leave beacon can't send the sign-in header, so it carries the token in its body; it may only leave
+    if (req.method === 'POST') {
+      const body = await req.json().catch(() => ({} as any));
+      if (idOk(body.song) && typeof body.leave === 'string' && typeof body.token === 'string' && (await verifyToken(body.token))) {
+        await leave(store(), body.song, body.leave, body.seq);
+        return json({ ok: true });
+      }
+    }
+    return auth.error;
+  }
   const s = store();
   const url = new URL(req.url);
 
@@ -45,9 +67,10 @@ export default async (req: Request) => {
       await s.setJSON(`pres/${song}/${p.client.slice(0, 20)}`, {
         client: p.client.slice(0, 20), name: auth.s!.name, color: String(p.color ?? '#888').slice(0, 9),
         track: Number(p.track) || 0, bar: Number(p.bar) || 0, beat: Number(p.beat) || 0, string: Number(p.string) || 1, idle: Math.max(0, Math.min(86_400, Number(p.idle) || 0)), ts: Date.now(),
+        seq: Number.isFinite(Number(p.seq)) ? Number(p.seq) : undefined,
       });
     }
-    if (body.leave && typeof body.leave === 'string') await s.delete(`pres/${song}/${body.leave.slice(0, 20)}`);
+    if (body.leave && typeof body.leave === 'string') await leave(s, song, body.leave, body.seq);
     return json({ ok: true, key });
   }
 

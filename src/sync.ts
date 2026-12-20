@@ -2,6 +2,8 @@ import * as Y from 'yjs';
 import { SongStore, toB64, fromB64 } from './store';
 import { pendingStore } from './pending';
 
+const getToken = () => { try { return localStorage.getItem('bts-token'); } catch { return null; } };
+
 export interface Presence {
   client: string; name: string; color: string; track: number; bar: number; beat: number; string: number; ts: number;
   /** seconds since this person last touched the app */
@@ -33,6 +35,11 @@ export class SyncProvider {
   private stopped = false;
   private lastActivity = Date.now();
   private sending = false;
+  /** heartbeat counter: a leave marks the last one, so a heartbeat already on its way can't undo it */
+  private seq = 0;
+  /** this copy said goodbye (closed, hidden or unloaded) and sends no presence until it comes back */
+  private left = false;
+  private lastPullOk = 0;
   cursor = { track: 0, bar: 0, beat: 0, string: 1 };
   private lastPresenceSent = 0;
   peers: Presence[] = [];
@@ -77,39 +84,53 @@ export class SyncProvider {
     } catch { /* no local storage: nothing to recover */ }
     this.loaded = true;
     this.loop();
+    this.lastPullOk = Date.now();
     window.addEventListener('beforeunload', this.leave);
     window.addEventListener('pagehide', this.leave); // phones often skip beforeunload
+    window.addEventListener('pageshow', this.onShow); // back from the browser's back/forward cache
     document.addEventListener('visibilitychange', this.onVis);
     for (const ev of ['pointerdown', 'keydown', 'wheel']) window.addEventListener(ev, this.touch, { passive: true, capture: true });
   }
 
   /** any tap, click, key or scroll counts as being here */
   private touch = () => { this.lastActivity = Date.now(); };
+  /** The person is still here without touching anything (e.g. listening to playback) */
+  markActive() { this.lastActivity = Date.now(); }
 
   stop() {
     this.stopped = true;
     if (this.pollTimer) clearTimeout(this.pollTimer);
+    this.leave(); // before the last flush, which then carries edits only, never presence
     void this.flush();
-    this.leave();
     window.removeEventListener('beforeunload', this.leave);
     window.removeEventListener('pagehide', this.leave);
+    window.removeEventListener('pageshow', this.onShow);
     document.removeEventListener('visibilitychange', this.onVis);
     for (const ev of ['pointerdown', 'keydown', 'wheel']) window.removeEventListener(ev, this.touch, { capture: true });
   }
 
   private leave = () => {
+    if (this.left) return;
+    this.left = true;
+    const body = JSON.stringify({ song: this.song, leave: this.client, seq: this.seq, token: getToken() ?? undefined });
     try {
-      navigator.sendBeacon?.('/api/sync', new Blob([JSON.stringify({ song: this.song, leave: this.client })], { type: 'application/json' }));
-    } catch { /* ignore */ }
+      // a beacon survives the page closing but can't carry the sign-in header, so the token rides in the body
+      if (!navigator.sendBeacon?.('/api/sync', new Blob([body], { type: 'application/json' }))) throw new Error('no beacon');
+    } catch {
+      void fetch('/api/sync', { method: 'POST', headers: { 'content-type': 'application/json' }, body, keepalive: true }).catch(() => {});
+    }
   };
   // a hidden tab (another tab in front, phone locked or app switched away) is not "here": say goodbye now,
   // and say hello again as soon as it comes back
   private onVis = () => {
     if (document.hidden) { this.leave(); return; }
+    if (this.stopped) return;
+    this.left = false; // back: the next heartbeat has a higher seq than the goodbye
     this.lastActivity = Date.now();
     this.scheduleFlush(10);
     this.kick();
   };
+  private onShow = (e: PageTransitionEvent) => { if (e.persisted) this.onVis(); };
   /** Away long enough that heartbeats stop and the avatar disappears for everyone */
   private get gone() { return Date.now() - this.lastActivity > 30 * 60_000; }
 
@@ -130,13 +151,13 @@ export class SyncProvider {
     if (this.sending) { this.scheduleFlush(200); return; }
     const updates = this.pending.splice(0);
     this.inflight = updates;
-    const present = !document.hidden && !this.gone;
+    const present = !document.hidden && !this.gone && !this.left && !this.stopped;
     if (!updates.length && !present) return;
     this.sending = true;
     if (updates.length) this.onStatus('saving');
     try {
       const body: any = { song: this.song };
-      if (present) body.presence = { client: this.client, color: this.color, ...this.cursor, idle: Math.round((Date.now() - this.lastActivity) / 1000) };
+      if (present) body.presence = { client: this.client, color: this.color, ...this.cursor, idle: Math.round((Date.now() - this.lastActivity) / 1000), seq: ++this.seq };
       if (updates.length) body.update = toB64(Y.mergeUpdates(updates));
       const r = await fetch('/api/sync', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
       if (r.status === 401) {
@@ -187,6 +208,7 @@ export class SyncProvider {
         if (ts > this.lastTs) this.lastTs = ts;
       }
     }, 'remote');
+    this.lastPullOk = Date.now();
     this.peers = (d.presence as Presence[]).filter((p) => p.client !== this.client);
     this.onPeers(this.peers);
   }
@@ -206,6 +228,8 @@ export class SyncProvider {
     } catch (e) {
       if ((e as Error).message !== 'auth') this.onStatus('offline');
     }
+    // can't reach the server: we don't know who's here, so show nobody rather than a frozen list
+    if (this.peers.length && Date.now() - this.lastPullOk > 12_000) { this.peers = []; this.onPeers([]); }
     // poll every second while people are active, slow down when idle
     const idle = Date.now() - this.lastActivity > 60_000 && this.peers.length === 0;
     const ms = document.hidden ? 8000 : idle ? 4000 : this.peers.length ? 700 : 1000;
