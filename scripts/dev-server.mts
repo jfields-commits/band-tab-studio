@@ -10,6 +10,7 @@ import { BlobsServer } from '@netlify/blobs/server';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 process.env.BAND_PASSCODE = 'jam123';
 process.env.SESSION_SECRET = 'local-dev-secret-0123456789abcdefghij';
+process.env.PICKY_FAKE = process.env.PICKY_FAKE ?? '1'; // canned Picky answers locally (no AI key here)
 const PORT = Number(process.env.PORT || 8888);
 const BLOBS_PORT = Number(process.env.BLOBS_PORT || 8971);
 const blobs = new BlobsServer({ directory: path.join(ROOT, '.local-blobs'), port: BLOBS_PORT, token: 'tok' });

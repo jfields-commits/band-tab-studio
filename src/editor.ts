@@ -11,6 +11,7 @@ import { renderRiffBank, saveRiffDialog, riffById, fitRiff } from './riffbank';
 import { renderBranches, changedOnTrack, changedBars, SongMeta } from './branches';
 import { loadSnapshot } from './snapshot';
 import { restoreWithBackup } from './restore';
+import { picky, cleanBars, PickyAction } from './picky';
 import {
   BeatData, NoteData, MasterBarData, DRUM_PIECES, DURATIONS, TUNINGS, AMP_PRESETS, tuningGroup, tuningName,
   midiToName, nameToMidi, clone, emptyBarBeats, TrackKind, ToneData, barTiming, beatsText, restsToFill, beatLength,
@@ -133,6 +134,7 @@ export class Editor {
     this.versions.start();
     this.showBranchTag();
     void this.pendingMerge();
+    picky().setHost(this.pickyHost());
   }
 
   destroy() {
@@ -140,6 +142,7 @@ export class Editor {
     window.removeEventListener('keydown', this.onKey);
     window.removeEventListener('bts-theme', this.onTheme as EventListener);
     this.versions.destroy();
+    picky().setHost(null);
     clearTimeout(this.indexTimer);
     if (this.store.snap().tracks.length) this.sendIndex();
     this.followBar?.remove();
@@ -577,6 +580,7 @@ export class Editor {
 
   private moveTo(bar: number, beat: number, keepSel = false) {
     if (!keepSel) { this.anchor = null; this.barTools?.remove(); this.barTools = null; }
+    queueMicrotask(() => this.pickyNudge());
     this.cur.bar = bar; this.cur.beat = beat;
     this.clampCursor();
     this.fretBuf = '';
@@ -1109,6 +1113,7 @@ export class Editor {
     this.sync.setCursor(this.track, this.cur.bar, this.cur.beat, this.cur.string);
     this.drawOverlay();
     this.showBarTools();
+    queueMicrotask(() => this.pickyNudge());
   }
 
   /** Little toolbar for a bar selection */
@@ -1359,6 +1364,156 @@ export class Editor {
     this.following = null;
     this.followBar?.remove(); this.followBar = null;
     this.renderPeers(this.sync.peers);
+  }
+
+  // ======================= Picky (AI helper) =======================
+  private pickyFocus() {
+    const r = this.selRange();
+    const n = this.store.snap().master.length;
+    const from = r ? r[0].bar : this.cur.bar;
+    const to = r ? r[1].bar : Math.min(n - 1, this.cur.bar + 3);
+    return { from, to: Math.min(to, from + 15) };
+  }
+  private pickyHost() {
+    const self = this;
+    const sectionOf = (i: number) => this.sectionAt(i);
+    return {
+      focusLabel() {
+        const { from, to } = self.pickyFocus();
+        const sec = sectionOf(from);
+        return `${from === to ? `bar ${from + 1}` : `bars ${from + 1}–${to + 1}`}${sec ? ` (${sec})` : ''} on ${self.tr()?.name ?? 'this track'}`;
+      },
+      quick() {
+        const tr = self.tr();
+        const sec = (sectionOf(self.cur.bar) ?? '').toLowerCase();
+        const out: { label: string; ask: string }[] = [];
+        if (tr?.kind === 'drums') out.push({ label: '🥁 Drum fill', ask: 'Write a drum fill for the last bar in focus that leads into the next section.' }, { label: 'Groove variation', ask: 'Give a variation of this drum groove that keeps the feel.' });
+        else {
+          if (/breakdown/.test(sec)) out.push({ label: '🤘 Heavier', ask: 'Make this breakdown heavier.' });
+          else out.push({ label: '🤘 Heavier', ask: 'Make these bars heavier without losing the riff.' });
+          if (/chorus/.test(sec)) out.push({ label: 'Bigger chorus', ask: 'Make this chorus bigger and catchier.' });
+          out.push({ label: tr?.kind === 'bass' ? 'Better bass line' : 'Bass line for this', ask: tr?.kind === 'bass' ? 'Improve this bass line so it locks with the guitars and drums.' : 'Write a bass line for these bars on the bass track (or tell me to add one).' });
+          out.push({ label: 'Variation', ask: 'Give a variation of this riff for the next time it comes around.' });
+        }
+        out.push({ label: '🎤 Simpler live version', ask: 'Make a simpler stage version of these bars that is easier to play live but still recognisable.' },
+          { label: '✨ In our style', ask: 'Suggest an idea for these bars in the style of our other songs.' },
+          { label: '🎼 What are these chords?', ask: 'Explain the chords and harmony in these bars in plain words, and one idea to make them more interesting.' });
+        return out;
+      },
+      async context(withStyle: boolean) {
+        const s = self.store.snap();
+        const hm = self.harmony(s);
+        const { from, to } = self.pickyFocus();
+        const ctx: any = {
+          title: s.title, tempo: s.tempo, key: hm.key ? theory.keyName(hm.key) : undefined,
+          sections: s.master.map((m, i) => (m.section ? { bar: i, name: m.section } : null)).filter(Boolean),
+          tracks: s.tracks.map((t, i) => ({ index: i, name: t.name, kind: t.kind, tuning: t.kind === 'drums' ? undefined : t.tuning })),
+          chords: hm.bars.map((c) => (c && c.shape !== 'note' ? c.name : '')),
+          focus: { track: self.track, from, to, timeSignatures: s.master.slice(from, to + 1).map((m) => `${m.num}/${m.den}`), bars: s.tracks[self.track].bars.slice(from, to + 1),
+            otherTracks: s.tracks.map((t, i) => (i === self.track ? null : { track: i, kind: t.kind, bars: t.bars.slice(from, to + 1) })).filter(Boolean) },
+          barCount: s.master.length,
+        };
+        if (withStyle) ctx.ourOtherSongs = await self.styleDigest();
+        return ctx;
+      },
+      check: (a: PickyAction) => this.checkPicky(a),
+      preview: (a: PickyAction) => { const snap = clone(this.store.snap()); this.applyPickyTo(snap, a); this.setPreview(snap); },
+      endPreview: () => this.setPreview(null),
+      apply: (a: PickyAction) => this.applyPicky(a),
+    };
+  }
+  /** A short summary of the band's other songs, so Picky can suggest ideas "in the style of us" */
+  private styleCache: any[] | null = null;
+  private async styleDigest() {
+    if (this.styleCache) return this.styleCache;
+    try {
+      const { songs } = await (await fetch('/api/songs')).json();
+      const others = (songs as SongMeta[]).filter((m) => m.id !== this.songId && !m.branchOf).slice(0, 3);
+      const snaps = await Promise.all(others.map((m) => loadSnapshot(m.id).catch(() => null)));
+      this.styleCache = snaps.filter(Boolean).map((sn) => {
+        const s = sn!;
+        const k = theory.detectKey(theory.songHistogram(s));
+        return { title: s.title, tempo: s.tempo, key: k ? theory.keyName(k) : undefined,
+          tracks: s.tracks.map((t) => ({ kind: t.kind, tuning: t.kind === 'drums' ? undefined : t.tuning, firstBars: t.bars.slice(0, 4) })),
+          chords: s.master.map((_, i) => theory.barChord(s, i, k)?.name ?? '').slice(0, 32) };
+      });
+    } catch { this.styleCache = []; }
+    return this.styleCache;
+  }
+  private checkPicky(a: PickyAction): PickyAction | string {
+    const s = this.store.snap();
+    if (!a || typeof a !== 'object') return 'not a suggestion';
+    const label = String(a.label ?? 'Suggestion').slice(0, 80), why = a.why ? String(a.why).slice(0, 200) : undefined;
+    if (a.type === 'setTempo') { const bpm = Math.round(Number(a.bpm)); return bpm >= 30 && bpm <= 320 ? { type: 'setTempo', label, why, bpm } : 'tempo out of range'; }
+    if (a.type === 'setSection') { const bar = Number(a.bar); return Number.isInteger(bar) && bar >= 0 && bar < s.master.length && a.name ? { type: 'setSection', label, why, bar, name: String(a.name).slice(0, 40) } : 'no such bar'; }
+    if (a.type !== 'replaceBars' && a.type !== 'insertBars') return 'unknown kind of change';
+    const ti = Number(a.track);
+    const t = s.tracks[ti];
+    if (!t) return 'no such track';
+    const strings = t.kind === 'drums' ? 10 : t.tuning.length;
+    if (a.type === 'replaceBars') {
+      const from = Number(a.from);
+      if (!Number.isInteger(from) || from < 0 || from >= s.master.length) return 'no such bar';
+      const sigs = s.master.slice(from).map((m) => ({ num: m.num, den: m.den }));
+      const bars = cleanBars(a.bars, strings, t.kind === 'drums', sigs);
+      return typeof bars === 'string' ? bars : { type: 'replaceBars', label, why, track: ti, from, bars };
+    }
+    const after = Number(a.after);
+    if (!Number.isInteger(after) || after < -1 || after >= s.master.length) return 'no such bar';
+    const num = Number(a.num) || s.master[Math.max(0, after)]?.num || 4, den = Number(a.den) || s.master[Math.max(0, after)]?.den || 4;
+    const bars = cleanBars(a.bars, strings, t.kind === 'drums', [{ num, den }]);
+    return typeof bars === 'string' ? bars : { type: 'insertBars', label, why, track: ti, after, num, den, bars };
+  }
+  /** The same change on a plain copy of the song (for preview) */
+  private applyPickyTo(s: SongSnap, a: PickyAction) {
+    if (a.type === 'setTempo') s.tempo = a.bpm!;
+    if (a.type === 'setSection') s.master[a.bar!].section = a.name;
+    if (a.type === 'replaceBars') a.bars!.forEach((b, i) => {
+      const bi = a.from! + i;
+      if (bi >= s.master.length) { const m = s.master[s.master.length - 1]; s.master.push({ num: m.num, den: m.den }); s.tracks.forEach((t) => t.bars.push(emptyBarBeats(m.num, m.den))); }
+      s.tracks[a.track!].bars[bi] = clone(b);
+    });
+    if (a.type === 'insertBars') {
+      const at = a.after! + 1;
+      s.master.splice(at, 0, ...a.bars!.map(() => ({ num: a.num!, den: a.den! })));
+      s.tracks.forEach((t, ti) => t.bars.splice(at, 0, ...a.bars!.map((b) => (ti === a.track ? clone(b) : emptyBarBeats(a.num!, a.den!)))));
+    }
+  }
+  private applyPicky(a: PickyAction) {
+    if (this.preview) this.setPreview(null);
+    if (a.type === 'setTempo') { this.store.setMeta('tempo', a.bpm); return; }
+    if (a.type === 'setSection') { this.store.setMaster(a.bar!, { section: a.name }); return; }
+    if (a.type === 'replaceBars') {
+      this.store.t(() => {
+        const need = a.from! + a.bars!.length - this.store.snap().master.length;
+        if (need > 0) { const m = this.store.snap().master[this.store.snap().master.length - 1]; this.store.insertBars(this.store.snap().master.length, Array.from({ length: need }, () => ({ num: m.num, den: m.den }))); }
+        a.bars!.forEach((b, i) => this.store.setBar(a.track!, a.from! + i, b));
+      });
+      if (a.track !== this.track) this.selectTrack(a.track!);
+      this.selectBars(a.from!, a.from! + a.bars!.length - 1);
+      return;
+    }
+    const at = a.after! + 1;
+    this.store.insertBars(at, a.bars!.map(() => ({ num: a.num!, den: a.den! })), this.store.snap().tracks.map((_, ti) => (ti === a.track ? a.bars : undefined)));
+    if (a.track !== this.track) this.selectTrack(a.track!);
+    this.selectBars(at, at + a.bars!.length - 1);
+  }
+  /** Picky pops up when it can help with where you are (once per topic per visit; you can turn it off) */
+  private pickyNudge() {
+    if (this.preview || this.destroyed) return;
+    const tr = this.tr();
+    if (!tr) return;
+    const sec = this.sectionAt(this.cur.bar);
+    const lc = (sec ?? '').toLowerCase();
+    const r = this.selRange();
+    if (r && this.selIsWholeBars(r) && r[1].bar > r[0].bar) {
+      return picky().nudge('sel', `Want some ideas for bars ${r[0].bar + 1}–${r[1].bar + 1}? I can make them heavier, write a bass line or a fill.`, { label: 'Show me ideas', ask: `Give me two ideas for bars ${r[0].bar + 1}–${r[1].bar + 1}.` });
+    }
+    if (/breakdown/.test(lc)) return picky().nudge('breakdown', 'Want some help making this breakdown heavier?', { label: '🤘 Make it heavier', ask: 'Make this breakdown heavier.' });
+    if (/chorus/.test(lc)) return picky().nudge('chorus', 'This is the chorus. Want ideas to make it hit harder?', { label: 'Bigger chorus', ask: 'Make this chorus bigger and catchier.' });
+    if (/solo/.test(lc)) return picky().nudge('solo', 'Solo section! Want a few phrases that fit these chords?', { label: 'Solo ideas', ask: 'Write a short solo phrase for these bars that fits the chords.' });
+    if (/bridge/.test(lc)) return picky().nudge('bridge', 'Bridges are for contrast. Want a version that changes the feel?', { label: 'Bridge ideas', ask: 'Suggest a bridge idea for these bars that contrasts with the rest of the song.' });
+    if (/intro/.test(lc)) return picky().nudge('intro', 'Want an intro hook that sets up the main riff?', { label: 'Intro hook', ask: 'Write an intro hook for these bars that sets up the main riff.' });
   }
 
   // ======================= branches =======================

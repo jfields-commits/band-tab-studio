@@ -293,7 +293,9 @@ function picky(text: string) {
     const msg = el('div', 'xp-balloon-msg');
     const more = el('button', 'xp-balloon-more', 'Another tip');
     more.addEventListener('click', () => { msg.textContent = nextTip(); });
-    bubble.append(close, el('b', '', 'Picky says:'), msg, more);
+    const ask = el('button', 'xp-balloon-more', 'Ask Picky…');
+    ask.addEventListener('click', () => window.dispatchEvent(new CustomEvent('bts-picky-open')));
+    bubble.append(close, el('b', '', 'Picky says:'), msg, more, ask);
     const body = el('button', 'xp-picky-body');
     body.title = 'Picky';
     body.innerHTML = PICK_SVG;

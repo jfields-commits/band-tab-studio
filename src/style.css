@@ -896,3 +896,52 @@ a.song-info:focus-visible { border-radius: 6px; }
 .cmp-side { border-radius: 14px; }
 .cmp-side.on { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 700; }
 @media (max-width: 640px) { .song.branch { margin-left: 14px; } }
+
+/* ===== Picky, the helper (every theme) ===== */
+.picky { position: fixed; left: 14px; bottom: var(--picky-bottom, 16px); z-index: 60; display: flex; flex-direction: column; align-items: flex-start; gap: 8px; pointer-events: none; }
+.picky > * { pointer-events: auto; }
+.picky-body { width: 54px; height: 58px; padding: 0 !important; background: none !important; border: 0 !important; box-shadow: none !important; filter: drop-shadow(0 6px 10px #0007); transform: none; cursor: pointer; }
+.picky-body:hover { transform: rotate(-6deg) scale(1.05) !important; }
+.picky.hop .picky-body { animation: picky-hop .6s ease-out; }
+@keyframes picky-hop { 0%, 100% { transform: none; } 30% { transform: translateY(-12px) rotate(-8deg); } 60% { transform: translateY(0) rotate(4deg); } }
+.picky-bubble { max-width: min(320px, 80vw); background: #fffbe6; color: #1d1a12; border: 1px solid #d9b44a; border-radius: 14px 14px 14px 4px; padding: 10px 12px; font-size: 14px; box-shadow: 0 10px 26px #0007; display: flex; flex-direction: column; gap: 8px; }
+.picky-bubble.hidden, .picky-panel.hidden { display: none; }
+.picky-bubble-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+.picky-bubble button:not(.primary) { background: #fff; color: #1d1a12; border-color: #d9b44a; }
+.picky-panel { width: min(400px, calc(100vw - 28px)); max-height: min(72vh, 640px); display: flex; flex-direction: column; gap: 8px; background: var(--panel); color: var(--text); border: 1px solid var(--accent); border-radius: 14px; padding: 10px; box-shadow: 0 16px 44px #000a; }
+.picky-head { display: flex; align-items: center; gap: 8px; }
+.picky-head .spacer { flex: 1; }
+.picky-quiet { font-size: 12px; color: var(--muted); }
+.picky-focus { font-size: 12px; color: var(--muted); }
+.picky-quick { display: flex; flex-wrap: wrap; gap: 5px; }
+.picky-chip { font-size: 12px; padding: 4px 10px; border-radius: 14px; }
+.picky-log { flex: 1; min-height: 40px; overflow: auto; display: flex; flex-direction: column; gap: 6px; }
+.picky-msg { font-size: 14px; padding: 7px 10px; border-radius: 12px; max-width: 92%; white-space: pre-wrap; }
+.picky-msg.from-me { align-self: flex-end; background: color-mix(in srgb, var(--accent) 20%, var(--panel2)); }
+.picky-msg.from-picky { align-self: flex-start; background: #fffbe6; color: #1d1a12; }
+.picky-actions { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; }
+.picky-card { background: #fff; border: 1px solid #d9b44a; border-radius: 10px; padding: 7px 8px; display: flex; flex-direction: column; gap: 4px; color: #1d1a12; }
+.picky-card small { color: #5b5340; }
+.picky-card.on { box-shadow: 0 0 0 2px var(--accent); }
+.picky-card.done { opacity: .6; }
+.picky-card.bad { opacity: .7; border-style: dashed; }
+.picky-card button:not(.primary) { background: #fff; color: #1d1a12; border-color: #c9b98a; }
+.picky-ask { display: flex; gap: 6px; align-items: flex-end; }
+.picky-ask textarea { flex: 1; resize: none; }
+.picky-tip { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); border-top: 1px solid var(--line); padding-top: 6px; }
+.picky-tip span { flex: 1; }
+/* clear of bottom bars: the phone keypad, and the themes' taskbars */
+body:has(.editor.keypad-on) .picky { --picky-bottom: 186px; }
+[data-theme=luna] .picky-body { display: none; }
+[data-theme=luna] .picky { --picky-bottom: 40px; }
+[data-theme=win98] .picky { --picky-bottom: 40px; }
+[data-theme=console] .picky { --picky-bottom: 60px; }
+@media (max-width: 640px) {
+  .picky { left: 8px; --picky-bottom: 12px; }
+  .picky-body { width: 44px; height: 48px; }
+  .picky-body svg { width: 36px; height: 41px; }
+  body:has(.editor) .picky { --picky-bottom: 62px; }
+  [data-theme=luna] .picky, [data-theme=win98] .picky { --picky-bottom: 42px; }
+  body:has(.editor.keypad-on) .picky { --picky-bottom: 186px; }
+}
+@media (prefers-reduced-motion: reduce) { .picky.hop .picky-body { animation: none; } }

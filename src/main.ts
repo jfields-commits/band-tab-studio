@@ -8,6 +8,7 @@ import { startUpdateCheck } from './update-check';
 startUpdateCheck();
 import { initDesktopTheme } from './desktop';
 initDesktopTheme();
+import { initPicky } from './picky';
 import { initDesktop98Theme } from './desktop98';
 initDesktop98Theme();
 import { initPlatinumTheme } from './platinum';
@@ -85,6 +86,7 @@ function showLogin() {
 }
 
 function route() {
+  initPicky();
   const m = /^#\/song\/([a-z0-9]+)/.exec(location.hash);
   if (m) void openSong(m[1]); else void showLibrary();
 }
