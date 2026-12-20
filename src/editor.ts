@@ -1544,6 +1544,7 @@ export class Editor {
         h('div', { class: 'corner-group' }, 'Instruments'),
         ...tracks.map((t, i) => item(`⚙ ${t.name}`, () => this.trackSettings(i), 'Tone, tuning and name')),
         h('div', { class: 'corner-group' }, 'Song'),
+        item('📣 Tell the band what I did…', () => void this.postToChat()),
         item(`💬 Comments & changes${this.talk.unread(this.songId) ? ` (${this.talk.unread(this.songId)} new)` : ''}`, () => this.openComments(null)),
         item('⇩ Export…', () => this.exportDialog()),
         item('✎ Tempo and notes…', () => this.songDialog()),
@@ -1554,6 +1555,17 @@ export class Editor {
       document.addEventListener('pointerdown', outside, true);
     });
     return wrap;
+  }
+
+  /** Post a note to the band chat with a link to this song */
+  private async postToChat() {
+    const t = await promptText('Tell the band (posts in Band chat with a link to this song)', '', 'e.g. "Re-did the bridge, check bar 40"');
+    if (!t || !t.trim()) return;
+    try {
+      const r = await fetch('/api/chat', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text: t.trim(), song: this.songId, songTitle: this.store.snap().title }) });
+      if (!r.ok) throw new Error();
+      toast('Posted to Band chat');
+    } catch { toast("Couldn't post. Try again."); }
   }
 
   private setHq(on: boolean) {

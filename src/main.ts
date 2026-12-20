@@ -90,12 +90,13 @@ function route() {
 }
 window.addEventListener('hashchange', () => { if (user) route(); });
 
-type LibView = 'songs' | 'setlists' | 'trash';
+type LibView = 'songs' | 'setlists' | 'chat' | 'trash';
 let libView: LibView = 'songs';
 let libQuery = '';
 
 async function showLibrary() {
   editor?.destroy(); editor = null;
+  (await import('./chat')).stopChat();
   app.innerHTML = '';
   const list = h('div', { class: 'song-list', role: 'list', 'aria-label': 'Songs' }, h('p', { class: 'muted' }, 'Loading songs…'));
   const panel = h('div', { class: 'lib-panel' });
@@ -132,7 +133,7 @@ async function showLibrary() {
   });
   const search = h('input', { class: 'lib-search', type: 'search', placeholder: 'Search songs, sections, notes…', 'aria-label': 'Search songs', value: libQuery });
   const tabBtn = (v: LibView, label: string) => h('button', { class: 'lib-tab' + (libView === v ? ' on' : ''), role: 'tab', 'aria-selected': String(libView === v), 'data-view': v, onclick: () => { libView = v; void showLibrary(); } }, label);
-  const tabs = h('div', { class: 'lib-tabs', role: 'tablist', 'aria-label': 'Library' }, tabBtn('songs', '🎵 Songs'), tabBtn('setlists', '📋 Setlists'), tabBtn('trash', '🗑 Trash'));
+  const tabs = h('div', { class: 'lib-tabs', role: 'tablist', 'aria-label': 'Library' }, tabBtn('songs', '🎵 Songs'), tabBtn('setlists', '📋 Setlists'), tabBtn('chat', '💬 Band chat'), tabBtn('trash', '🗑 Trash'));
   app.append(h('div', { class: 'library' }, importInput,
     h('header', { class: 'lib-top' },
       h('div', { class: 'logo' }, '🎸 Band Tab Studio'),
@@ -159,6 +160,8 @@ async function showLibrary() {
   (tabs.querySelector('[data-view=trash]') as HTMLElement).textContent = `🗑 Trash${trash.length ? ` (${trash.length})` : ''}`;
   if (libView === 'setlists') { const { renderSetlists } = await import('./setlists'); renderSetlists(panel, songs, { api, open: (id) => { location.hash = `#/song/${id}`; } }); return; }
   if (libView === 'trash') return renderTrash(panel, trash);
+  if (libView === 'chat') { const { renderChat } = await import('./chat'); renderChat(panel, { api, me: user, songs, open: (id) => { location.hash = `#/song/${id}`; } }); return; }
+  void import('./chat').then(async ({ unreadChat }) => { const n = await unreadChat(api, user); if (n) (tabs.querySelector('[data-view=chat]') as HTMLElement).textContent = `💬 Band chat (${n} new)`; });
   const render = () => {
     list.innerHTML = '';
     const q = libQuery.trim().toLowerCase();

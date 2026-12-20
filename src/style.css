@@ -842,3 +842,18 @@ a.song-info:focus-visible { border-radius: 6px; }
 .main:has(> .drawer:not(.hidden)) .corner-menu { right: 336px; }
 @media (max-width: 900px) { .main:has(> .drawer:not(.hidden)) .corner-menu { right: calc(min(340px, 90vw) + 12px); } }
 @media (max-width: 640px) { .main:has(> .drawer:not(.hidden)) .corner-menu { display: none; } }
+
+/* ===== band chat ===== */
+.chat { display: flex; flex-direction: column; gap: 8px; height: min(70vh, 720px); }
+.chat-list { flex: 1; overflow: auto; display: flex; flex-direction: column; gap: 6px; padding: 8px; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; }
+.chat-day { text-align: center; font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .07em; margin: 8px 0 2px; }
+.chat-msg { border-left: 4px solid var(--accent); background: var(--panel2); border-radius: 10px; padding: 7px 10px; display: flex; flex-direction: column; gap: 4px; max-width: 760px; }
+.chat-msg.mine { align-self: flex-end; background: color-mix(in srgb, var(--accent) 10%, var(--panel2)); }
+.chat-head { display: flex; gap: 8px; align-items: baseline; font-size: 13px; }
+.chat-text { white-space: pre-wrap; word-break: break-word; font-size: 14px; }
+.chat-song { align-self: flex-start; font-size: 12px; border: 1px solid var(--line); border-radius: 12px; padding: 2px 9px; color: inherit; text-decoration: none; }
+.chat-compose { display: flex; flex-direction: column; gap: 6px; }
+.chat-compose textarea { width: 100%; resize: vertical; }
+.chat-compose .row { display: flex; gap: 8px; align-items: center; }
+.chat-compose select { max-width: 60%; }
+@media (max-width: 640px) { .chat { height: calc(100dvh - 260px); } }
