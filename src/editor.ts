@@ -110,8 +110,10 @@ export class Editor {
       this.clampCursor();
       this.scheduleRender();
       this.renderSide();
+      if (local) this.scheduleIndex();
     });
     this.renderSide();
+    this.scheduleIndex(3000);
     this.scheduleRender(0);
     window.addEventListener('keydown', this.onKey);
     window.addEventListener('bts-theme', this.onTheme as EventListener);
@@ -123,6 +125,9 @@ export class Editor {
     window.removeEventListener('keydown', this.onKey);
     window.removeEventListener('bts-theme', this.onTheme as EventListener);
     this.versions.destroy();
+    clearTimeout(this.indexTimer);
+    if (this.store.snap().tracks.length) this.sendIndex();
+    this.followBar?.remove();
     this.sync.stop();
     try { this.api?.destroy(); } catch { /* ignore */ }
     this.root.remove();
@@ -895,6 +900,7 @@ export class Editor {
     const handled = () => { e.preventDefault(); e.stopPropagation(); };
 
     if (k === ' ' ) { handled(); return this.togglePlay(); }
+    if (this.following && !['Shift', 'Control', 'Alt', 'Meta'].includes(k)) this.stopFollowing();
     if (k === '?') { handled(); return this.openDrawer('keys'); }
     if (k === 'Escape') { this.anchor = null; this.fretBuf = ''; this.palette.hide(); this.barTools?.remove(); this.barTools = null; this.drawOverlay(); return; }
     if (this.preview) return;
@@ -1093,6 +1099,7 @@ export class Editor {
 
   private onScoreMouseDown = (e: MouseEvent) => {
     if (e.button !== 0) return;
+    this.stopFollowing();
     const lookup = this.api?.renderer?.boundsLookup;
     if (!lookup) return;
     const r = this.atEl.getBoundingClientRect();
@@ -1251,8 +1258,11 @@ export class Editor {
   }
 
   private renderPeers(peers: Presence[]) {
+    // the list redraws every second: keep keyboard focus on the same avatar
+    const focused = (document.activeElement as HTMLElement | null)?.closest?.('.peers .avatar') as HTMLElement | null;
+    const keep = focused && this.peersEl.contains(focused) ? focused.dataset.who : null;
     this.peersEl.innerHTML = '';
-    this.peersEl.append(h('button', { class: 'avatar me', style: { background: this.sync.color }, title: `You (${this.userName}) – click to change your name`, 'aria-label': `You (${this.userName}). Change your name`, onclick: () => this.rename() }, initials(this.userName)));
+    this.peersEl.append(h('button', { class: 'avatar me', 'data-who': '@me', style: { background: this.sync.color }, title: `You (${this.userName}) – click to change your name`, 'aria-label': `You (${this.userName}). Change your name`, onclick: () => this.rename() }, initials(this.userName)));
     // one avatar per person, even with the song open on two devices: the most recently active one
     const byName = new Map<string, Presence>();
     for (const p of peers) { if (p.name === this.userName) continue; const o = byName.get(p.name); if (!o || (p.idle ?? 0) < (o.idle ?? 0)) byName.set(p.name, p); }
@@ -1261,15 +1271,73 @@ export class Editor {
     for (const p of people) {
       const away = (p.idle ?? 0) > AWAY;
       const where = `${this.store.snap().tracks[p.track]?.name ?? ''}, bar ${p.bar + 1}`;
-      const mins = Math.round((p.idle ?? 0) / 60);
-      const label = away ? `${p.name} – away for ${mins} min (last at ${where})` : `${p.name} – ${where}`;
-      this.peersEl.append(h('button', { class: 'avatar' + (away ? ' away' : ''), style: { background: p.color }, title: label, 'aria-label': `${label}. Go there`, onclick: () => { if (p.track !== this.track) this.selectTrack(p.track); this.moveTo(p.bar, p.beat); } }, initials(p.name)));
+      const mins = Math.max(1, Math.round((p.idle ?? 0) / 60));
+      const following = this.following === p.name;
+      const label = away ? `${p.name} – away for ${mins} min (last at ${where})` : `${p.name} – ${where}${following ? ' – you are following' : ' – click to follow'}`;
+      this.peersEl.append(h('button', {
+        class: 'avatar' + (away ? ' away' : '') + (following ? ' following' : ''), 'data-who': p.name, style: { background: p.color }, title: label,
+        'aria-label': away ? `${label}. Go there` : `${label}`, 'aria-pressed': String(following),
+        onclick: () => { if (away) { this.jumpTo(p); return; } if (following) this.stopFollowing(); else this.follow(p); },
+      }, initials(p.name)));
     }
     const here = people.filter((p) => (p.idle ?? 0) <= AWAY).map((p) => p.name);
     const away = people.filter((p) => (p.idle ?? 0) > AWAY).map((p) => p.name);
     const text = here.length ? `${here.join(', ')} editing with you` : away.length ? `${away.join(', ')} ${away.length > 1 ? 'are' : 'is'} away` : 'Only you here';
     this.peersEl.append(h('span', { class: 'who peers-text' }, text));
+    if (keep) (this.peersEl.querySelector(`[data-who="${CSS.escape(keep)}"]`) as HTMLElement | null)?.focus();
+    // following: go where they are; stop when they leave or step away
+    if (this.following) {
+      const p = byName.get(this.following);
+      if (!p || (p.idle ?? 0) > AWAY) { const n = this.following; this.stopFollowing(); toast(p ? `${n} stepped away. Stopped following.` : `${n} left the song. Stopped following.`); }
+      else if (p.track !== this.track || p.bar !== this.cur.bar || p.beat !== this.cur.beat) this.jumpTo(p);
+    }
     this.drawOverlay();
+  }
+
+  // ======================= follow a bandmate (#12) =======================
+  private following: string | null = null;
+  private followBar: HTMLElement | null = null;
+  private jumpTo(p: Presence) {
+    if (p.track !== this.track && p.track < this.store.snap().tracks.length) this.selectTrack(p.track);
+    this.moveTo(p.bar, p.beat);
+  }
+  private follow(p: Presence) {
+    this.following = p.name;
+    this.jumpTo(p);
+    this.followBar?.remove();
+    this.followBar = h('div', { class: 'follow-bar', role: 'status' }, h('span', null, `👁 Following ${p.name}`),
+      h('button', { onclick: () => this.stopFollowing() }, 'Stop'));
+    this.root.append(this.followBar);
+    this.renderPeers(this.sync.peers);
+  }
+  private stopFollowing() {
+    if (!this.following) return;
+    this.following = null;
+    this.followBar?.remove(); this.followBar = null;
+    this.renderPeers(this.sync.peers);
+  }
+
+  // ======================= search index (song list search, #12) =======================
+  private indexTimer = 0;
+  private lastIndex = '';
+  private scheduleIndex(ms = 15_000) {
+    clearTimeout(this.indexTimer);
+    this.indexTimer = window.setTimeout(() => this.sendIndex(), ms);
+  }
+  /** Section names, notes above bars and the song notes, so the song list can search inside songs */
+  private sendIndex() {
+    const s = this.store.snap();
+    if (!s.tracks.length) return;
+    const uniq = (a: (string | undefined)[]) => [...new Set(a.filter((x): x is string => !!x && !!x.trim()).map((x) => x.trim()))];
+    const index = {
+      sections: uniq(s.master.map((m) => m.section)).slice(0, 60),
+      texts: uniq(s.tracks.flatMap((t) => t.bars.flatMap((b) => b.map((x) => x.txt)))).slice(0, 60),
+      notes: (s.notes ?? '').slice(0, 400), bars: s.master.length, tempo: s.tempo,
+    };
+    const key = JSON.stringify(index);
+    if (key === this.lastIndex) return;
+    this.lastIndex = key;
+    void fetch('/api/songs', { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id: this.songId, index }), keepalive: true }).catch(() => { this.lastIndex = ''; });
   }
 
   private buildUI(): HTMLElement {

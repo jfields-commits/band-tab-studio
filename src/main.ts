@@ -90,10 +90,15 @@ function route() {
 }
 window.addEventListener('hashchange', () => { if (user) route(); });
 
+type LibView = 'songs' | 'setlists' | 'trash';
+let libView: LibView = 'songs';
+let libQuery = '';
+
 async function showLibrary() {
   editor?.destroy(); editor = null;
   app.innerHTML = '';
   const list = h('div', { class: 'song-list', role: 'list', 'aria-label': 'Songs' }, h('p', { class: 'muted' }, 'Loading songs…'));
+  const panel = h('div', { class: 'lib-panel' });
   const newSong = async (template: 'blank' | 'example') => {
     const title = template === 'example' ? 'Example riff (Drop D)' : await promptText('New song', '', 'Song title');
     if (title === null) return;
@@ -125,6 +130,9 @@ async function showLibrary() {
     if (files.length === 1 && firstId) location.hash = `#/song/${firstId}`;
     else if (firstId) { toast(`Imported ${files.length} songs.`); void showLibrary(); }
   });
+  const search = h('input', { class: 'lib-search', type: 'search', placeholder: 'Search songs, sections, notes…', 'aria-label': 'Search songs', value: libQuery });
+  const tabBtn = (v: LibView, label: string) => h('button', { class: 'lib-tab' + (libView === v ? ' on' : ''), role: 'tab', 'aria-selected': String(libView === v), 'data-view': v, onclick: () => { libView = v; void showLibrary(); } }, label);
+  const tabs = h('div', { class: 'lib-tabs', role: 'tablist', 'aria-label': 'Library' }, tabBtn('songs', '🎵 Songs'), tabBtn('setlists', '📋 Setlists'), tabBtn('trash', '🗑 Trash'));
   app.append(h('div', { class: 'library' }, importInput,
     h('header', { class: 'lib-top' },
       h('div', { class: 'logo' }, '🎸 Band Tab Studio'),
@@ -139,37 +147,90 @@ async function showLibrary() {
       h('button', { onclick: () => importInput.click(), title: 'Import Guitar Pro or MusicXML files, e.g. the Guitar Pro files Songsterr exports' }, '⇪ Import tab'),
       h('button', { onclick: () => newSong('example') }, '+ Example song'),
       h('button', { class: 'primary', onclick: () => newSong('blank') }, '+ New song')),
-    list,
+    tabs,
+    libView === 'songs' ? h('div', { class: 'lib-searchrow' }, search) : null,
+    libView === 'songs' ? list : panel,
   ));
-  try {
-    const { songs } = await api('/api/songs');
-    songsCache = songs.map((x: any) => x.title);
+  let data: { songs: any[]; trash: any[] };
+  try { data = await api('/api/songs'); } catch (e) { if ((e as Error).message !== 'auth') (libView === 'songs' ? list : panel).textContent = 'Could not load songs.'; return; }
+  const songs = data.songs;
+  const trash = data.trash ?? [];
+  songsCache = songs.map((x: any) => x.title);
+  (tabs.querySelector('[data-view=trash]') as HTMLElement).textContent = `🗑 Trash${trash.length ? ` (${trash.length})` : ''}`;
+  if (libView === 'setlists') { const { renderSetlists } = await import('./setlists'); renderSetlists(panel, songs, { api, open: (id) => { location.hash = `#/song/${id}`; } }); return; }
+  if (libView === 'trash') return renderTrash(panel, trash);
+  const render = () => {
     list.innerHTML = '';
-    if (!songs.length) list.append(h('div', { class: 'empty' }, h('p', null, 'No songs yet.'), h('button', { class: 'primary', onclick: () => newSong('example') }, 'Start with the example song')));
-    for (const s of songs) {
-      // the title is a real link, so Tab reaches it and Enter opens the song; the whole row stays clickable
-      list.append(h('div', { class: 'song', role: 'listitem', onclick: () => { location.hash = `#/song/${s.id}`; } },
-        h('a', { class: 'song-info', href: `#/song/${s.id}`, onclick: (e: Event) => e.stopPropagation() }, h('b', null, s.title), h('small', null, `Edited ${timeAgo(s.updated)}${s.by ? ' by ' + s.by : ''}`)),
-        h('div', { class: 'song-actions', onclick: (e: Event) => e.stopPropagation() },
-          h('button', { class: 'mini', title: 'Rename', 'aria-label': `Rename ${s.title}`, onclick: async () => {
-            const t = await promptText('Rename song', s.title); if (!t) return;
-            await api('/api/songs', { method: 'PATCH', body: JSON.stringify({ id: s.id, title: t.trim() }) }); void showLibrary();
-          } }, '✎'),
-          h('button', { class: 'mini', title: 'Duplicate', 'aria-label': `Duplicate ${s.title}`, onclick: async () => {
-            const copy = await api('/api/songs', { method: 'POST', body: JSON.stringify({ title: s.title + ' (copy)' }) });
-            sessionStorage.setItem('bts-seed-' + copy.id, 'copy:' + s.id);
-            location.hash = `#/song/${copy.id}`;
-          } }, '⧉'),
-          h('button', { class: 'mini danger', title: 'Delete', 'aria-label': `Delete ${s.title}`, onclick: async () => {
-            if (!(await confirmBox('Delete song?', `"${s.title}" will be deleted for the whole band. This can’t be undone.`))) return;
-            await api('/api/songs?id=' + s.id, { method: 'DELETE' }); void showLibrary();
-          } }, '🗑')),
-      ));
-    }
-  } catch (e) { if ((e as Error).message !== 'auth') list.textContent = 'Could not load songs.'; }
+    const q = libQuery.trim().toLowerCase();
+    const shown = songs.map((s: any) => ({ s, hit: q ? matchSong(s, q) : '' })).filter((x: any) => !q || x.hit);
+    if (!songs.length) { list.append(h('div', { class: 'empty' }, h('p', null, 'No songs yet.'), h('button', { class: 'primary', onclick: () => newSong('example') }, 'Start with the example song'))); return; }
+    if (!shown.length) { list.append(h('p', { class: 'muted' }, `No song matches "${libQuery.trim()}".`)); return; }
+    for (const { s, hit } of shown) list.append(songRow(s, hit && hit !== 'title' ? hit : ''));
+  };
+  search.addEventListener('input', () => { libQuery = search.value; render(); });
+  search.addEventListener('keydown', (e) => { if (e.key === 'Enter') (list.querySelector('a.song-info') as HTMLElement | null)?.click(); });
+  render();
+}
+
+/** Where a search matches a song: 'title', or a short description of the match inside it */
+function matchSong(s: any, q: string): string {
+  if (String(s.title).toLowerCase().includes(q)) return 'title';
+  const ix = s.index ?? {};
+  const sec = (ix.sections ?? []).find((x: string) => x.toLowerCase().includes(q));
+  if (sec) return `Section: ${sec}`;
+  const txt = (ix.texts ?? []).find((x: string) => x.toLowerCase().includes(q));
+  if (txt) return `Note: "${txt}"`;
+  if (String(ix.notes ?? '').toLowerCase().includes(q)) return 'In the song notes';
+  if (String(s.by ?? '').toLowerCase().includes(q)) return `Edited by ${s.by}`;
+  return '';
+}
+
+function songRow(s: any, hit: string) {
+  // the title is a real link, so Tab reaches it and Enter opens the song; the whole row stays clickable
+  const leaveSetlist = () => { try { sessionStorage.removeItem('bts-setlist'); } catch { /* ignore */ } };
+  return h('div', { class: 'song', role: 'listitem', onclick: () => { leaveSetlist(); location.hash = `#/song/${s.id}`; } },
+    h('a', { class: 'song-info', href: `#/song/${s.id}`, onclick: (e: Event) => { e.stopPropagation(); leaveSetlist(); } }, h('b', null, s.title),
+      h('small', null, `Edited ${timeAgo(s.updated)}${s.by ? ' by ' + s.by : ''}`), hit ? h('small', { class: 'song-hit' }, hit) : null),
+    h('div', { class: 'song-actions', onclick: (e: Event) => e.stopPropagation() },
+      h('button', { class: 'mini', title: 'Rename', 'aria-label': `Rename ${s.title}`, onclick: async () => {
+        const t = await promptText('Rename song', s.title); if (!t) return;
+        await api('/api/songs', { method: 'PATCH', body: JSON.stringify({ id: s.id, title: t.trim() }) }); void showLibrary();
+      } }, '✎'),
+      h('button', { class: 'mini', title: 'Duplicate', 'aria-label': `Duplicate ${s.title}`, onclick: async () => {
+        const copy = await api('/api/songs', { method: 'POST', body: JSON.stringify({ title: s.title + ' (copy)' }) });
+        sessionStorage.setItem('bts-seed-' + copy.id, 'copy:' + s.id);
+        location.hash = `#/song/${copy.id}`;
+      } }, '⧉'),
+      h('button', { class: 'mini danger', title: 'Move to Trash', 'aria-label': `Delete ${s.title}`, onclick: async () => {
+        if (!(await confirmBox('Move to Trash?', `"${s.title}" goes to the Trash for the whole band. Anyone can restore it from there.`, 'Move to Trash'))) return;
+        await api('/api/songs?id=' + s.id, { method: 'DELETE' });
+        toast(`"${s.title}" moved to the Trash`);
+        void showLibrary();
+      } }, '🗑')),
+  );
+}
+
+function renderTrash(panel: HTMLElement, trash: any[]) {
+  panel.innerHTML = '';
+  panel.append(h('p', { class: 'hint' }, 'Deleted songs wait here until someone restores them. Nothing in the Trash is erased unless someone chooses Delete forever.'));
+  if (!trash.length) { panel.append(h('p', { class: 'muted' }, 'The Trash is empty.')); return; }
+  for (const s of trash) {
+    panel.append(h('div', { class: 'trash-row' },
+      h('div', { class: 'song-info' }, h('b', null, s.title), h('small', null, `Deleted ${timeAgo(s.deleted.at)} by ${s.deleted.by}`)),
+      h('div', { class: 'song-actions' },
+        h('button', { class: 'primary', 'aria-label': `Restore ${s.title}`, onclick: async () => {
+          await api('/api/songs', { method: 'PATCH', body: JSON.stringify({ id: s.id, restore: true }) });
+          toast(`"${s.title}" is back in Songs`); void showLibrary();
+        } }, '↩ Restore'),
+        h('button', { class: 'danger', 'aria-label': `Delete ${s.title} forever`, onclick: async () => {
+          if (!(await confirmBox('Delete forever?', `"${s.title}" and all its versions will be erased for the whole band. This can't be undone.`, 'Delete forever'))) return;
+          await api('/api/songs?forever=1&id=' + s.id, { method: 'DELETE' }); void showLibrary();
+        } }, 'Delete forever'))));
+  }
 }
 
 let songsCache: string[] = [];
+let songsMeta = new Map<string, string>();
 
 /** Bug report / feature idea: goes to the band's list here and to Netlify Forms, where Claude picks it up */
 function openFeedback(songs: string[]) {
@@ -217,6 +278,7 @@ async function openSong(id: string) {
   let meta: any;
   try {
     const { songs } = await api('/api/songs');
+    songsMeta = new Map(songs.map((s: any) => [s.id, s.title]));
     meta = songs.find((s: any) => s.id === id);
   } catch { return; }
   if (!meta) { toast('That song was deleted'); location.hash = ''; return; }
@@ -240,7 +302,24 @@ async function openSong(id: string) {
   app.innerHTML = '';
   app.append(ed.root);
   ed.onExit = () => { location.hash = ''; };
+  setlistNav(ed.root, id);
   try { await ed.start(); } catch { /* shown by editor */ }
+}
+
+/** Opened from a setlist: "2 of 8 · Next: Song name ▸" in the transport row */
+function setlistNav(root: HTMLElement, id: string) {
+  let sl: { id: string; name: string; songs: string[] } | null = null;
+  try { sl = JSON.parse(sessionStorage.getItem('bts-setlist') || 'null'); } catch { /* ignore */ }
+  if (!sl) return;
+  const i = sl.songs.indexOf(id);
+  if (i < 0) return;
+  const title = (sid: string) => songsMeta.get(sid) ?? 'next song';
+  const nav = h('div', { class: 'setlist-nav', role: 'navigation', 'aria-label': 'Setlist' },
+    h('span', { title: sl.name }, `📋 ${i + 1} of ${sl.songs.length}`),
+    i > 0 ? h('button', { 'aria-label': 'Previous song in the setlist', onclick: () => { location.hash = `#/song/${sl!.songs[i - 1]}`; } }, '◂') : null,
+    i < sl.songs.length - 1 ? h('button', { class: 'primary', title: `Next: ${title(sl.songs[i + 1])}`, onclick: () => { location.hash = `#/song/${sl!.songs[i + 1]}`; } }, `Next: ${title(sl.songs[i + 1])} ▸`) : h('span', { class: 'muted' }, 'Last song'));
+  const tr = root.querySelector('.transport');
+  tr?.insertBefore(nav, tr.querySelector('.spacer'));
 }
 
 /** Read another song's current content (used by Duplicate) */

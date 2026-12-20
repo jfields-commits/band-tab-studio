@@ -15,7 +15,10 @@ export default async (req: Request) => {
     const { blobs } = await s.list({ prefix: 'meta/' });
     const metas = (await Promise.all(blobs.map((b) => s.get(b.key, { type: 'json' })))).filter(Boolean);
     metas.sort((a: any, b: any) => (b.updated ?? 0) - (a.updated ?? 0));
-    return json({ songs: metas });
+    // deleted songs wait in the Trash until someone restores them or deletes them forever
+    const songs = metas.filter((m: any) => !m.deleted);
+    const trash = metas.filter((m: any) => m.deleted).sort((a: any, b: any) => (b.deleted.at ?? 0) - (a.deleted.at ?? 0));
+    return json({ songs, trash });
   }
   const body = await req.json().catch(() => ({} as any));
   if (req.method === 'POST') {
@@ -28,6 +31,14 @@ export default async (req: Request) => {
     if (!idOk(body.id)) return json({ error: 'bad id' }, 400);
     const cur: any = await s.get(`meta/${body.id}`, { type: 'json' });
     if (!cur) return json({ error: 'not found' }, 404);
+    if (body.restore === true) { delete cur.deleted; await s.setJSON(`meta/${body.id}`, cur); return json(cur); }
+    // searchable words from inside the song (sections, notes above bars, song notes), sent by the editor
+    if (body.index && typeof body.index === 'object') {
+      const list = (v: unknown) => (Array.isArray(v) ? v.filter((x) => typeof x === 'string').map((x: string) => x.slice(0, 80)).slice(0, 60) : []);
+      cur.index = { sections: list(body.index.sections), texts: list(body.index.texts), notes: String(body.index.notes ?? '').slice(0, 400), bars: Number(body.index.bars) || 0, tempo: Number(body.index.tempo) || 0 };
+      await s.setJSON(`meta/${body.id}`, cur);
+      return json(cur);
+    }
     if (typeof body.title === 'string') cur.title = body.title.slice(0, 80);
     cur.updated = Date.now();
     cur.by = auth.s!.name;
@@ -37,6 +48,15 @@ export default async (req: Request) => {
   if (req.method === 'DELETE') {
     const id = url.searchParams.get('id');
     if (!idOk(id)) return json({ error: 'bad id' }, 400);
+    const cur: any = await s.get(`meta/${id}`, { type: 'json' });
+    if (!cur) return json({ error: 'not found' }, 404);
+    // first delete: into the Trash (nothing is erased). Only "Delete forever" on a trashed song erases it.
+    if (url.searchParams.get('forever') !== '1') {
+      cur.deleted = { at: Date.now(), by: auth.s!.name };
+      await s.setJSON(`meta/${id}`, cur);
+      return json({ ok: true, trashed: true });
+    }
+    if (!cur.deleted) return json({ error: 'Move it to the Trash first' }, 400);
     await s.delete(`meta/${id}`);
     for (const prefix of [`doc/${id}/`, `pres/${id}/`, `ver/${id}/`]) {
       const { blobs } = await s.list({ prefix });
