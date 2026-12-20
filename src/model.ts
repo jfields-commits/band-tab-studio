@@ -191,6 +191,89 @@ export function restsFor(num: number, den: number): BeatData[] {
   }
   return out;
 }
+const EPS = 1e-6;
+
+export interface BarTiming {
+  /** what the time signature holds, in quarter notes */
+  capacity: number;
+  /** what the beats add up to, in quarter notes */
+  used: number;
+  /** capacity - used (negative when overfilled) */
+  remaining: number;
+  status: 'full' | 'under' | 'over';
+}
+
+/** How full a bar is, counting dots and tuplets */
+export function barTiming(beats: BeatData[], num: number, den: number): BarTiming {
+  const capacity = (num * 4) / den;
+  const used = beats.reduce((a, b) => a + beatLength(b), 0);
+  let remaining = capacity - used;
+  if (Math.abs(remaining) < EPS) remaining = 0;
+  return { capacity, used, remaining, status: remaining === 0 ? 'full' : remaining > 0 ? 'under' : 'over' };
+}
+
+/** A length in quarters said in beats of the time signature, like "1 beat", "½ beat", "1 ⅓ beats" */
+export function beatsText(quarters: number, den: number): string {
+  const beats = Math.abs(quarters) * den / 4;
+  const FR: Record<string, string> = { '1/2': '½', '1/3': '⅓', '2/3': '⅔', '1/4': '¼', '3/4': '¾', '1/8': '⅛', '3/8': '⅜', '5/8': '⅝', '7/8': '⅞', '1/6': '⅙', '5/6': '⅚' };
+  let whole = Math.floor(beats + EPS);
+  let frac = '';
+  const rest = beats - whole;
+  if (rest > EPS) {
+    for (const q of [2, 3, 4, 6, 8, 12, 16, 24, 32, 48, 64]) {
+      const n = Math.round(rest * q);
+      if (n > 0 && Math.abs(rest * q - n) < 1e-4) {
+        const g = gcd(n, q);
+        const key = `${n / g}/${q / g}`;
+        frac = FR[key] ?? key;
+        break;
+      }
+    }
+    if (!frac) frac = rest.toFixed(2).replace(/^0/, '');
+  }
+  const total = whole + rest;
+  const unit = Math.abs(total - 1) < EPS || total < 1 - EPS ? 'beat' : 'beats';
+  if (!whole && frac) return `${frac} ${unit}`;
+  return `${whole}${frac ? ' ' + frac : ''} ${unit}`;
+}
+function gcd(a: number, b: number): number { return b ? gcd(b, a % b) : a; }
+
+/**
+ * Rests that add up to `quarters` exactly, largest first. Leftovers that plain values can't make
+ * (after triplets) are filled with triplet rests. Returns [] if nothing fits exactly.
+ */
+export function restsToFill(quarters: number): BeatData[] {
+  if (quarters <= EPS) return [];
+  const plain = (q: number) => {
+    const out: BeatData[] = [];
+    let r = q;
+    for (const d of DURATIONS) {
+      const l = 4 / d;
+      while (r >= l - EPS) { out.push({ d, rest: true, notes: [] }); r -= l; }
+    }
+    return Math.abs(r) < EPS ? out : null;
+  };
+  // n 64th-note triplets' worth (1/24 quarter each) made of triplet rests, the rest plain values;
+  // keep the split that needs the fewest rests
+  let best: BeatData[] = [];
+  for (let n = 0; n < 24; n++) {
+    const t = n / 24;
+    if (t > quarters + EPS) break;
+    const p = plain(quarters - t);
+    if (!p) continue;
+    const trip: BeatData[] = [];
+    let r = t;
+    for (const d of DURATIONS) {
+      const l = (4 / d) * (2 / 3);
+      while (r >= l - EPS) { trip.push({ d, tup: 3, rest: true, notes: [] }); r -= l; }
+    }
+    if (Math.abs(r) > EPS) continue;
+    const all = [...trip, ...p];
+    if (!best.length || all.length < best.length) best = all;
+  }
+  return best;
+}
+
 /** Beats used when a new empty bar is made: one rest per beat, so it can be filled in place */
 export function emptyBarBeats(num: number, den: number): BeatData[] {
   return Array.from({ length: num }, () => ({ d: den, rest: true, notes: [] }));

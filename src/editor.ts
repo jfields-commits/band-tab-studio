@@ -3,11 +3,11 @@ import { SongStore, SongSnap } from './store';
 import { SyncProvider, Presence, colorFor } from './sync';
 import { songToTex } from './tex';
 import { Palette, ToolHost, ToolCtx } from './palette';
-import { h, $, toast, promptText, modal, confirmBox } from './ui';
-import { restoreWithBackup } from './restore';
+import { h, $, toast, promptText, modal, confirmBox, focusedByPointer } from './ui';
+import { Versions } from './versions';
 import {
   BeatData, NoteData, MasterBarData, DRUM_PIECES, DURATIONS, TUNINGS, AMP_PRESETS, tuningGroup, tuningName,
-  midiToName, nameToMidi, clone, emptyBarBeats, TrackKind, ToneData,
+  midiToName, nameToMidi, clone, emptyBarBeats, TrackKind, ToneData, barTiming, beatsText, restsToFill,
 } from './model';
 import { StudioEngine, AMPS, MasterSettings, GENRES } from './studio';
 import { KITS } from './drums';
@@ -52,8 +52,7 @@ export class Editor {
   private posEl!: HTMLSpanElement;
   private mix = new Map<string, { mute: boolean; solo: boolean; vol: number }>();
   private preview: SongSnap | null = null;
-  private lastAutoVersion = Date.now();
-  private dirtySinceVersion = false;
+  private versions!: Versions;
   private destroyed = false;
   private rendering = false;
   private playerReady = false;
@@ -70,6 +69,15 @@ export class Editor {
     this.sync.color = colorFor(userName);
     this.palette = new Palette(this.host(), () => this.palette.hide());
     this.root = this.buildUI();
+    this.versions = new Versions({
+      songId,
+      snap: () => this.store.snap(),
+      replaceAll: (s) => this.store.replaceAll(s),
+      setPreview: (s) => this.setPreview(s),
+      banner: $('.preview-banner', this.root)!,
+      panelOpen: () => this.drawerTab === 'versions' && !this.drawer.classList.contains('hidden'),
+      drawerHead: (t) => this.drawerHead(t),
+    });
     if (location.hostname === 'localhost') (window as any).__ed = this;
     this.root.style.setProperty('--me', this.sync.color);
   }
@@ -92,7 +100,7 @@ export class Editor {
     this.checkRepeats(false);
     this.initAlphaTab();
     this.store.onChange((local) => {
-      if (local) this.dirtySinceVersion = true;
+      if (local) this.versions.markDirty();
       this.checkRepeats(local);
       this.studioDirty = true;
       this.scheduleStudio(600);
@@ -104,18 +112,14 @@ export class Editor {
     this.scheduleRender(0);
     window.addEventListener('keydown', this.onKey);
     window.addEventListener('bts-theme', this.onTheme as EventListener);
-    // automatic versions every 10 minutes of editing
-    const iv = window.setInterval(() => {
-      if (this.destroyed) { clearInterval(iv); return; }
-      if (this.dirtySinceVersion && Date.now() - this.lastAutoVersion > 10 * 60_000) void this.saveVersion('', true);
-    }, 30_000);
+    this.versions.start();
   }
 
   destroy() {
     this.destroyed = true;
     window.removeEventListener('keydown', this.onKey);
     window.removeEventListener('bts-theme', this.onTheme as EventListener);
-    if (this.dirtySinceVersion && Date.now() - this.lastAutoVersion > 60_000) void this.saveVersion('', true);
+    this.versions.destroy();
     this.sync.stop();
     try { this.api?.destroy(); } catch { /* ignore */ }
     this.root.remove();
@@ -360,6 +364,9 @@ export class Editor {
       this.overlay.append(h('div', { class: 'peer-tag', style: { left: px + 'px', top: tagY + 'px', background: p.color } }, p.name));
     }
 
+    // bars that don't add up to their time signature (#9)
+    if (!this.preview) this.drawBarTiming(tr.bars, song.master);
+
     // cursor
     if (this.preview) return;
     const ab = this.atBeat(this.track, this.cur.bar, this.cur.beat);
@@ -383,6 +390,60 @@ export class Editor {
     if (top < area.scrollTop + 10 || bottom > area.scrollTop + area.clientHeight - 10) {
       if (this.api.playerState !== alphaTab.synth.PlayerState.Playing) area.scrollTo({ top: Math.max(0, top - 80), behavior: 'smooth' });
     }
+  }
+
+  /** Small "1 beat left" / "1 beat too many" tag at the top right of every bar that doesn't add up */
+  private drawBarTiming(bars: BeatData[][], master: MasterBarData[]) {
+    const lookup = this.api.renderer.boundsLookup!;
+    bars.forEach((beats, bi) => {
+      const m = master[bi];
+      if (!m) return;
+      const t = barTiming(beats, m.num, m.den);
+      if (t.status === 'full') return;
+      const ab = this.atBeat(this.track, bi, 0);
+      const bb = ab && lookup.findBeat(ab);
+      if (!bb) return;
+      const rb = bb.barBounds.realBounds;
+      const amount = beatsText(t.remaining, m.den);
+      const pos = { left: rb.x + rb.w - 3 + 'px', top: rb.y - 13 + 'px' }; // just above the staff, right end
+      const stop = (e: Event) => e.stopPropagation();
+      if (t.status === 'under') {
+        const fill = restsToFill(t.remaining).length > 0;
+        this.overlay.append(h('button', {
+          class: 'bar-time under', style: pos, onmousedown: stop,
+          title: fill ? `Bar ${bi + 1} needs ${amount} more. Click to fill it with rests (Ctrl+Z undoes it).` : `Bar ${bi + 1} needs ${amount} more.`,
+          'aria-label': `Bar ${bi + 1}: ${amount} remaining.${fill ? ' Fill with rests' : ''}`,
+          onclick: fill ? () => this.fillRests([bi]) : undefined,
+        }, `${amount} left`, fill ? h('span', { class: 'bt-fill' }, ' · Fill') : null));
+      } else {
+        this.overlay.append(h('span', {
+          class: 'bar-time over', style: pos, role: 'note',
+          title: `Bar ${bi + 1} has ${amount} too many for ${m.num}/${m.den}. Shorten or delete a note.`,
+        }, `${amount} too many`));
+      }
+    });
+  }
+
+  /** Top up short bars with rests at the end, in one undo step */
+  private fillRests(bis: number[]) {
+    if (this.preview) return;
+    const s = this.store.snap();
+    let filled = 0;
+    this.store.t(() => {
+      for (const bi of bis) {
+        const m = s.master[bi];
+        const beats = s.tracks[this.track]?.bars[bi];
+        if (!m || !beats) continue;
+        const t = barTiming(beats, m.num, m.den);
+        if (t.status !== 'under') continue;
+        const add = restsToFill(t.remaining);
+        if (!add.length) continue;
+        this.store.setBar(this.track, bi, [...clone(beats), ...add]);
+        filled++;
+      }
+    });
+    if (filled) toast(`Filled ${filled === 1 && bis.length === 1 ? `bar ${bis[0] + 1}` : `${filled} bar${filled > 1 ? 's' : ''}`} with rests. Ctrl+Z undoes it.`);
+    else toast(bis.length === 1 ? `Bar ${bis[0] + 1} is already full` : 'Those bars are already full');
   }
 
   // ======================= model access =======================
@@ -806,6 +867,11 @@ export class Editor {
         toast(`Deleted ${to - from + 1} bar${to > from ? 's' : ''} (all tracks)`);
         return this.moveTo(from, 0);
       }
+      case 'fillRests': {
+        const range = this.selRange();
+        const from = range ? range[0].bar : this.cur.bar, to = range ? range[1].bar : this.cur.bar;
+        return this.fillRests(Array.from({ length: to - from + 1 }, (_, i) => from + i));
+      }
       case 'undo': this.store.undo.undo(); return;
       case 'redo': this.store.undo.redo(); return;
     }
@@ -816,6 +882,9 @@ export class Editor {
     const t = e.target as HTMLElement;
     if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) return;
     if (document.querySelector('.modal-back')) return;
+    // Enter and Space on a button or link reached with the keyboard press that control, not the editor
+    // shortcut. After a mouse click on a button, Space still plays and pauses as before.
+    if ((e.key === 'Enter' || e.key === ' ') && t?.closest?.('button, a[href], [role=button], summary') && !focusedByPointer()) return;
     const mod = e.ctrlKey || e.metaKey;
     const k = e.key;
     const host = this.host();
@@ -850,8 +919,8 @@ export class Editor {
 
     if (k === 'ArrowRight') { handled(); if (e.shiftKey) this.keepAnchor(); return this.step(1, e.shiftKey); }
     if (k === 'ArrowLeft') { handled(); if (e.shiftKey) this.keepAnchor(); return this.step(-1, e.shiftKey); }
-    if (k === 'ArrowUp') { handled(); this.cur.string = Math.max(1, this.cur.string - 1); this.fretBuf = ''; this.sync.setCursor(this.track, this.cur.bar, this.cur.beat, this.cur.string); return this.drawOverlay(); }
-    if (k === 'ArrowDown') { handled(); this.cur.string = Math.min(this.strings(), this.cur.string + 1); this.fretBuf = ''; this.sync.setCursor(this.track, this.cur.bar, this.cur.beat, this.cur.string); return this.drawOverlay(); }
+    if (k === 'ArrowUp') { handled(); return this.moveString(-1); }
+    if (k === 'ArrowDown') { handled(); return this.moveString(1); }
     if (k === 'Home') { handled(); return this.moveTo(this.cur.bar, 0, e.shiftKey && this.keepAnchor()); }
     if (k === 'End') { handled(); return this.moveTo(this.cur.bar, this.bars()[this.cur.bar].length - 1, e.shiftKey && this.keepAnchor()); }
     if (k === 'Delete' || k === 'Backspace') { handled(); return this.action(e.shiftKey ? 'deleteBeat' : 'deleteNote'); }
@@ -870,15 +939,7 @@ export class Editor {
       return;
     }
 
-    if (/^[0-9]$/.test(k)) {
-      handled();
-      clearTimeout(this.fretTimer);
-      const next = this.fretBuf + k;
-      this.fretBuf = next.length > 2 || parseInt(next, 10) > 30 ? k : next;
-      this.enterFret(parseInt(this.fretBuf, 10));
-      this.fretTimer = window.setTimeout(() => { this.fretBuf = ''; this.drawOverlay(); }, 700);
-      return;
-    }
+    if (/^[0-9]$/.test(k)) { handled(); return this.typeDigit(k); }
     const letters: Record<string, () => void> = {
       l: () => host.toggleNote('tie'), t: () => host.toggleBeat('tup', 3), r: () => host.toggleRest(),
       a: () => host.toggleNote('acc'), k: () => host.toggleNote('stacc'), g: () => host.toggleNote('ghost'),
@@ -890,6 +951,73 @@ export class Editor {
     const fn = letters[k.toLowerCase()];
     if (fn) { handled(); fn(); }
   };
+
+  /** A fret digit from the keyboard or the phone keypad: two quick digits make 10–30 */
+  private typeDigit(k: string) {
+    if (this.preview || this.isDrums()) return;
+    clearTimeout(this.fretTimer);
+    const next = this.fretBuf + k;
+    this.fretBuf = next.length > 2 || parseInt(next, 10) > 30 ? k : next;
+    this.enterFret(parseInt(this.fretBuf, 10));
+    this.fretTimer = window.setTimeout(() => { this.fretBuf = ''; this.drawOverlay(); }, 700);
+  }
+
+  private moveString(dir: 1 | -1) {
+    this.cur.string = Math.max(1, Math.min(this.strings(), this.cur.string + dir));
+    this.fretBuf = '';
+    this.sync.setCursor(this.track, this.cur.bar, this.cur.beat, this.cur.string);
+    this.drawOverlay();
+  }
+
+  // ======================= phone keypad (under 640 px only, see style.css) =======================
+  private keypad!: HTMLDivElement;
+  private keypadKind = '';
+  private buildKeypad(): HTMLDivElement {
+    const el = h('div', { class: 'keypad', role: 'toolbar', 'aria-label': 'Fret keypad' });
+    // taps must not take focus (that would scroll the page or open the phone keyboard)
+    el.addEventListener('pointerdown', (e) => { if ((e.target as HTMLElement).closest('button')) e.preventDefault(); });
+    el.addEventListener('mousedown', (e) => e.stopPropagation());
+    let open = true;
+    try { open = localStorage.getItem('bts-keypad') !== 'off'; } catch { /* ignore */ }
+    el.classList.toggle('closed', !open);
+    return el;
+  }
+  private renderKeypad() {
+    const el = this.keypad;
+    if (!el) return;
+    const drums = this.isDrums();
+    const kind = drums ? 'drums' : 'frets';
+    const playing = this.api?.playerState === alphaTab.synth.PlayerState.Playing;
+    if (kind === this.keypadKind) { const pb = el.querySelector('.kp-play'); if (pb) pb.textContent = playing ? '❚❚' : '▶'; return; }
+    this.keypadKind = kind;
+    el.innerHTML = '';
+    const key = (label: string, aria: string, fn: () => void, cls = '') => h('button', { class: 'kp ' + cls, 'aria-label': aria, onclick: fn }, label);
+    const setOpen = (v: boolean) => {
+      el.classList.toggle('closed', !v);
+      this.root.classList.toggle('keypad-on', v);
+      try { if (v) localStorage.removeItem('bts-keypad'); else localStorage.setItem('bts-keypad', 'off'); } catch { /* ignore */ }
+    };
+    const top = drums
+      ? DRUM_PIECES.slice(0, 5).map((p, i) => key(p.name.replace('Hi-hat ', 'HH ').replace(' tom', ''), p.name, () => this.toggleDrum(i), 'kp-drum'))
+      : ['1', '2', '3', '4', '5'].map((d) => key(d, 'Fret ' + d, () => this.typeDigit(d), 'kp-num'));
+    const mid = drums
+      ? DRUM_PIECES.slice(5, 10).map((p, i) => key(p.name.replace('Pedal hi-hat', 'Pedal').replace(' tom', ''), p.name, () => this.toggleDrum(i + 5), 'kp-drum'))
+      : ['6', '7', '8', '9', '0'].map((d) => key(d, 'Fret ' + d, () => this.typeDigit(d), 'kp-num'));
+    el.append(
+      h('div', { class: 'kp-row' }, ...top, drums ? key('𝄽', 'Rest', () => this.host().toggleRest()) : key('↑', 'String up', () => this.moveString(-1))),
+      h('div', { class: 'kp-row' }, ...mid, drums ? key('+', 'Insert beat', () => this.action('insertBeat')) : key('↓', 'String down', () => this.moveString(1))),
+      h('div', { class: 'kp-row' },
+        key(playing ? '❚❚' : '▶', 'Play or pause', () => void this.togglePlay(), 'kp-play'),
+        key('■', 'Stop', () => this.api?.stop()),
+        key('←', 'Previous beat', () => this.step(-1)),
+        key('→', 'Next beat', () => this.step(1)),
+        key('⌫', 'Delete note', () => this.action('deleteNote')),
+        drums ? key('↶', 'Undo', () => this.action('undo')) : key('𝄽', 'Rest', () => this.host().toggleRest()),
+        key('⌄', 'Hide keypad', () => setOpen(false), 'kp-hide')),
+      h('button', { class: 'kp-show', 'aria-label': 'Show fret keypad', onclick: () => setOpen(true) }, '⌨ Keypad'),
+    );
+    this.root?.classList.toggle('keypad-on', !el.classList.contains('closed'));
+  }
 
   private keepAnchor() {
     if (!this.anchor) this.anchor = { bar: this.cur.bar, beat: this.cur.beat };
@@ -1046,6 +1174,7 @@ export class Editor {
   private updateTransport() {
     const playing = this.api?.playerState === alphaTab.synth.PlayerState.Playing;
     if (this.playBtn) { this.playBtn.textContent = playing ? '❚❚' : '▶'; this.playBtn.title = playing ? 'Pause (Space)' : 'Play (Space)'; }
+    this.renderKeypad();
   }
   private applyLoop() {
     if (!this.api.score) return;
@@ -1086,50 +1215,11 @@ export class Editor {
     this.scheduleRender(0);
   }
 
-  // ======================= versions =======================
-  /** Returns true once the server has stored the version */
-  async saveVersion(label: string, auto = false): Promise<boolean> {
-    const state = this.store.snap();
-    try {
-      const r = await fetch('/api/versions', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ song: this.songId, label, auto, state }) });
-      if (!r.ok) throw new Error();
-      this.lastAutoVersion = Date.now();
-      this.dirtySinceVersion = false;
-      if (!auto) toast('Version saved');
-      if (this.drawerTab === 'versions') void this.renderVersionsTab();
-      return true;
-    } catch { if (!auto) toast('Could not save the version'); return false; }
-  }
-
-  private async previewVersion(id: string) {
-    const r = await fetch(`/api/versions?song=${this.songId}&id=${encodeURIComponent(id)}`);
-    if (!r.ok) return toast('Could not load that version');
-    const v = await r.json();
-    this.preview = v.state as SongSnap;
-    this.root.classList.add('previewing');
-    const banner = $('.preview-banner', this.root)!;
-    banner.innerHTML = '';
-    banner.append(
-      h('span', null, `Previewing version from ${new Date(v.ts).toLocaleString()}${v.label ? ` – "${v.label}"` : ''}`),
-      h('button', { class: 'primary', onclick: async () => {
-        if (!(await confirmBox('Restore this version?', 'The song will be replaced for everyone. You can undo this, and the current state is saved as a version first.', 'Restore'))) return;
-        const snap = this.preview!;
-        const ok = await restoreWithBackup({
-          snap,
-          backup: () => this.saveVersion('Before restore', true),
-          restore: (v) => { this.exitPreview(); this.store.replaceAll(v); },
-          askRetry: () => confirmBox('Could not save a safety copy', 'The current song was not changed. Restoring needs a safety copy of it first, and that could not be saved (check your connection).', 'Try again'),
-        });
-        if (ok) toast('Version restored');
-      } }, 'Restore this version'),
-      h('button', { onclick: () => this.exitPreview() }, 'Back to current'),
-    );
-    this.lastTex = '';
-    this.scheduleRender(0);
-  }
-  private exitPreview() {
-    this.preview = null;
-    this.root.classList.remove('previewing');
+  // ======================= versions (src/versions.ts) =======================
+  /** Show an old version in the tab (read-only), or go back to the current song with null */
+  private setPreview(snap: SongSnap | null) {
+    this.preview = snap;
+    this.root.classList.toggle('previewing', !!snap);
     this.lastTex = '';
     this.scheduleRender(0);
   }
@@ -1158,7 +1248,7 @@ export class Editor {
 
   private renderPeers(peers: Presence[]) {
     this.peersEl.innerHTML = '';
-    this.peersEl.append(h('button', { class: 'avatar me', style: { background: this.sync.color }, title: `You (${this.userName}) – click to change your name`, onclick: () => this.rename() }, initials(this.userName)));
+    this.peersEl.append(h('button', { class: 'avatar me', style: { background: this.sync.color }, title: `You (${this.userName}) – click to change your name`, 'aria-label': `You (${this.userName}). Change your name`, onclick: () => this.rename() }, initials(this.userName)));
     // one avatar per person, even with the song open on two devices: the most recently active one
     const byName = new Map<string, Presence>();
     for (const p of peers) { if (p.name === this.userName) continue; const o = byName.get(p.name); if (!o || (p.idle ?? 0) < (o.idle ?? 0)) byName.set(p.name, p); }
@@ -1168,7 +1258,8 @@ export class Editor {
       const away = (p.idle ?? 0) > AWAY;
       const where = `${this.store.snap().tracks[p.track]?.name ?? ''}, bar ${p.bar + 1}`;
       const mins = Math.round((p.idle ?? 0) / 60);
-      this.peersEl.append(h('span', { class: 'avatar' + (away ? ' away' : ''), style: { background: p.color }, title: away ? `${p.name} – away for ${mins} min (last at ${where})` : `${p.name} – ${where}`, onclick: () => { if (p.track !== this.track) this.selectTrack(p.track); this.moveTo(p.bar, p.beat); } }, initials(p.name)));
+      const label = away ? `${p.name} – away for ${mins} min (last at ${where})` : `${p.name} – ${where}`;
+      this.peersEl.append(h('button', { class: 'avatar' + (away ? ' away' : ''), style: { background: p.color }, title: label, 'aria-label': `${label}. Go there`, onclick: () => { if (p.track !== this.track) this.selectTrack(p.track); this.moveTo(p.bar, p.beat); } }, initials(p.name)));
     }
     const here = people.filter((p) => (p.idle ?? 0) <= AWAY).map((p) => p.name);
     const away = people.filter((p) => (p.idle ?? 0) > AWAY).map((p) => p.name);
@@ -1183,7 +1274,7 @@ export class Editor {
     const wrap = h('div', { class: 'at-wrap' }, this.atEl, this.overlay);
     this.scoreArea = h('div', { class: 'score-area', tabindex: '-1' }, wrap, this.palette.el);
     wrap.addEventListener('mousedown', this.onScoreMouseDown);
-    this.statusEl = h('span', { class: 'status' });
+    this.statusEl = h('span', { class: 'status', role: 'status', 'aria-live': 'polite' });
     this.peersEl = h('div', { class: 'peers' });
     this.posEl = h('span', { class: 'pos' }, '0:00 / 0:00');
     this.titleInput = h('input', { class: 'title-input', value: this.songTitle, title: 'Rename song' });
@@ -1195,7 +1286,7 @@ export class Editor {
     this.titleInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') this.titleInput.blur(); });
 
     this.playBtn = h('button', { class: 'play', title: 'Play (Space)', onclick: () => this.togglePlay() }, '▶');
-    const stop = h('button', { title: 'Stop', onclick: () => this.api?.stop() }, '■');
+    const stop = h('button', { title: 'Stop', 'aria-label': 'Stop', onclick: () => this.api?.stop() }, '■');
     const speedVal = h('span', { class: 'val' }, '100%');
     const speed = h('input', { type: 'range', min: '25', max: '150', step: '5', value: '100', title: 'Playback speed' });
     speed.addEventListener('input', () => { speedVal.textContent = speed.value + '%'; if (this.api) this.api.playbackSpeed = +speed.value / 100; });
@@ -1236,6 +1327,7 @@ export class Editor {
         this.drawer,
         this.buildCornerMenu(),
       ),
+      (this.keypad = this.buildKeypad()),
     );
   }
 
@@ -1338,17 +1430,19 @@ export class Editor {
     this.trackList.append(h('div', { class: 'side-title' }, 'Tracks'));
     s.tracks.forEach((t, i) => {
       const m = this.mixFor(t.id);
-      const vol = h('input', { type: 'range', min: '0', max: '1.5', step: '0.05', value: String(m.vol), title: 'Volume' });
+      const vol = h('input', { type: 'range', min: '0', max: '1.5', step: '0.05', value: String(m.vol), title: 'Volume', 'aria-label': `${t.name} volume` });
       vol.addEventListener('input', () => { m.vol = +vol.value; this.applyMixer(); });
-      const mute = h('button', { class: 'mini' + (m.mute ? ' on' : ''), title: 'Mute' }, 'M');
+      const mute = h('button', { class: 'mini' + (m.mute ? ' on' : ''), title: 'Mute', 'aria-label': `Mute ${t.name}`, 'aria-pressed': String(m.mute) }, 'M');
       mute.addEventListener('click', (e) => { e.stopPropagation(); m.mute = !m.mute; this.applyMixer(); this.renderSide(); });
-      const solo = h('button', { class: 'mini' + (m.solo ? ' on solo' : ''), title: 'Solo' }, 'S');
+      const solo = h('button', { class: 'mini' + (m.solo ? ' on solo' : ''), title: 'Solo', 'aria-label': `Solo ${t.name}`, 'aria-pressed': String(m.solo) }, 'S');
       solo.addEventListener('click', (e) => { e.stopPropagation(); m.solo = !m.solo; this.applyMixer(); this.renderSide(); });
       const icon = t.kind === 'drums' ? '🥁' : t.kind === 'bass' ? '🎸' : '🎸';
       const sub = t.kind === 'drums' ? 'Drums' : `${tuningName(t.kind, t.tuning)} · ${AMP_PRESETS[t.tone.amp]?.label ?? ''}`;
       const row = h('div', { class: 'track' + (i === this.track ? ' active' : ''), onclick: () => this.selectTrack(i) },
-        h('div', { class: 'track-head' }, h('span', { class: 'ticon' }, icon), h('div', { class: 'tname' }, h('b', null, t.name), h('small', null, sub)),
-          h('button', { class: 'mini', title: 'Track settings', onclick: (e: Event) => { e.stopPropagation(); this.trackSettings(i); } }, '⚙')),
+        h('div', { class: 'track-head' }, h('span', { class: 'ticon' }, icon),
+          // a button, so the track can be picked with Tab and Enter too
+          h('button', { class: 'tname', 'aria-pressed': String(i === this.track), 'aria-label': `${t.name} (${sub})${i === this.track ? ', selected' : ''}`, onclick: (e: Event) => { e.stopPropagation(); this.selectTrack(i); } }, h('b', null, t.name), h('small', null, sub)),
+          h('button', { class: 'mini', title: 'Track settings', 'aria-label': `${t.name} settings`, onclick: (e: Event) => { e.stopPropagation(); this.trackSettings(i); } }, '⚙')),
         h('div', { class: 'track-mix' }, mute, solo, vol),
       );
       this.trackList.append(row);
@@ -1370,6 +1464,7 @@ export class Editor {
     this.trackList.append(add, all);
     if (this.drawerTab === 'tone') this.renderToneTab();
     if (this.drawerTab === 'song') this.renderSongTab();
+    this.renderKeypad();
   }
 
   /** Open an instrument's settings (name, tuning, tone) in the side drawer */
@@ -1425,7 +1520,7 @@ export class Editor {
       if (tab === 'tone') this.renderToneTab();
       if (tab === 'audio') void this.renderAudioTab();
       if (tab === 'song') this.renderSongTab();
-      if (tab === 'versions') void this.renderVersionsTab();
+      if (tab === 'versions') void this.versions.renderPanel(this.drawer);
       if (tab === 'keys') this.renderKeysTab();
     }
     this.root.querySelectorAll('.drawer-tabs button').forEach((b) => b.classList.toggle('on', (b as HTMLElement).dataset.tab === this.drawerTab));
@@ -1597,27 +1692,6 @@ export class Editor {
     const blob = new Blob([data as any], { type: 'application/octet-stream' });
     const a = h('a', { href: URL.createObjectURL(blob), download: (this.store.snap().title || 'song').replace(/[^\w\- ]+/g, '') + '.gp' });
     document.body.append(a); a.click(); a.remove();
-  }
-
-  private async renderVersionsTab() {
-    this.drawer.innerHTML = '';
-    const label = h('input', { placeholder: 'Label, like "before new chorus"' });
-    this.drawer.append(this.drawerHead('Versions'),
-      h('div', { class: 'row' }, label, h('button', { class: 'primary', onclick: () => this.saveVersion(label.value.trim() || 'Saved version') }, 'Save version')),
-      h('p', { class: 'hint' }, 'A version is also saved automatically every 10 minutes while someone is editing.'));
-    const list = h('div', { class: 'versions' }, 'Loading…');
-    this.drawer.append(list);
-    try {
-      const r = await fetch(`/api/versions?song=${this.songId}`);
-      const d = await r.json();
-      list.innerHTML = '';
-      if (!d.versions?.length) list.append(h('p', { class: 'hint' }, 'No versions yet.'));
-      for (const v of d.versions ?? []) {
-        list.append(h('div', { class: 'version' },
-          h('div', null, h('b', null, v.label || (v.auto ? 'Auto-save' : 'Version')), h('small', null, `${new Date(v.ts).toLocaleString()} · ${v.by ?? ''}`)),
-          h('button', { onclick: () => this.previewVersion(v.id) }, 'Preview')));
-      }
-    } catch { list.textContent = 'Could not load versions.'; }
   }
 
   private renderKeysTab() {

@@ -19,7 +19,7 @@ export interface ToolHost {
   barAction(a: 'ro' | 'rc' | 'alt' | 'dbl' | 'ts' | 'tempo' | 'section'): void;
   beatText(): void;
   barNote(): void;
-  action(a: 'copy' | 'cut' | 'paste' | 'pasteBars' | 'duplicate' | 'insertBeat' | 'deleteNote' | 'deleteBeat' | 'insertBar' | 'appendBar' | 'deleteBar' | 'undo' | 'redo'): void;
+  action(a: 'copy' | 'cut' | 'paste' | 'pasteBars' | 'duplicate' | 'insertBeat' | 'deleteNote' | 'deleteBeat' | 'insertBar' | 'appendBar' | 'deleteBar' | 'fillRests' | 'undo' | 'redo'): void;
 }
 
 interface Tool {
@@ -105,6 +105,7 @@ export const TOOLS: Tool[] = [
   { id: 'tempo', group: 'Bars & structure', icon: '♩=', name: 'Tempo change', drums: true, active: (c) => !!c.master?.tempo, run: (x) => x.barAction('tempo') },
   { id: 'sect', group: 'Bars & structure', icon: 'sect.', name: 'Section marker (Verse, Chorus…)', drums: true, active: (c) => !!c.master?.section, run: (x) => x.barAction('section') },
   { id: 'barnote', group: 'Bars & structure', icon: '✎ bar', name: 'Note above bar ("play this softly"…)', drums: true, active: (c) => !!c.barNote, run: (x) => x.barNote() },
+  { id: 'fill', group: 'Bars & structure', icon: '+𝄽', name: 'Fill bar with rests (tops up a short bar)', drums: true, run: (x) => x.action('fillRests') },
   { id: 'txt', group: 'Bars & structure', icon: 'TXT', name: 'Text above beat', drums: true, active: bb('txt'), run: (x) => x.beatText() },
 
   { id: 'copy', group: 'Edit', icon: '⧉', name: 'Copy', key: 'Ctrl+C', drums: true, run: (x) => x.action('copy') },

@@ -699,3 +699,44 @@ body:has(.editor) .xp-icons, body:has(.xp-login) .xp-icons { display: none; }
 }
 [data-theme=luna] .corner-btn { border-radius: 50%; }
 [data-theme=luna] .corner-item { background: transparent; border: 0; border-radius: 0; }
+
+/* ===== bar timing (#9): bars that don't add up ===== */
+.bar-time { position: absolute; transform: translateX(-100%); pointer-events: auto; font-size: 11px; line-height: 1; padding: 3px 6px; border-radius: 8px; white-space: nowrap; font-weight: 600; box-shadow: 0 2px 6px #0004; z-index: 2; }
+.bar-time.under { background: #fde68a; color: #5b3d00; border: 1px solid #d9a400; cursor: pointer; }
+.bar-time.under:hover { background: #fcd34d; }
+.bar-time.under .bt-fill { text-decoration: underline; }
+.bar-time.over { background: #fecaca; color: #7f1212; border: 1px solid #dc2626; }
+
+/* ===== keyboard and screen readers (#11) ===== */
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+a.song-info { color: inherit; text-decoration: none; display: block; }
+a.song-info:focus-visible { border-radius: 6px; }
+.peers button.avatar { padding: 0 !important; border-radius: 50% !important; font-size: 11px !important; min-width: 0; text-transform: none !important; transform: none !important; color: #0b0b0b !important; }
+.track-head button.tname { background: none !important; border: 0 !important; box-shadow: none !important; padding: 0 !important; margin: 0; text-align: left; color: inherit !important; text-transform: none !important; transform: none !important; letter-spacing: normal !important; white-space: normal; font-size: inherit !important; font-weight: inherit; border-radius: 4px !important; cursor: pointer; }
+
+/* ===== phone fret keypad (#11): phones only, desktop layout untouched ===== */
+.keypad { display: none; }
+@media (max-width: 640px) {
+  .keypad { display: flex; flex-direction: column; gap: 5px; position: fixed; left: 0; right: 0; bottom: 0; z-index: 40; padding: 6px 8px calc(6px + env(safe-area-inset-bottom)); background: var(--panel); border-top: 1px solid var(--line); box-shadow: 0 -8px 24px #0006; touch-action: manipulation; user-select: none; -webkit-user-select: none; }
+  .kp-row { display: flex; gap: 5px; }
+  .keypad button.kp { flex: 1 1 0; min-width: 0; height: 44px; padding: 0 !important; font-size: 18px !important; border-radius: 10px; display: grid; place-items: center; text-transform: none !important; transform: none !important; letter-spacing: normal !important; }
+  .keypad button.kp-num { font-weight: 700; font-size: 20px !important; }
+  .keypad button.kp-drum { font-size: 12px !important; white-space: normal; line-height: 1.1; }
+  .keypad button.kp-play { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+  .keypad .kp-show { display: none; }
+  .keypad.closed { left: 10px; right: auto; bottom: 12px; padding: 0; background: none; border: 0; box-shadow: none; }
+  .keypad.closed .kp-row { display: none; }
+  .keypad.closed .kp-show { display: block; padding: 8px 12px; font-size: 14px; border-radius: 20px; box-shadow: 0 6px 18px #0007; }
+  /* keep the tab, the ☰ menu, the "apply to bars" bar and messages above the open keypad */
+  .editor.keypad-on .at-wrap { padding-bottom: 230px; }
+  .editor.keypad-on .corner-menu { bottom: 182px; }
+  .editor.keypad-on .main:has(.corner-menu) .repeat-apply { bottom: 182px; }
+  body:has(.editor.keypad-on) #toasts { bottom: 186px; }
+  body:has(.editor.keypad-on) .update-bar { bottom: 236px; }
+  body:has(.editor.keypad-on) .export-bar { bottom: 186px; }
+  [data-theme=luna] .keypad { bottom: 30px; z-index: 10005; }
+  [data-theme=luna] .keypad.closed { bottom: 42px; }
+  [data-theme=luna] .editor.keypad-on .corner-menu { bottom: 212px; }
+  [data-theme=luna] body:has(.editor.keypad-on) #toasts { bottom: 216px; }
+  [data-theme=luna] body:has(.editor.keypad-on) .xp-picky .xp-balloon { bottom: 212px; }
+}

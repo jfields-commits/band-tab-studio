@@ -85,7 +85,7 @@ window.addEventListener('hashchange', () => { if (user) route(); });
 async function showLibrary() {
   editor?.destroy(); editor = null;
   app.innerHTML = '';
-  const list = h('div', { class: 'song-list' }, h('p', { class: 'muted' }, 'Loading songs…'));
+  const list = h('div', { class: 'song-list', role: 'list', 'aria-label': 'Songs' }, h('p', { class: 'muted' }, 'Loading songs…'));
   const newSong = async (template: 'blank' | 'example') => {
     const title = template === 'example' ? 'Example riff (Drop D)' : await promptText('New song', '', 'Song title');
     if (title === null) return;
@@ -139,19 +139,20 @@ async function showLibrary() {
     list.innerHTML = '';
     if (!songs.length) list.append(h('div', { class: 'empty' }, h('p', null, 'No songs yet.'), h('button', { class: 'primary', onclick: () => newSong('example') }, 'Start with the example song')));
     for (const s of songs) {
-      list.append(h('div', { class: 'song', onclick: () => { location.hash = `#/song/${s.id}`; } },
-        h('div', { class: 'song-info' }, h('b', null, s.title), h('small', null, `Edited ${timeAgo(s.updated)}${s.by ? ' by ' + s.by : ''}`)),
+      // the title is a real link, so Tab reaches it and Enter opens the song; the whole row stays clickable
+      list.append(h('div', { class: 'song', role: 'listitem', onclick: () => { location.hash = `#/song/${s.id}`; } },
+        h('a', { class: 'song-info', href: `#/song/${s.id}`, onclick: (e: Event) => e.stopPropagation() }, h('b', null, s.title), h('small', null, `Edited ${timeAgo(s.updated)}${s.by ? ' by ' + s.by : ''}`)),
         h('div', { class: 'song-actions', onclick: (e: Event) => e.stopPropagation() },
-          h('button', { class: 'mini', title: 'Rename', onclick: async () => {
+          h('button', { class: 'mini', title: 'Rename', 'aria-label': `Rename ${s.title}`, onclick: async () => {
             const t = await promptText('Rename song', s.title); if (!t) return;
             await api('/api/songs', { method: 'PATCH', body: JSON.stringify({ id: s.id, title: t.trim() }) }); void showLibrary();
           } }, '✎'),
-          h('button', { class: 'mini', title: 'Duplicate', onclick: async () => {
+          h('button', { class: 'mini', title: 'Duplicate', 'aria-label': `Duplicate ${s.title}`, onclick: async () => {
             const copy = await api('/api/songs', { method: 'POST', body: JSON.stringify({ title: s.title + ' (copy)' }) });
             sessionStorage.setItem('bts-seed-' + copy.id, 'copy:' + s.id);
             location.hash = `#/song/${copy.id}`;
           } }, '⧉'),
-          h('button', { class: 'mini danger', title: 'Delete', onclick: async () => {
+          h('button', { class: 'mini danger', title: 'Delete', 'aria-label': `Delete ${s.title}`, onclick: async () => {
             if (!(await confirmBox('Delete song?', `"${s.title}" will be deleted for the whole band. This can’t be undone.`))) return;
             await api('/api/songs?id=' + s.id, { method: 'DELETE' }); void showLibrary();
           } }, '🗑')),
