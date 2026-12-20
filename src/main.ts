@@ -8,6 +8,10 @@ import { startUpdateCheck } from './update-check';
 startUpdateCheck();
 import { initDesktopTheme } from './desktop';
 initDesktopTheme();
+import { initRigTheme } from './rig';
+initRigTheme();
+import { initConsoleTheme } from './console';
+initConsoleTheme();
 import { h, toast, promptText, confirmBox, modal } from './ui';
 import type { Editor } from './editor';
 
