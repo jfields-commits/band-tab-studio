@@ -434,7 +434,9 @@ html[data-theme] body { transition: background .3s; }
 @media (max-width: 640px) { .repeat-apply { left: 10px; right: 10px; bottom: 12px; } .repeat-apply .primary { flex: 1; white-space: normal; } }
 
 /* bug / idea form */
-.fb-form { display: flex; flex-direction: column; gap: 10px; min-width: min(460px, 86vw); }
+.fb-form { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.modal:has(.fb-form) { width: min(500px, 92vw); }
+.fb-form select, .fb-form input, .fb-form textarea { width: 100%; max-width: 100%; box-sizing: border-box; }
 .fb-form textarea { resize: vertical; }
 .fb-recent { display: flex; flex-direction: column; gap: 6px; max-height: 190px; overflow: auto; }
 .fb-item { display: flex; gap: 8px; align-items: flex-start; padding: 6px 8px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel2); }
@@ -491,7 +493,7 @@ html[data-theme] body { transition: background .3s; }
     radial-gradient(ellipse 120% 60% at 85% 125%, #58b52b 0 48%, transparent 49%),
     linear-gradient(180deg, #2468d8 0%, #5fa0ee 45%, #a9d3fa 70%, #7cc24a 71%) fixed;
 }
-[data-theme=luna] #app { position: fixed; inset: 0 0 30px 0; }
+[data-theme=luna] #app { position: fixed; inset: 0 0 30px 0; height: auto; }
 /* windows */
 [data-theme=luna] .xp-window { background: #ece9d8; border: 3px solid #0842c6; border-top: 0; border-radius: 8px 8px 0 0; box-shadow: 2px 4px 14px #0007; display: flex; flex-direction: column; overflow: hidden; }
 [data-theme=luna] .xp-titlebar, .xp-dialog .xp-titlebar { display: flex; align-items: center; gap: 6px; height: 30px; flex: none; padding: 0 4px 0 8px; color: #fff; font: bold 13px Trebuchet MS, Tahoma, sans-serif; text-shadow: 1px 1px 0 #0a246a; border-radius: 7px 7px 0 0; margin: 0 -3px; background: linear-gradient(180deg, #0997ff 0%, #0053ee 8%, #0050ee 40%, #06f 88%, #0066ff 93%, #005bff 95%, #003dd7 96%, #003dd7 100%); user-select: none; }

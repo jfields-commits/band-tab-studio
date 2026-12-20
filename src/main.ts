@@ -12,6 +12,10 @@ import { initDesktop98Theme } from './desktop98';
 initDesktop98Theme();
 import { initPlatinumTheme } from './platinum';
 initPlatinumTheme();
+import { initRigTheme } from './rig';
+initRigTheme();
+import { initConsoleTheme } from './console';
+initConsoleTheme();
 import { h, toast, promptText, confirmBox, modal } from './ui';
 import type { Editor } from './editor';
 
