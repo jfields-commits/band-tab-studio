@@ -30,6 +30,10 @@ export default async (req: Request) => {
       if (!parent) return json({ error: 'parent not found' }, 404);
       meta.branchOf = parent.branchOf ?? parent.id;
       meta.branchName = String(body.branchName || 'Idea').slice(0, 60);
+      // fingerprints of the song as it was when the branch was made, so a merge only takes what the branch changed
+      const b = body.base;
+      const strs = (v: unknown, n: number) => (Array.isArray(v) ? v.slice(0, n).map((x) => String(x).slice(0, 12)) : []);
+      if (b && typeof b === 'object') meta.base = { bars: strs(b.bars, 2000), tracks: strs(b.tracks, 32), tempo: String(b.tempo ?? '').slice(0, 12), notes: String(b.notes ?? '').slice(0, 12), tones: strs(b.tones, 32) };
     }
     await s.setJSON(`meta/${id}`, meta);
     return json(meta);

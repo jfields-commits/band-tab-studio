@@ -48,7 +48,9 @@ export class SyncProvider {
   onAuthLost: () => void = () => {};
   loaded = false;
 
-  constructor(public song: string, public store: SongStore, private local = pendingStore) {
+  /** readOnly: only for reading another song once (no edits sent, nothing saved on the device, no presence) */
+  constructor(public song: string, public store: SongStore, private local = pendingStore, readOnly = false) {
+    if (readOnly) { this.stopped = true; this.left = true; return; }
     store.doc.on('update', (u: Uint8Array, origin: unknown) => {
       if (origin === 'remote') return;
       this.pending.push(u);

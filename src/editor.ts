@@ -8,7 +8,7 @@ import { Versions } from './versions';
 import { Talk, renderPanel as renderTalk, showBar, Anchor } from './comments';
 import * as theory from './theory';
 import { renderRiffBank, saveRiffDialog, riffById, fitRiff } from './riffbank';
-import { renderBranches, changedOnTrack, changedBars, SongMeta } from './branches';
+import { renderBranches, changedOnTrack, SongMeta, baseOf, mergePlan, MergeRequest } from './branches';
 import { loadSnapshot } from './snapshot';
 import { restoreWithBackup } from './restore';
 import { picky, cleanBars, PickyAction } from './picky';
@@ -1378,6 +1378,7 @@ export class Editor {
     const self = this;
     const sectionOf = (i: number) => this.sectionAt(i);
     return {
+      songId: this.songId,
       focusLabel() {
         const { from, to } = self.pickyFocus();
         const sec = sectionOf(from);
@@ -1460,7 +1461,9 @@ export class Editor {
     }
     const after = Number(a.after);
     if (!Number.isInteger(after) || after < -1 || after >= s.master.length) return 'no such bar';
-    const num = Number(a.num) || s.master[Math.max(0, after)]?.num || 4, den = Number(a.den) || s.master[Math.max(0, after)]?.den || 4;
+    const num = a.num === undefined ? s.master[Math.max(0, after)]?.num ?? 4 : Number(a.num);
+    const den = a.den === undefined ? s.master[Math.max(0, after)]?.den ?? 4 : Number(a.den);
+    if (!Number.isInteger(num) || num < 1 || num > 32 || ![1, 2, 4, 8, 16, 32].includes(den)) return 'that time signature isn\'t possible';
     const bars = cleanBars(a.bars, strings, t.kind === 'drums', [{ num, den }]);
     return typeof bars === 'string' ? bars : { type: 'insertBars', label, why, track: ti, after, num, den, bars };
   }
@@ -1529,12 +1532,13 @@ export class Editor {
       songId: this.songId, meta: this.meta, drawerHead: (t) => this.drawerHead(t), snap: () => this.store.snap(),
       loadSnapshot: (id) => loadSnapshot(id),
       open: (id) => { location.hash = `#/song/${id}`; },
+      settle: () => this.settle(),
       create: async (name) => {
         // let unsent edits reach the server first, so the branch copies the song as you see it
-        for (let i = 0; i < 40 && this.sync.unsent; i++) await new Promise((r) => setTimeout(r, 100));
+        if (!(await this.settle())) { toast("Your latest edits haven't reached the server yet. Check the connection and try again."); return; }
         const root = this.meta.branchOf ?? this.songId;
         const title = `${(this.meta.branchOf ? this.meta.title.split(' · ')[0] : this.store.snap().title) || 'Song'} · ${name}`;
-        const r = await fetch('/api/songs', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ title, branchOf: root, branchName: name }) });
+        const r = await fetch('/api/songs', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ title, branchOf: root, branchName: name, base: baseOf(this.store.snap()) }) });
         if (!r.ok) { toast("Couldn't make the branch"); return; }
         const m = await r.json();
         sessionStorage.setItem('bts-seed-' + m.id, 'copy:' + this.songId);
@@ -1546,8 +1550,9 @@ export class Editor {
         try { other = await loadSnapshot(id); } catch { toast("Couldn't load it"); return; }
         this.startCompare(other, label);
       },
-      merge: (bars) => {
-        try { sessionStorage.setItem('bts-merge', JSON.stringify({ into: this.meta.branchOf, from: this.songId, name: this.meta.branchName, bars })); } catch { /* ignore */ }
+      merge: (req) => {
+        const full: MergeRequest = { ...req, into: this.meta.branchOf!, from: this.songId, name: this.meta.branchName ?? 'branch', at: Date.now() };
+        try { sessionStorage.setItem('bts-merge', JSON.stringify(full)); } catch { toast("Couldn't start the merge"); return; }
         location.hash = `#/song/${this.meta.branchOf}`;
       },
     });
@@ -1581,46 +1586,57 @@ export class Editor {
     this.root.classList.remove('comparing');
     this.setPreview(null);
   }
+  /** Wait (up to 4 s) for this device's edits to reach the server */
+  private async settle() {
+    for (let i = 0; i < 40 && this.sync.unsent; i++) await new Promise((r) => setTimeout(r, 100));
+    return !this.sync.unsent;
+  }
   /** Back in the main song after "Merge into the main song" on a branch */
   private async pendingMerge() {
-    let m: { into: string; from: string; name: string; bars: number[] | 'all' } | null = null;
-    try { m = JSON.parse(sessionStorage.getItem('bts-merge') || 'null'); } catch { /* ignore */ }
-    if (!m || m.into !== this.songId) return;
-    sessionStorage.removeItem('bts-merge');
+    let m: MergeRequest | null = null;
+    try { m = JSON.parse(sessionStorage.getItem('bts-merge') || 'null'); sessionStorage.removeItem('bts-merge'); } catch { /* ignore */ }
+    // only a merge asked for a moment ago, for this song
+    if (!m || m.into !== this.songId || !(Date.now() - (m.at ?? 0) < 60_000)) return;
     let branch: SongSnap;
-    try { branch = await loadSnapshot(m.from); } catch { toast("Couldn't load the branch to merge"); return; }
-    const name = m.name;
+    try { branch = await loadSnapshot(m.from); } catch { toast("Couldn't load the branch. Nothing was changed."); return; }
+    const req = m;
+    if (req.mode === 'bars') {
+      // the songs must still line up exactly as when the bars were picked; otherwise change nothing
+      const plan = mergePlan(req.base, branch, this.store.snap());
+      if (!plan.aligned) { toast('Bars were added or removed since you picked them, so nothing was merged. Open the branch and merge again.', 7000); return; }
+    }
     const ok = await restoreWithBackup({
       snap: branch,
-      backup: () => this.versions.save(`Before merging "${name}"`, true),
-      restore: (b) => this.applyMerge(b, m!.bars),
+      backup: () => this.versions.save(`Before merging "${req.name}"`),
+      restore: (b) => this.applyMerge(b, req),
       askRetry: () => confirmBox('Could not save a safety copy', 'The main song was not changed. Merging needs a safety copy of it first, and that could not be saved (check your connection).', 'Try again'),
     });
     if (!ok) return;
-    toast(`Merged "${name}" into the main song. Ctrl+Z undoes it.`);
-    if (await confirmBox('Merged. Tidy up the branch?', `Move the branch "${name}" to the Trash? You can restore it from there any time.`, 'Move to Trash')) {
-      await fetch('/api/songs?id=' + m.from, { method: 'DELETE' }).catch(() => null);
+    toast(`Merged "${req.name}" into the main song. Ctrl+Z undoes it.`, 5000);
+    if (await confirmBox('Merged. Tidy up the branch?', `Move the branch "${req.name}" to the Trash? You can restore it from there any time.`, 'Move to Trash')) {
+      await fetch('/api/songs?id=' + req.from, { method: 'DELETE' }).catch(() => null);
     }
   }
-  /** Take bars (or everything) from a branch. Bar by bar when the songs line up, so comments keep their bars. */
-  private applyMerge(branch: SongSnap, bars: number[] | 'all') {
+  /** Take the picked bars (bar by bar, so comments keep their bars), or replace the song when asked to */
+  private applyMerge(branch: SongSnap, req: MergeRequest) {
     const cur = this.store.snap();
-    const diff = changedBars(cur, branch);
-    if (!diff) { this.store.replaceAll({ ...branch, title: cur.title }); return; }
-    const take = bars === 'all' ? diff : bars;
+    if (req.mode === 'replace') { this.store.replaceAll({ ...branch, title: cur.title }); return; }
     this.store.t(() => {
-      for (const i of take) {
+      for (const i of req.bars) {
+        if (i < 0 || i >= cur.master.length) continue;
         const bm = branch.master[i];
         if (JSON.stringify(cur.master[i]) !== JSON.stringify(bm)) this.store.setMaster(i, { ...bm, ro: bm.ro ?? undefined, rc: bm.rc ?? undefined, alt: bm.alt ?? undefined, dbl: bm.dbl ?? undefined, tempo: bm.tempo ?? undefined, section: bm.section ?? undefined });
         cur.tracks.forEach((t, ti) => {
-          const bt = branch.tracks.find((x) => x.id === t.id)!;
-          if (JSON.stringify(t.bars[i]) !== JSON.stringify(bt.bars[i])) this.store.setBar(ti, i, bt.bars[i]);
+          const bt = branch.tracks.find((x) => x.id === t.id);
+          if (bt && JSON.stringify(t.bars[i]) !== JSON.stringify(bt.bars[i])) this.store.setBar(ti, i, bt.bars[i]);
         });
       }
-      if (bars === 'all') {
-        if (branch.tempo !== cur.tempo) this.store.setMeta('tempo', branch.tempo);
-        if (branch.notes !== cur.notes) this.store.setMeta('notes', branch.notes);
-        cur.tracks.forEach((t, ti) => { const bt = branch.tracks.find((x) => x.id === t.id)!; if (JSON.stringify(t.tone) !== JSON.stringify(bt.tone)) this.store.setTrack(ti, 'tone', bt.tone); });
+      if (req.tempo && branch.tempo !== cur.tempo) this.store.setMeta('tempo', branch.tempo);
+      if (req.notes && branch.notes !== cur.notes) this.store.setMeta('notes', branch.notes);
+      for (const id of req.tones) {
+        const ti = cur.tracks.findIndex((t) => t.id === id);
+        const bt = branch.tracks.find((t) => t.id === id);
+        if (ti >= 0 && bt) this.store.setTrack(ti, 'tone', bt.tone);
       }
     });
   }
@@ -1645,7 +1661,12 @@ export class Editor {
       this.store.t(() => {
         const need = at + bars.length - this.store.snap().master.length;
         if (need > 0) { const m = s.master[s.master.length - 1]; this.store.insertBars(s.master.length, Array.from({ length: need }, () => ({ num: m.num, den: m.den }))); }
-        bars.forEach((b, i) => this.store.setBar(this.track, at + i, b));
+        bars.forEach((b, i) => {
+          // the riff's bars keep their own time signature
+          const m = masters[i], cur = this.store.snap().master[at + i];
+          if (m && cur && (m.num !== cur.num || m.den !== cur.den)) this.store.setMaster(at + i, { num: m.num, den: m.den });
+          this.store.setBar(this.track, at + i, b);
+        });
       });
       this.selectBars(at, at + bars.length - 1);
     }

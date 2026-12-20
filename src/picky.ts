@@ -12,6 +12,8 @@ export interface PickyAction {
   bpm?: number; bar?: number; name?: string;
 }
 export interface PickyHost {
+  /** the song this host edits: suggestions only apply to the song they were made for */
+  songId: string;
   /** the song and the bars in focus, for the AI */
   context(withStyle: boolean): Promise<any>;
   /** a short description of what's in focus, like "bars 9–12 (Breakdown) on Guitar" */
@@ -84,6 +86,11 @@ class PickyUI {
   setHost(hst: PickyHost | null) {
     if (this.previewing) this.host?.endPreview();
     this.previewing = null;
+    // suggestions belong to the song they were made for: retire them when the song changes
+    if (this.host?.songId !== hst?.songId) {
+      this.log.querySelectorAll('.picky-card:not(.done)').forEach((c) => { c.classList.add('stale'); c.querySelectorAll('button').forEach((b) => ((b as HTMLButtonElement).disabled = true)); });
+      if (this.log.childElementCount) this.log.append(h('div', { class: 'picky-sep' }, hst ? 'Another song is open now: earlier suggestions are for the other song.' : ''));
+    }
     this.host = hst;
     this.root.classList.toggle('in-song', !!hst);
     if (!this.panel.classList.contains('hidden')) this.refresh();
@@ -130,18 +137,20 @@ class PickyUI {
     const thinking = this.say('picky', 'Thinking… 🎸');
     this.busy = true;
     try {
-      const style = /style|us|our/i.test(q);
-      const context = this.host ? await this.host.context(style) : { where: 'song list' };
+      const style = /\b(style|us|our)\b/i.test(q);
+      const asked = this.host;
+      const context = asked ? await asked.context(style) : { where: 'song list' };
       const r = await fetch('/api/picky', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ question: q, context }) });
       const d = await r.json().catch(() => ({}));
       thinking.remove();
       if (!r.ok) { this.say('picky', d.message ?? "I couldn't answer that just now. Try again in a moment."); return; }
       const cards = h('div', { class: 'picky-actions' });
+      if (asked !== this.host) { this.say('picky', 'You switched songs while I was thinking, so I left those ideas out. Ask me again here.'); return; }
       for (const raw of (d.actions ?? []) as PickyAction[]) {
         const a = this.host?.check(raw);
         if (!a) continue;
         if (typeof a === 'string') { cards.append(h('div', { class: 'picky-card bad' }, h('b', null, raw.label ?? 'Suggestion'), h('small', null, `Skipped: ${a}`))); continue; }
-        cards.append(this.card(a, q));
+        cards.append(this.card(a, q, this.host!.songId));
       }
       this.say('picky', d.reply || 'Here you go.', cards.childElementCount ? cards : undefined);
     } catch {
@@ -150,11 +159,21 @@ class PickyUI {
     } finally { this.busy = false; }
   }
 
-  private card(a: PickyAction, q: string): HTMLElement {
+  private card(a0: PickyAction, q: string, songId: string): HTMLElement {
     const c = h('div', { class: 'picky-card' });
+    let a = a0;
+    /** check again against the song as it is right now (tracks or bars may have changed since) */
+    const fresh = (): boolean => {
+      if (!this.host || this.host.songId !== songId) { toast('That suggestion was for another song.'); return false; }
+      const again = this.host.check(a0);
+      if (typeof again === 'string') { toast(`Can't use that suggestion any more: ${again}`); return false; }
+      a = again;
+      return true;
+    };
     const prev = h('button', { onclick: () => {
       if (this.previewing === c) { this.host?.endPreview(); this.previewing = null; prev.textContent = '▶ Preview'; c.classList.remove('on'); return; }
       this.panel.querySelectorAll('.picky-card.on').forEach((x) => { x.classList.remove('on'); (x.querySelector('.pv') as HTMLElement).textContent = '▶ Preview'; });
+      if (!fresh()) return;
       this.host?.preview(a); this.previewing = c; c.classList.add('on'); prev.textContent = '■ End preview';
     } }, '▶ Preview');
     prev.classList.add('pv');
@@ -164,6 +183,7 @@ class PickyUI {
       a.type === 'replaceBars' || a.type === 'insertBars' ? prev : null,
       h('button', { class: 'primary', onclick: () => {
         if (this.previewing) { this.host?.endPreview(); this.previewing = null; }
+        if (!fresh()) return;
         this.host?.apply(a); c.classList.add('done'); c.classList.remove('on'); prev.textContent = '▶ Preview'; toast(`Picky: ${a.label}. Ctrl+Z undoes it.`);
       } }, '✓ Apply'),
       h('button', { onclick: () => void this.ask(`${q} (give me a different take than "${a.label}")`, 'Try another') }, '↻ Try another')));

@@ -945,3 +945,6 @@ body:has(.editor.keypad-on) .picky { --picky-bottom: 186px; }
   body:has(.editor.keypad-on) .picky { --picky-bottom: 186px; }
 }
 @media (prefers-reduced-motion: reduce) { .picky.hop .picky-body { animation: none; } }
+.picky-card.stale { opacity: .45; }
+.picky-sep { font-size: 11px; color: var(--muted); text-align: center; border-top: 1px dashed var(--line); padding-top: 4px; }
+.br-conflict { color: #f59e0b; }

@@ -17,6 +17,10 @@ how simultaneous edits resolve is in `docs/collaboration.md`.
 | `src/tex.ts` | Turns a song snapshot into alphaTex for alphaTab to draw and play. |
 | `src/studio.ts`, `src/drums.ts` | Sound: tracks rendered offline, then amps, cabs, pedals and mixer on Web Audio. |
 | `src/ui.ts` | Tiny DOM helpers: `h()`, toasts, dialogs (`modal`, `promptText`, `confirmBox`). |
+| `src/comments.ts` | Comments, emoji reactions and recent changes, kept in the song doc (`store.comments/reactions/activity`), outside undo and versions. Anchored to a bar's stable key (`store.barKey`). |
+| `src/theory.ts` | Chord names, key, scale degrees, roman numerals (pure functions). |
+| `src/riffbank.ts`, `src/branches.ts` | Shared riff library; branches (linked song copies with bar fingerprints, compare, merge). |
+| `src/picky.ts` | Picky helper; AI suggestions are checked by `cleanBars` and the editor's `checkPicky` before preview/apply. |
 | `netlify/functions/*.mts` | Server API: auth, songs, sync, versions, feedback. Data lives in Netlify Blobs. |
 
 ## One fret edit, start to finish
@@ -33,7 +37,8 @@ Say the cursor is on string 3 of bar 5 and you press `7`.
    the beat (`docs/collaboration.md`).
 4. **Personal undo.** The store's `Y.UndoManager` only tracks the `'local'` origin, so Ctrl+Z undoes your
    own edits and never a bandmate's. Changes within 400 ms, or in one transaction, undo as one step.
-5. **Change listeners.** The Yjs `update` event clears the snapshot cache and calls every `onChange`
+5. **Change listeners.** (Comment and reaction changes go to `onTalk` listeners only, so they never re-render the tab.)
+   The Yjs `update` event clears the snapshot cache and calls every `onChange`
    listener. The editor's listener marks the song dirty for automatic versions (`versions.markDirty()`),
    checks "apply to matching bars", schedules a sound re-render (`scheduleStudio`), clamps the cursor,
    and schedules a redraw.

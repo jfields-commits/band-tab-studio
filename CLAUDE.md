@@ -12,7 +12,14 @@ Code: https://github.com/jfields-commits/band-tab-studio (branch `main`).
 - `src/audio2tab.ts` + `src/riff3.ts`: audio-to-tab transcription (Basic Pitch + riff logic).
 - `src/importers.ts`: Guitar Pro / MusicXML import. `src/themes.ts` + `src/style.css`: themes.
 - `src/sync.ts`: live sync; unsent edits are kept on the device (`src/pending.ts`, IndexedDB) until the server acknowledges them.
-- `src/main.ts`: sign-in, song list (main menu), bug/idea form. `netlify/functions/*.mts`: API (auth, songs, sync, versions, feedback).
+- `src/main.ts`: sign-in, main menu (Songs with search, Setlists `src/setlists.ts`, Band chat `src/chat.ts`, Trash), bug/idea form.
+- In a song: comments/reactions/recent changes `src/comments.ts` (stored in the song's Yjs doc, outside undo and versions),
+  chords/key/theory `src/theory.ts`, riff bank `src/riffbank.ts`, branches + merge `src/branches.ts`, versions `src/versions.ts`.
+- `src/picky.ts`: Picky, the app-wide helper. Its AI is `netlify/functions/picky.mts` and needs `ANTHROPIC_API_KEY` in Netlify
+  (Joe adds it; never set it yourself). `PICKY_DAILY_LIMIT` (default 150) and `PICKY_MODEL` are optional. Locally the dev server
+  sets `PICKY_FAKE=1` for canned answers.
+- Experimental full-makeover themes: `src/desktop.ts` (luna), `src/desktop98.ts`, `src/platinum.ts`, `src/rig.ts`, `src/console.ts`.
+- `netlify/functions/*.mts`: API (auth, songs incl. Trash and branches, sync + presence, versions, feedback, chat, setlists, riffs, picky).
 
 ## Decisions Joe has made (keep them)
 - Palm mutes always use the darker style (darkens and fades), slightly louder than other notes (~+1.5 dB). No style selector.
@@ -22,6 +29,8 @@ Code: https://github.com/jfields-commits/band-tab-studio (branch `main`).
 - Themes: the original Y2K pack stays. "Desktop 2001" (id `luna`, `src/desktop.ts`) is an experimental full-desktop theme:
   taskbar, Start menu, title-bar windows, Picky the helper. It only adds UI while the theme is on and must fully clean up when switched off.
 - Bar numbers on every bar. Phone layout only applies under 640 px; the desktop layout stays as is.
+- Deleting a song moves it to the Trash; only "Delete forever" on a trashed song erases it.
+- Presence must be reliable: a goodbye can't be undone by a late heartbeat (seq), away after 60 s idle (`netlify/lib/presence.ts`).
 - Never fetch from songsterr.com (their policy forbids automated access). Import works from Guitar Pro files.
 
 ## Testing
