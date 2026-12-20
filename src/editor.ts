@@ -6,9 +6,10 @@ import { Palette, ToolHost, ToolCtx } from './palette';
 import { h, $, toast, promptText, modal, confirmBox, focusedByPointer } from './ui';
 import { Versions } from './versions';
 import { Talk, renderPanel as renderTalk, showBar, Anchor } from './comments';
+import * as theory from './theory';
 import {
   BeatData, NoteData, MasterBarData, DRUM_PIECES, DURATIONS, TUNINGS, AMP_PRESETS, tuningGroup, tuningName,
-  midiToName, nameToMidi, clone, emptyBarBeats, TrackKind, ToneData, barTiming, beatsText, restsToFill,
+  midiToName, nameToMidi, clone, emptyBarBeats, TrackKind, ToneData, barTiming, beatsText, restsToFill, beatLength,
 } from './model';
 import { StudioEngine, AMPS, MasterSettings, GENRES } from './studio';
 import { KITS } from './drums';
@@ -381,6 +382,8 @@ export class Editor {
 
     // comments and reactions on bars
     if (!this.preview) this.drawTalkMarkers();
+    // chord names (and roman numerals in theory mode) over the bars
+    this.drawChords(song);
 
     // bars that don't add up to their time signature (#9)
     if (!this.preview) this.drawBarTiming(tr.bars, song.master);
@@ -410,6 +413,13 @@ export class Editor {
     }
   }
 
+  /** Where the little tags above a bar go: just clear of the top string, so they never cover fret numbers */
+  private tagTop(bb: alphaTab.rendering.BeatBounds) {
+    const tr = this.tr();
+    if (!tr || tr.kind === 'drums') return bb.barBounds.realBounds.y - 16;
+    return this.stringY(bb, 1, tr.tuning.length) - this.lineSpacing() / 2 - 17;
+  }
+
   /** Small "1 beat left" / "1 beat too many" tag at the top right of every bar that doesn't add up */
   private drawBarTiming(bars: BeatData[][], master: MasterBarData[]) {
     const lookup = this.api.renderer.boundsLookup!;
@@ -423,7 +433,7 @@ export class Editor {
       if (!bb) return;
       const rb = bb.barBounds.realBounds;
       const amount = beatsText(t.remaining, m.den);
-      const pos = { left: rb.x + rb.w - 3 + 'px', top: rb.y - 13 + 'px' }; // just above the staff, right end
+      const pos = { left: rb.x + rb.w - 3 + 'px', top: this.tagTop(bb) + 'px' }; // just above the staff, right end
       const stop = (e: Event) => e.stopPropagation();
       if (t.status === 'under') {
         const fill = restsToFill(t.remaining).length > 0;
@@ -1328,6 +1338,105 @@ export class Editor {
     this.renderPeers(this.sync.peers);
   }
 
+  // ======================= chords, key and theory mode =======================
+  private theoryChip!: HTMLButtonElement;
+  private showChords = this.flag('bts-chords', true);
+  private theoryMode = this.flag('bts-theory', false);
+  private flag(k: string, d: boolean) { try { const v = localStorage.getItem(k); return v === null ? d : v === '1'; } catch { return d; } }
+  private saveFlag(k: string, v: boolean) { try { localStorage.setItem(k, v ? '1' : '0'); } catch { /* ignore */ } }
+  private chordCache: { song: SongSnap; key: theory.Key | null; auto: theory.Key | null; bars: (theory.Chord | null)[] } | null = null;
+  /** Key and bar chords for this version of the song (recomputed only when the song changes) */
+  private harmony(song: SongSnap) {
+    if (this.chordCache?.song === song) return this.chordCache;
+    const auto = theory.detectKey(theory.songHistogram(song));
+    const set = this.store.meta.get('key') as string | undefined;
+    const m = set ? /^(\d+)(m?)$/.exec(set) : null;
+    const key = m ? { tonic: +m[1], minor: m[2] === 'm' } : auto;
+    this.chordCache = { song, key, auto, bars: song.master.map((_, bi) => theory.barChord(song, bi, key)) };
+    return this.chordCache;
+  }
+  private drawChords(song: SongSnap) {
+    const tr = song.tracks[this.track];
+    if (!tr || !this.api.renderer.boundsLookup) return;
+    const hm = this.harmony(song);
+    if (this.showChords && tr.kind !== 'drums') {
+      const lookup = this.api.renderer.boundsLookup;
+      let last = '';
+      hm.bars.forEach((c, bi) => {
+        if (!c || c.shape === 'note') { last = ''; return; }
+        const label = c.name + (this.theoryMode && hm.key ? ` · ${theory.roman(c, hm.key)}` : '');
+        if (label === last && !this.theoryMode) return; // same chord again: don't repeat the name
+        last = label;
+        const ab = this.atBeat(this.track, bi, 0);
+        const bb = ab && lookup.findBeat(ab);
+        if (!bb) return;
+        const rb = bb.barBounds.realBounds;
+        this.overlay.append(h('div', { class: 'bar-chord' + (this.theoryMode ? ' theory' : ''), style: { left: rb.x + rb.w / 2 + 'px', top: this.tagTop(bb) + 'px' } }, label));
+      });
+    }
+    this.updateTheoryChip(song);
+  }
+  private updateTheoryChip(song: SongSnap) {
+    if (!this.theoryChip) return;
+    const hm = this.harmony(song);
+    const tr = song.tracks[this.track];
+    if (!tr || tr.kind === 'drums') { this.theoryChip.textContent = `🎼 ${hm.key ? theory.keyName(hm.key) : 'Key ?'}`; return; }
+    const at = (tr.bars[this.cur.bar] ?? []).slice(0, this.cur.beat).reduce((a, b) => a + beatLength(b), 0);
+    const { chord } = theory.chordAt(song, this.cur.bar, at, hm.key);
+    const rn = chord && hm.key ? theory.roman(chord, hm.key) : '';
+    this.theoryChip.textContent = `🎼 ${chord ? chord.name : '–'}${rn ? ` · ${rn}` : ''}${hm.key ? ` in ${theory.keyName(hm.key).replace(' major', '').replace(' minor', 'm')}` : ''}`;
+    this.theoryChip.setAttribute('aria-label', `Chord at the cursor: ${chord ? chord.name : 'none'}${rn ? `, ${rn}` : ''}${hm.key ? `, key ${theory.keyName(hm.key)}` : ''}. Open chords and key`);
+  }
+  private renderTheory() {
+    const song = this.store.snap();
+    const hm = this.harmony(song);
+    const k = hm.key;
+    const d = this.drawer;
+    d.innerHTML = '';
+    d.append(this.drawerHead('Chords & key'));
+    // key
+    const opts: [string, string][] = [['', `Auto: ${hm.auto ? theory.keyName(hm.auto) : 'not enough notes yet'}`]];
+    for (let t = 0; t < 12; t++) for (const m of [false, true]) opts.push([`${t}${m ? 'm' : ''}`, theory.keyName({ tonic: t, minor: m })]);
+    const cur = (this.store.meta.get('key') as string | undefined) ?? '';
+    const sel = h('select', { 'aria-label': 'Key of the song' }, ...opts.map(([v, l]) => h('option', { value: v, selected: v === cur }, l)));
+    sel.addEventListener('change', () => { this.store.setMeta('key', sel.value || undefined); this.chordCache = null; this.renderTheory(); this.drawOverlay(); });
+    d.append(h('label', null, 'Key', sel));
+    // at the cursor
+    const tr = this.tr();
+    if (tr && tr.kind !== 'drums') {
+      const at = (tr.bars[this.cur.bar] ?? []).slice(0, this.cur.beat).reduce((a, b) => a + beatLength(b), 0);
+      const { chord, pitches } = theory.chordAt(song, this.cur.bar, at, k);
+      const pcs = [...new Set(pitches.map((p) => ((p % 12) + 12) % 12))];
+      const parts: (HTMLElement | null)[] = [h('div', { class: 'section-label' }, `At the cursor (${this.barLabel(this.cur.bar)}, beat ${this.cur.beat + 1})`),
+        h('div', { class: 'th-now' },
+          h('div', { class: 'th-chord' }, chord ? chord.name : 'No chord'), k && chord && chord.shape !== 'note' ? h('div', { class: 'th-roman' }, theory.roman(chord, k)) : null),
+        pcs.length ? h('p', { class: 'hint' }, 'Notes: ' + pcs.map((pc) => `${theory.pcName(pc, k)}${k ? ` (${theory.degree(pc, k)})` : ''}`).join(' · ')) : h('p', { class: 'hint' }, 'Nothing is ringing here on any track.'),
+        k && chord && chord.shape !== 'note' ? h('p', { class: 'hint' }, `In ${theory.keyName(k)}: ${theory.role(chord, k)}.`) : null,
+        ...(chord ? theory.ideas(chord, k).map((t) => h('div', { class: 'th-idea' }, '💡 ' + t)) : [])];
+      d.append(...parts.filter((x): x is HTMLElement => !!x));
+    }
+    // whole song, by section, with votes
+    d.append(h('div', { class: 'section-label' }, this.theoryMode ? 'The whole song (theory mode)' : 'The whole song'),
+      h('p', { class: 'hint' }, 'Give a chord 👍 if you like it there. A vote stays with that chord: change the chord and the votes start over.'));
+    const keys = this.store.barKeys();
+    const list = h('div', { class: 'th-form' });
+    let section = '';
+    hm.bars.forEach((c, bi) => {
+      const sec = song.master[bi]?.section;
+      if (sec && sec !== section) { section = sec; list.append(h('div', { class: 'th-sec' }, sec)); }
+      if (!c || c.shape === 'note') return;
+      const target = `chord:${keys[bi]}:${c.name}`;
+      const votes = this.talk.reactionsFor(target).get('👍') ?? [];
+      const mine = votes.includes(this.userName);
+      list.append(h('div', { class: 'th-row' },
+        h('button', { class: 'cm-jump', onclick: () => this.moveTo(bi, 0) }, `Bar ${bi + 1}`),
+        h('b', null, c.name), k ? h('span', { class: 'th-rn' }, theory.roman(c, k)) : null,
+        h('div', { class: 'spacer' }),
+        h('button', { class: 'cm-react' + (mine ? ' on' : ''), 'aria-pressed': String(mine), title: votes.join(', ') || 'Vote for this chord', 'aria-label': `Thumbs up ${c.name} in bar ${bi + 1}${votes.length ? `, ${votes.length} vote${votes.length > 1 ? 's' : ''}: ${votes.join(', ')}` : ''}`, onclick: () => { this.talk.react(target, '👍'); } }, '👍', votes.length ? h('span', null, String(votes.length)) : null)));
+    });
+    d.append(list.childElementCount ? list : h('p', { class: 'hint' }, 'Add some notes and the chords show up here.'));
+  }
+
   // ======================= comments, reactions and recent changes =======================
   openComments(barKey: string | null) {
     showBar(barKey);
@@ -1338,6 +1447,7 @@ export class Editor {
   private onTalkChange() {
     this.drawOverlay();
     this.updateCornerBadge();
+    if (this.drawerTab === 'theory' && !this.drawer.classList.contains('hidden')) { this.renderTheory(); return; }
     if (this.drawerTab !== 'comments' || this.drawer.classList.contains('hidden')) return;
     // don't redraw under someone typing a comment; catch up when they leave the box
     const a = document.activeElement as HTMLElement | null;
@@ -1399,7 +1509,7 @@ export class Editor {
       const rb = bb.barBounds.realBounds;
       const em = [...reacts.entries()].map(([e, names]) => `${e}${names.length > 1 ? names.length : ''}`).join(' ');
       this.overlay.append(h('button', {
-        class: 'bar-talk', style: { left: rb.x + 18 + 'px', top: rb.y - 13 + 'px' }, onmousedown: (e: Event) => e.stopPropagation(),
+        class: 'bar-talk', style: { left: rb.x + 18 + 'px', top: this.tagTop(bb) + 'px' }, onmousedown: (e: Event) => e.stopPropagation(),
         title: `${n ? `${n} comment${n > 1 ? 's' : ''}` : ''}${n && reacts.size ? ' · ' : ''}${[...reacts.entries()].map(([e, names]) => `${e} ${names.join(', ')}`).join(' · ')}`,
         'aria-label': `Bar ${bi + 1}: ${n} comment${n === 1 ? '' : 's'}${reacts.size ? ', reactions ' + em : ''}. Open`,
         onclick: () => this.openComments(k),
@@ -1504,7 +1614,7 @@ export class Editor {
       h('div', { class: 'transport' },
         this.playBtn, stop, this.posEl, (this.busyEl = h('span', { class: 'busy' })),
         h('label', { class: 'speed' }, 'Speed', speed, speedVal),
-        loop, palBtn,
+        loop, palBtn, (this.theoryChip = h('button', { class: 'theory-chip', title: 'Chord and key at the cursor. Click for chord ideas and the whole song in roman numerals.', onclick: () => this.openDrawer('theory') }, '🎼')),
         h('div', { class: 'spacer' }),
         h('label', null, 'Zoom ', zoom),
       ),
@@ -1541,6 +1651,10 @@ export class Editor {
         sw('Metronome', 'Click on every beat', !!st?.metronome, (v) => st?.setMetronome(v)),
         sw('Count in', 'Count one bar before playing', !!st?.countIn, (v) => { if (st) { st.countIn = v; st.countInBeats = this.store.snap().master[0]?.num ?? 4; } }),
         sw('High-quality sound', 'Renders at 48 kHz and records distorted guitars as four takes, like a studio mix. Takes longer to prepare and uses more processing.', !!st?.hq, (v) => this.setHq(v)),
+        h('div', { class: 'corner-group' }, 'Theory'),
+        sw('Chord names over bars', 'Shows the chord each bar makes, from every track', this.showChords, (v) => { this.showChords = v; this.saveFlag('bts-chords', v); this.drawOverlay(); }),
+        sw('Theory mode', 'Adds roman numerals (i, IV, V…) so everyone sees the harmony of the whole song', this.theoryMode, (v) => { this.theoryMode = v; this.saveFlag('bts-theory', v); this.drawOverlay(); if (this.drawerTab === 'theory') this.renderTheory(); }),
+        item('🎼 Chords & key…', () => this.openDrawer('theory'), 'Key, the chord at the cursor, ideas, and votes'),
         h('div', { class: 'corner-group' }, 'Instruments'),
         ...tracks.map((t, i) => item(`⚙ ${t.name}`, () => this.trackSettings(i), 'Tone, tuning and name')),
         h('div', { class: 'corner-group' }, 'Song'),
@@ -1665,6 +1779,7 @@ export class Editor {
     this.trackList.append(add, all);
     if (this.drawerTab === 'tone') this.renderToneTab();
     if (this.drawerTab === 'song') this.renderSongTab();
+    if (this.drawerTab === 'theory' && !this.drawer.classList.contains('hidden') && !this.drawer.contains(document.activeElement)) this.renderTheory();
     this.renderKeypad();
   }
 
@@ -1724,6 +1839,7 @@ export class Editor {
       if (tab === 'versions') void this.versions.renderPanel(this.drawer);
       if (tab === 'keys') this.renderKeysTab();
       if (tab === 'comments') this.renderComments();
+      if (tab === 'theory') this.renderTheory();
     }
     this.root.querySelectorAll('.drawer-tabs button').forEach((b) => b.classList.toggle('on', (b as HTMLElement).dataset.tab === this.drawerTab));
   }
