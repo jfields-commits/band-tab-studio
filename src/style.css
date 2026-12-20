@@ -871,3 +871,28 @@ a.song-info:focus-visible { border-radius: 6px; }
 .th-row { display: flex; align-items: center; gap: 8px; font-size: 14px; }
 .th-row .spacer { flex: 1; }
 .th-rn { color: var(--muted); font-weight: 600; min-width: 40px; }
+
+/* ===== riff bank ===== */
+.rb-list { display: flex; flex-direction: column; gap: 8px; margin-top: 6px; }
+.rb-card { border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); padding: 8px; display: flex; flex-direction: column; gap: 5px; cursor: grab; }
+.rb-card.off { opacity: .55; cursor: default; }
+.rb-card.dragging { opacity: .5; border-color: var(--accent); }
+.rb-head { display: flex; gap: 6px; align-items: baseline; flex-wrap: wrap; }
+.rb-chords { font-weight: 700; color: var(--accent2); font-size: 13px; }
+.rb-tab { margin: 0; font: 11px/1.25 ui-monospace, Menlo, Consolas, monospace; background: var(--panel2); border-radius: 6px; padding: 5px 6px; overflow: hidden; white-space: pre; color: var(--text); }
+.cm-actions .spacer { flex: 1; }
+.at-wrap.drop-ok { outline: 2px dashed var(--accent); outline-offset: -6px; }
+
+/* ===== branches ===== */
+.song.branch { margin-left: 28px; border-style: dashed; }
+.song-branchof { display: block; font-size: 11px; color: var(--accent2) !important; }
+.branch-tag { border-radius: 16px; padding: 3px 10px; font-size: 12px; border-color: var(--accent); white-space: nowrap; }
+.br-list { display: flex; flex-direction: column; gap: 6px; }
+.br-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; border: 1px solid var(--line); border-radius: var(--radius); padding: 7px 9px; background: var(--panel); }
+.br-row.here { border-color: var(--accent); }
+.br-name { display: flex; flex-direction: column; min-width: 0; }
+.br-bars { display: flex; flex-direction: column; gap: 2px; max-height: 30vh; overflow: auto; padding-left: 18px; }
+.diff-bar { position: absolute; border: 2px dashed #a855f7; background: #a855f71a; border-radius: 3px; pointer-events: none; }
+.cmp-side { border-radius: 14px; }
+.cmp-side.on { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 700; }
+@media (max-width: 640px) { .song.branch { margin-left: 14px; } }

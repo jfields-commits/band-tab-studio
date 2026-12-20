@@ -20,6 +20,11 @@ describe('chord names', () => {
   it('shows a slash chord when the bass is not the root', () => {
     expect(name(G - 12, C, C + 4, C + 7)).toBe('C/G');
   });
+  it('two notes are only named when they are a power chord', () => {
+    expect(name(D, B)).toBeUndefined(); // a sixth: just an interval
+    expect(name(A, A + 7)).toBe('A5');
+    expect(name(A + 7, A + 12)).toBe('A5/E');
+  });
   it('a single note or an octave is just the note', () => {
     expect(name(E)).toBe('E');
     expect(name(E, E + 12)).toBe('E');

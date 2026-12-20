@@ -157,6 +157,7 @@ async function showLibrary() {
   const songs = data.songs;
   const trash = data.trash ?? [];
   songsCache = songs.map((x: any) => x.title);
+  libTitles = new Map(songs.map((x: any) => [x.id, x.title]));
   (tabs.querySelector('[data-view=trash]') as HTMLElement).textContent = `🗑 Trash${trash.length ? ` (${trash.length})` : ''}`;
   if (libView === 'setlists') { const { renderSetlists } = await import('./setlists'); renderSetlists(panel, songs, { api, open: (id) => { location.hash = `#/song/${id}`; } }); return; }
   if (libView === 'trash') return renderTrash(panel, trash);
@@ -165,7 +166,10 @@ async function showLibrary() {
   const render = () => {
     list.innerHTML = '';
     const q = libQuery.trim().toLowerCase();
-    const shown = songs.map((s: any) => ({ s, hit: q ? matchSong(s, q) : '' })).filter((x: any) => !q || x.hit);
+    // branches sit right under their song
+    const mains = songs.filter((s: any) => !s.branchOf || !songs.some((m: any) => m.id === s.branchOf));
+    const ordered = mains.flatMap((m: any) => [m, ...songs.filter((b: any) => b.branchOf === m.id)]);
+    const shown = ordered.map((s: any) => ({ s, hit: q ? matchSong(s, q) : '' })).filter((x: any) => !q || x.hit);
     if (!songs.length) { list.append(h('div', { class: 'empty' }, h('p', null, 'No songs yet.'), h('button', { class: 'primary', onclick: () => newSong('example') }, 'Start with the example song'))); return; }
     if (!shown.length) { list.append(h('p', { class: 'muted' }, `No song matches "${libQuery.trim()}".`)); return; }
     for (const { s, hit } of shown) list.append(songRow(s, hit && hit !== 'title' ? hit : ''));
@@ -188,11 +192,14 @@ function matchSong(s: any, q: string): string {
   return '';
 }
 
+let libTitles = new Map<string, string>();
+const songsMetaTitle = (id: string) => libTitles.get(id) ?? 'a song';
 function songRow(s: any, hit: string) {
   // the title is a real link, so Tab reaches it and Enter opens the song; the whole row stays clickable
   const leaveSetlist = () => { try { sessionStorage.removeItem('bts-setlist'); } catch { /* ignore */ } };
-  return h('div', { class: 'song', role: 'listitem', onclick: () => { leaveSetlist(); location.hash = `#/song/${s.id}`; } },
-    h('a', { class: 'song-info', href: `#/song/${s.id}`, onclick: (e: Event) => { e.stopPropagation(); leaveSetlist(); } }, h('b', null, s.title),
+  return h('div', { class: 'song' + (s.branchOf ? ' branch' : ''), role: 'listitem', onclick: () => { leaveSetlist(); location.hash = `#/song/${s.id}`; } },
+    h('a', { class: 'song-info', href: `#/song/${s.id}`, onclick: (e: Event) => { e.stopPropagation(); leaveSetlist(); } }, h('b', null, s.branchOf ? `🌿 ${s.branchName ?? s.title}` : s.title),
+      s.branchOf ? h('small', { class: 'song-branchof' }, `Branch of ${songsMetaTitle(s.branchOf)}`) : null,
       h('small', null, `Edited ${timeAgo(s.updated)}${s.by ? ' by ' + s.by : ''}`), hit ? h('small', { class: 'song-hit' }, hit) : null),
     h('div', { class: 'song-actions', onclick: (e: Event) => e.stopPropagation() },
       h('button', { class: 'mini', title: 'Rename', 'aria-label': `Rename ${s.title}`, onclick: async () => {
@@ -305,6 +312,7 @@ async function openSong(id: string) {
   app.innerHTML = '';
   app.append(ed.root);
   ed.onExit = () => { location.hash = ''; };
+  ed.meta = meta;
   setlistNav(ed.root, id);
   try { await ed.start(); } catch { /* shown by editor */ }
 }
@@ -327,13 +335,8 @@ function setlistNav(root: HTMLElement, id: string) {
 
 /** Read another song's current content (used by Duplicate) */
 async function loadSnapshotOf(songId: string, title: string) {
-  const { SongStore } = await import('./store');
-  const { SyncProvider } = await import('./sync');
-  const s = new SongStore();
-  const p = new SyncProvider(songId, s);
-  await (p as any).pull();
-  const snap = s.snap();
-  return { ...snap, title };
+  const { loadSnapshot } = await import('./snapshot');
+  return { ...(await loadSnapshot(songId)), title };
 }
 
 function timeAgo(ts: number) {

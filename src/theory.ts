@@ -45,6 +45,14 @@ export function nameChord(pitches: { p: number; w?: number }[], k?: Key | null):
   const pcs = [...weight.keys()];
   const bass = ((Math.min(...pitches.map((x) => x.p)) % 12) + 12) % 12;
   if (pcs.length === 1) return { root: pcs[0], shape: 'note', bass, name: pcName(pcs[0], k) };
+  // two different notes are only a chord when they're a power chord (a fifth); anything else is just an interval
+  if (pcs.length === 2) {
+    const [a, b2] = pcs;
+    const up = (b2 - a + 12) % 12;
+    const root = up === 7 ? a : up === 5 ? b2 : -1;
+    if (root < 0) return null;
+    return { root, shape: '5', bass, name: pcName(root, k) + '5' + (bass !== root ? `/${pcName(bass, k)}` : '') };
+  }
   let best: { root: number; s: Shape; score: number } | null = null;
   const total = [...weight.values()].reduce((a, b) => a + b, 0);
   for (const root of pcs) {

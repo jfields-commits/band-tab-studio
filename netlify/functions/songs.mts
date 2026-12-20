@@ -23,7 +23,14 @@ export default async (req: Request) => {
   const body = await req.json().catch(() => ({} as any));
   if (req.method === 'POST') {
     const id = Math.random().toString(36).slice(2, 12) + Date.now().toString(36).slice(-4);
-    const meta = { id, title: String(body.title || 'New song').slice(0, 80), created: Date.now(), updated: Date.now(), by: auth.s!.name };
+    const meta: any = { id, title: String(body.title || 'New song').slice(0, 80), created: Date.now(), updated: Date.now(), by: auth.s!.name };
+    // a branch: a linked copy of a song for trying an idea ("Verse Idea A"), merged back later
+    if (idOk(body.branchOf)) {
+      const parent: any = await s.get(`meta/${body.branchOf}`, { type: 'json' });
+      if (!parent) return json({ error: 'parent not found' }, 404);
+      meta.branchOf = parent.branchOf ?? parent.id;
+      meta.branchName = String(body.branchName || 'Idea').slice(0, 60);
+    }
     await s.setJSON(`meta/${id}`, meta);
     return json(meta);
   }

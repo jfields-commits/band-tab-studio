@@ -7,6 +7,10 @@ import { h, $, toast, promptText, modal, confirmBox, focusedByPointer } from './
 import { Versions } from './versions';
 import { Talk, renderPanel as renderTalk, showBar, Anchor } from './comments';
 import * as theory from './theory';
+import { renderRiffBank, saveRiffDialog, riffById, fitRiff } from './riffbank';
+import { renderBranches, changedOnTrack, changedBars, SongMeta } from './branches';
+import { loadSnapshot } from './snapshot';
+import { restoreWithBackup } from './restore';
 import {
   BeatData, NoteData, MasterBarData, DRUM_PIECES, DURATIONS, TUNINGS, AMP_PRESETS, tuningGroup, tuningName,
   midiToName, nameToMidi, clone, emptyBarBeats, TrackKind, ToneData, barTiming, beatsText, restsToFill, beatLength,
@@ -59,6 +63,8 @@ export class Editor {
   private preview: SongSnap | null = null;
   private versions!: Versions;
   talk: Talk;
+  /** this song's list entry (title, and branchOf/branchName for a branch); set by main.ts before start() */
+  meta: SongMeta = { id: '', title: '' };
   private destroyed = false;
   private rendering = false;
   private playerReady = false;
@@ -80,7 +86,7 @@ export class Editor {
       songId,
       snap: () => this.store.snap(),
       replaceAll: (s) => this.store.replaceAll(s),
-      setPreview: (s) => this.setPreview(s),
+      setPreview: (s) => { if (this.cmp) { this.cmp = null; this.root.classList.remove('comparing'); } this.setPreview(s); },
       banner: $('.preview-banner', this.root)!,
       panelOpen: () => this.drawerTab === 'versions' && !this.drawer.classList.contains('hidden'),
       drawerHead: (t) => this.drawerHead(t),
@@ -125,6 +131,8 @@ export class Editor {
     window.addEventListener('keydown', this.onKey);
     window.addEventListener('bts-theme', this.onTheme as EventListener);
     this.versions.start();
+    this.showBranchTag();
+    void this.pendingMerge();
   }
 
   destroy() {
@@ -201,8 +209,9 @@ export class Editor {
     this.studioTimer = window.setTimeout(() => { this.studioReady = this.studioReady.then(() => this.syncStudio()); }, ms);
   }
   private async syncStudio() {
-    if (!this.studio || !this.api.score || this.preview) return;
-    const song = this.store.snap();
+    if (!this.studio || !this.api.score) return;
+    // what's on screen: the song, or the version / branch being previewed (so Play sounds like what you see)
+    const song = this.currentSong();
     const base = JSON.stringify([song.master, song.tempo]);
     const tracks = song.tracks.map((t) => ({
       id: t.id, kind: t.kind, tone: t.tone,
@@ -380,6 +389,19 @@ export class Editor {
       this.overlay.append(h('div', { class: 'peer-tag', style: { left: px + 'px', top: tagY + 'px', background: p.color } }, p.name));
     }
 
+    // comparing with a branch: outline the bars that differ
+    if (this.cmp) {
+      const tid = this.store.snap().tracks[this.track]?.id;
+      if (tid && this.cmp.tid !== tid) { this.cmp.tid = tid; this.cmp.diff = [...changedOnTrack(this.store.snap(), this.cmp.other, tid)]; }
+      const lookup2 = this.api.renderer.boundsLookup;
+      for (const bi of this.cmp.diff) {
+        const ab = this.atBeat(this.track, bi, 0);
+        const bb = ab && lookup2.findBeat(ab);
+        if (!bb) continue;
+        const rb = bb.barBounds.realBounds;
+        this.overlay.append(h('div', { class: 'diff-bar', style: { left: rb.x + 'px', top: rb.y + 'px', width: rb.w + 'px', height: rb.h + 'px' } }));
+      }
+    }
     // comments and reactions on bars
     if (!this.preview) this.drawTalkMarkers();
     // chord names (and roman numerals in theory mode) over the bars
@@ -1110,6 +1132,7 @@ export class Editor {
       btn('Paste as new bars', 'Ctrl+Shift+V – inserts after the selection', () => this.action('pasteBars')),
       btn('Duplicate', 'Ctrl+D – copies these bars right after, on every track', () => this.action('duplicate')),
       btn('Delete', 'Ctrl+Del – removes these bars from every track', () => this.action('deleteBar')),
+      btn('💾 Save to riff bank', 'Save these bars of this track for the whole band', () => this.saveRiff()),
       btn('💬 Comment', 'Comment or react on these bars', () => this.openComments(this.store.barKey(r[0].bar) ?? null)),
       btn('Loop', 'Loop these bars', () => { if (!this.loopOn) (this.root.querySelector('.transport .loop-btn') as HTMLButtonElement | null)?.click(); else this.applyLoop(); }));
     // place it above the first selected bar
@@ -1251,7 +1274,7 @@ export class Editor {
   /** Show an old version in the tab (read-only), or go back to the current song with null */
   private setPreview(snap: SongSnap | null) {
     this.preview = snap;
-    this.root.classList.toggle('previewing', !!snap);
+    this.root.classList.toggle('previewing', !!snap || !!this.cmp);
     this.lastTex = '';
     this.scheduleRender(0);
   }
@@ -1336,6 +1359,153 @@ export class Editor {
     this.following = null;
     this.followBar?.remove(); this.followBar = null;
     this.renderPeers(this.sync.peers);
+  }
+
+  // ======================= branches =======================
+  private cmp: { other: SongSnap; label: string; side: 'A' | 'B'; diff: number[]; tid?: string } | null = null;
+  private showBranchTag() {
+    if (!this.meta.branchOf) return;
+    const tag = h('button', { class: 'branch-tag', title: 'This is a branch. Open Branches to compare or merge it.', onclick: () => { if (this.drawerTab === 'branches' && !this.drawer.classList.contains('hidden')) void this.renderBranchesTab(); else this.openDrawer('branches'); } }, `🌿 ${this.meta.branchName ?? 'Branch'}`);
+    const tr = this.root.querySelector('.transport');
+    tr?.insertBefore(tag, tr.querySelector('.spacer'));
+  }
+  private async renderBranchesTab() {
+    await renderBranches(this.drawer, {
+      songId: this.songId, meta: this.meta, drawerHead: (t) => this.drawerHead(t), snap: () => this.store.snap(),
+      loadSnapshot: (id) => loadSnapshot(id),
+      open: (id) => { location.hash = `#/song/${id}`; },
+      create: async (name) => {
+        // let unsent edits reach the server first, so the branch copies the song as you see it
+        for (let i = 0; i < 40 && this.sync.unsent; i++) await new Promise((r) => setTimeout(r, 100));
+        const root = this.meta.branchOf ?? this.songId;
+        const title = `${(this.meta.branchOf ? this.meta.title.split(' · ')[0] : this.store.snap().title) || 'Song'} · ${name}`;
+        const r = await fetch('/api/songs', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ title, branchOf: root, branchName: name }) });
+        if (!r.ok) { toast("Couldn't make the branch"); return; }
+        const m = await r.json();
+        sessionStorage.setItem('bts-seed-' + m.id, 'copy:' + this.songId);
+        toast(`Branch "${name}" made. You're on it now.`);
+        location.hash = `#/song/${m.id}`;
+      },
+      compare: async (id, label) => {
+        let other: SongSnap;
+        try { other = await loadSnapshot(id); } catch { toast("Couldn't load it"); return; }
+        this.startCompare(other, label);
+      },
+      merge: (bars) => {
+        try { sessionStorage.setItem('bts-merge', JSON.stringify({ into: this.meta.branchOf, from: this.songId, name: this.meta.branchName, bars })); } catch { /* ignore */ }
+        location.hash = `#/song/${this.meta.branchOf}`;
+      },
+    });
+  }
+  private startCompare(other: SongSnap, label: string) {
+    const mine = this.store.snap();
+    const tid = mine.tracks[this.track]?.id;
+    this.cmp = { other, label, side: 'A', diff: tid ? [...changedOnTrack(mine, other, tid)] : [], tid };
+    this.setPreview(null);
+    const banner = $('.preview-banner', this.root)!;
+    const here = this.meta.branchOf ? `"${this.meta.branchName}"` : 'Main song';
+    const a = h('button', { class: 'cmp-side on', 'aria-pressed': 'true', onclick: () => side('A') }, `A: ${here}`);
+    const b = h('button', { class: 'cmp-side', 'aria-pressed': 'false', onclick: () => side('B') }, `B: ${label}`);
+    const side = (x: 'A' | 'B') => {
+      if (!this.cmp) return;
+      this.cmp.side = x;
+      a.classList.toggle('on', x === 'A'); b.classList.toggle('on', x === 'B');
+      a.setAttribute('aria-pressed', String(x === 'A')); b.setAttribute('aria-pressed', String(x === 'B'));
+      this.setPreview(x === 'B' ? this.cmp.other : null);
+      this.root.classList.add('comparing');
+    };
+    banner.innerHTML = '';
+    banner.append(h('span', null, `⇄ Comparing · ${this.cmp.diff.length} bar${this.cmp.diff.length === 1 ? '' : 's'} differ on this track (outlined). Switch while it plays:`), a, b,
+      h('button', { onclick: () => this.stopCompare() }, 'Stop comparing'));
+    this.root.classList.add('previewing', 'comparing');
+    this.drawOverlay();
+    toast('A/B compare: press Play, then switch between A and B');
+  }
+  private stopCompare() {
+    this.cmp = null;
+    this.root.classList.remove('comparing');
+    this.setPreview(null);
+  }
+  /** Back in the main song after "Merge into the main song" on a branch */
+  private async pendingMerge() {
+    let m: { into: string; from: string; name: string; bars: number[] | 'all' } | null = null;
+    try { m = JSON.parse(sessionStorage.getItem('bts-merge') || 'null'); } catch { /* ignore */ }
+    if (!m || m.into !== this.songId) return;
+    sessionStorage.removeItem('bts-merge');
+    let branch: SongSnap;
+    try { branch = await loadSnapshot(m.from); } catch { toast("Couldn't load the branch to merge"); return; }
+    const name = m.name;
+    const ok = await restoreWithBackup({
+      snap: branch,
+      backup: () => this.versions.save(`Before merging "${name}"`, true),
+      restore: (b) => this.applyMerge(b, m!.bars),
+      askRetry: () => confirmBox('Could not save a safety copy', 'The main song was not changed. Merging needs a safety copy of it first, and that could not be saved (check your connection).', 'Try again'),
+    });
+    if (!ok) return;
+    toast(`Merged "${name}" into the main song. Ctrl+Z undoes it.`);
+    if (await confirmBox('Merged. Tidy up the branch?', `Move the branch "${name}" to the Trash? You can restore it from there any time.`, 'Move to Trash')) {
+      await fetch('/api/songs?id=' + m.from, { method: 'DELETE' }).catch(() => null);
+    }
+  }
+  /** Take bars (or everything) from a branch. Bar by bar when the songs line up, so comments keep their bars. */
+  private applyMerge(branch: SongSnap, bars: number[] | 'all') {
+    const cur = this.store.snap();
+    const diff = changedBars(cur, branch);
+    if (!diff) { this.store.replaceAll({ ...branch, title: cur.title }); return; }
+    const take = bars === 'all' ? diff : bars;
+    this.store.t(() => {
+      for (const i of take) {
+        const bm = branch.master[i];
+        if (JSON.stringify(cur.master[i]) !== JSON.stringify(bm)) this.store.setMaster(i, { ...bm, ro: bm.ro ?? undefined, rc: bm.rc ?? undefined, alt: bm.alt ?? undefined, dbl: bm.dbl ?? undefined, tempo: bm.tempo ?? undefined, section: bm.section ?? undefined });
+        cur.tracks.forEach((t, ti) => {
+          const bt = branch.tracks.find((x) => x.id === t.id)!;
+          if (JSON.stringify(t.bars[i]) !== JSON.stringify(bt.bars[i])) this.store.setBar(ti, i, bt.bars[i]);
+        });
+      }
+      if (bars === 'all') {
+        if (branch.tempo !== cur.tempo) this.store.setMeta('tempo', branch.tempo);
+        if (branch.notes !== cur.notes) this.store.setMeta('notes', branch.notes);
+        cur.tracks.forEach((t, ti) => { const bt = branch.tracks.find((x) => x.id === t.id)!; if (JSON.stringify(t.tone) !== JSON.stringify(bt.tone)) this.store.setTrack(ti, 'tone', bt.tone); });
+      }
+    });
+  }
+
+  // ======================= riff bank =======================
+  private renderRiffs() {
+    renderRiffBank(this.drawer, {
+      drawerHead: (t) => this.drawerHead(t),
+      track: () => { const t = this.tr(); return { kind: t.kind, tuning: t.tuning, name: t.name }; },
+      cursorBar: () => this.cur.bar,
+      place: (bars, masters, at, mode) => this.placeBars(bars, masters, at, mode),
+    });
+  }
+  private placeBars(bars: BeatData[][], masters: MasterBarData[], at: number, mode: 'insert' | 'over') {
+    if (this.preview) return toast('Previewing. Go back to the current song to add bars.');
+    const s = this.store.snap();
+    if (mode === 'insert') {
+      const ms = bars.map((_, i) => masters[i] ?? masters[masters.length - 1] ?? { num: 4, den: 4 });
+      this.store.insertBars(at, ms, s.tracks.map((_, ti) => (ti === this.track ? bars : undefined)));
+      this.selectBars(at, at + bars.length - 1);
+    } else {
+      this.store.t(() => {
+        const need = at + bars.length - this.store.snap().master.length;
+        if (need > 0) { const m = s.master[s.master.length - 1]; this.store.insertBars(s.master.length, Array.from({ length: need }, () => ({ num: m.num, den: m.den }))); }
+        bars.forEach((b, i) => this.store.setBar(this.track, at + i, b));
+      });
+      this.selectBars(at, at + bars.length - 1);
+    }
+  }
+  private saveRiff() {
+    const r = this.selRange();
+    const from = r ? r[0].bar : this.cur.bar, to = r ? r[1].bar : this.cur.bar;
+    const s = this.store.snap();
+    const tr = s.tracks[this.track];
+    const hm = this.harmony(s);
+    saveRiffDialog({
+      bars: tr.bars.slice(from, to + 1).map((b) => clone(b)), masters: s.master.slice(from, to + 1), trackKind: tr.kind, tuning: tr.tuning,
+      tempo: s.master[from]?.tempo ?? s.tempo, chords: hm.bars.slice(from, to + 1).map((c) => (c && c.shape !== 'note' ? c.name : '')),
+      from: s.title, label: from === to ? `bar ${from + 1}` : `bars ${from + 1}–${to + 1}`,
+    });
   }
 
   // ======================= chords, key and theory mode =======================
@@ -1572,6 +1742,25 @@ export class Editor {
     const wrap = h('div', { class: 'at-wrap' }, this.atEl, this.overlay);
     this.scoreArea = h('div', { class: 'score-area', tabindex: '-1' }, wrap, this.palette.el);
     wrap.addEventListener('mousedown', this.onScoreMouseDown);
+    // drag a riff from the riff bank onto the tab
+    wrap.addEventListener('dragover', (e) => { if (e.dataTransfer?.types.includes('application/x-bts-riff')) { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; wrap.classList.add('drop-ok'); } });
+    wrap.addEventListener('dragleave', () => wrap.classList.remove('drop-ok'));
+    wrap.addEventListener('drop', (e) => {
+      wrap.classList.remove('drop-ok');
+      const id = e.dataTransfer?.getData('application/x-bts-riff');
+      if (!id) return;
+      e.preventDefault();
+      const r = riffById(id);
+      if (!r || this.preview) return;
+      const rect = this.atEl.getBoundingClientRect();
+      const bar = this.barAt(e.clientX - rect.left, e.clientY - rect.top);
+      const tr = this.tr();
+      const bars = fitRiff(r, tr.kind, tr.tuning);
+      if (typeof bars === 'string') { toast(bars); return; }
+      const at = bar === null ? this.store.snap().master.length : bar + 1;
+      this.placeBars(bars, r.masters.map((m) => ({ num: m.num, den: m.den })), at, 'insert');
+      toast(`"${r.name}" dropped in after bar ${at}. Ctrl+Z undoes it.`);
+    });
     this.statusEl = h('span', { class: 'status', role: 'status', 'aria-live': 'polite' });
     this.peersEl = h('div', { class: 'peers' });
     this.posEl = h('span', { class: 'pos' }, '0:00 / 0:00');
@@ -1658,6 +1847,8 @@ export class Editor {
         h('div', { class: 'corner-group' }, 'Instruments'),
         ...tracks.map((t, i) => item(`⚙ ${t.name}`, () => this.trackSettings(i), 'Tone, tuning and name')),
         h('div', { class: 'corner-group' }, 'Song'),
+        item('🎸 Riff bank', () => this.openDrawer('riffs'), 'Riffs, grooves and progressions the band saved'),
+        item(this.meta.branchOf ? `🌿 Branches (on "${this.meta.branchName}")` : '🌿 Branches', () => this.openDrawer('branches'), 'Try ideas side by side, compare and merge'),
         item('📣 Tell the band what I did…', () => void this.postToChat()),
         item(`💬 Comments & changes${this.talk.unread(this.songId) ? ` (${this.talk.unread(this.songId)} new)` : ''}`, () => this.openComments(null)),
         item('⇩ Export…', () => this.exportDialog()),
@@ -1840,6 +2031,8 @@ export class Editor {
       if (tab === 'keys') this.renderKeysTab();
       if (tab === 'comments') this.renderComments();
       if (tab === 'theory') this.renderTheory();
+      if (tab === 'riffs') this.renderRiffs();
+      if (tab === 'branches') void this.renderBranchesTab();
     }
     this.root.querySelectorAll('.drawer-tabs button').forEach((b) => b.classList.toggle('on', (b as HTMLElement).dataset.tab === this.drawerTab));
   }
