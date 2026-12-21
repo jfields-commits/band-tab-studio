@@ -1,0 +1,11 @@
+/* Let the editor own drag selection across the score and its SVG labels. */
+.score-area .at-wrap,
+.score-area .at-wrap * {
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.score-area .at-wrap :is(input, textarea, [contenteditable="true"]) {
+  -webkit-user-select: text;
+  user-select: text;
+}

@@ -196,10 +196,10 @@ function editorMenus() {
     ['File', () => [['Export…', () => corner('Export')], ['Song tempo and notes…', () => corner('Tempo')], null, ['Close', back]]],
     ['Edit', () => [
       ['Undo', () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, bubbles: true }))],
-      ['Notation tools', () => clickText('.transport button', 'Tools')],
+      ['Toggle edit mode', () => document.querySelector<HTMLButtonElement>('.edit-toggle')?.click()],
     ]],
     ['Play', () => [['Play / pause', () => q('.transport .play')?.click()], null, ['Metronome', () => corner('Metronome')], ['Count in', () => corner('Count in')], ['High-quality sound', () => corner('High-quality')]]],
-    ['Tools', () => [['Audio → tab', () => clickText('.drawer-tabs button', 'Audio')], ['Versions', () => clickText('.drawer-tabs button', 'Versions')], ['Instrument settings', () => { const b = q('.track.active .track-head .mini'); if (b) b.click(); }]]],
+    ['Tools', () => [['Audio → tab', () => clickText('.drawer-tabs button', 'Audio')], ['Versions', () => clickText('.dock-actions button', 'Versions')], ['Instrument settings', () => { const b = q('.track.active .track-head .mini'); if (b) b.click(); }]]],
     ['Help', () => [['Keyboard shortcuts', () => clickText('.drawer-tabs button', 'Shortcuts')], null, ['About Band Tab Studio', about]]],
   ]);
 }

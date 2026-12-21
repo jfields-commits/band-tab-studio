@@ -60,7 +60,7 @@ function hintsFor(s: string): Hint[] {
   if (s === 'editor') return [
     ['✕', 'Play / pause', () => click('.transport .play')],
     ['○', 'Back', () => click('.back-btn')],
-    ['△', 'Tools', () => clickText('.transport button', 'Tools')],
+    ['△', 'Edit', () => document.querySelector<HTMLButtonElement>('.edit-toggle')?.click()],
     ['□', 'Options', () => click('.corner-btn')],
   ];
   if (s === 'login') return [['✕', 'Enter', () => click('#app .card button.primary')]];

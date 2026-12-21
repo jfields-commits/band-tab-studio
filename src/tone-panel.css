@@ -1,0 +1,44 @@
+.editor .main > .drawer:has(> .tone-panel) {
+  position: absolute;
+  inset: 50% auto auto 50%;
+  transform: translate(-50%, -50%);
+  width: min(510px, calc(100% - 24px));
+  max-height: calc(100% - 20px);
+  padding: 16px 20px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  box-shadow: 0 14px 54px #0005;
+  overscroll-behavior: contain;
+  z-index: 60;
+}
+.tone-panel { flex: none; }
+.tone-panel .drawer-head { margin-bottom: 14px; }
+.tone-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  padding-bottom: 18px;
+}
+.tone-fields .tone-strings { grid-column: 1 / -1; }
+.tone-fields label[hidden] { display: none; }
+.tone-fields :is(input, select) { width: 100%; min-width: 0; min-height: 36px; }
+.tone-panel details { border-top: 1px solid var(--line); }
+.tone-panel summary { padding: 11px 0; font-size: 13px; font-weight: 600; cursor: pointer; }
+.tone-panel summary::marker { color: var(--accent); }
+.tone-panel details > :not(summary) { margin-bottom: 10px; }
+.tone-panel .knob { grid-template-columns: 85px minmax(0, 1fr) 48px; }
+.tone-panel .knob :is(input, select) { min-width: 0; width: 100%; }
+.tone-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+  font-size: 12px;
+  color: var(--muted);
+}
+.tone-footer button { min-width: 90px; }
+@media (max-width: 480px) {
+  .tone-fields { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+}

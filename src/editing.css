@@ -1,0 +1,48 @@
+.editor:not(.editing) .keypad, .editor.previewing .keypad { display: none; }
+.editor .bar-menu {
+  position: absolute;
+  pointer-events: auto;
+  z-index: 4;
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--panel);
+  color: var(--text);
+  font: bold 20px/1 system-ui, sans-serif;
+}
+.editor .bar-menu:hover, .editor .bar-menu[aria-expanded=true] {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+@font-face { font-family: StudioNotation; src: url('/font/Bravura.woff2') format('woff2'); }
+.editor .palette.compact-tools {
+  position: fixed; inset: auto; margin: 0; padding: 12px; box-sizing: border-box;
+  width: 332px; border: 1px solid #0001; border-radius: 9px; background: #fff;
+  display: block; color: #222; overflow: auto; overscroll-behavior: contain; scrollbar-width: thin;
+  box-shadow: 0 6px 26px #19191636; z-index: 100; color-scheme: light;
+}
+.compact-tools .symbol-grid {
+  display: grid; grid-template-columns: repeat(auto-fit,minmax(25px,1fr)); gap: 5px;
+}
+.compact-tools .symbol-grid + .symbol-grid { margin-top: 13px; }
+.compact-tools .symbol-grid:not(:has(button:not([hidden]))), .compact-tools [hidden] { display: none !important; }
+.editor .compact-tools button.symbol {
+  display: grid; place-items: center; min-width: 0; min-height: 0; height: 26px;
+  padding: 0; margin: 0; background: #f1f1f1; color: #282828; border: none;
+  box-shadow: none; text-shadow: none; border-radius: 4px; white-space: pre;
+  font: 700 14px/1 'Segoe UI Symbol', sans-serif; letter-spacing: -.4px;
+}
+.editor .compact-tools .symbol.music { font: 23px/1 StudioNotation; }
+.editor .compact-tools .symbol.small { font-size: 10px; }
+.editor .compact-tools .symbol.dynamic { font: italic bold 13px Georgia, serif; }
+.editor .compact-tools .symbol:hover { background: #ffe3a1; }
+.editor .compact-tools .symbol:focus-visible { outline: 2px solid #1679cc; }
+.editor .compact-tools .symbol[aria-pressed=true] { background: #ffc75e; color: #181818; }
+.editor .compact-tools .symbol.find { position: relative; background: #12ac46; box-shadow: 0 2px 6px #13953b45; }
+.symbol.find::before { content: ''; width: 8px; height: 8px; border: 2px solid white; border-radius: 100%; transform: translate(-1px,-1px); }
+.symbol.find::after { content: ''; position: absolute; width: 6px; height: 2px; background: white; transform: translate(5px,5px) rotate(45deg); }
+.compact-tools input[type=search] { width: 100%; margin: 0 0 10px; background: #f3f4f5; color: #222; }

@@ -117,9 +117,9 @@ function menuBar() {
   const bar = el('div', 'xp-menubar');
   const menus: [string, [string, () => void][]][] = [
     ['File', [['Export…', () => corner('Export')], ['Song tempo and notes…', () => corner('Tempo')], ['Close', () => (document.querySelector('.back-btn') as HTMLElement | null)?.click()]]],
-    ['Edit', [['Undo', () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, bubbles: true }))], ['Notation tools', () => clickText('.transport button', 'Tools')]]],
+    ['Edit', [['Undo', () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, bubbles: true }))], ['Toggle edit mode', () => document.querySelector<HTMLButtonElement>('.edit-toggle')?.click()]]],
     ['Play', [['Play / pause', () => (document.querySelector('.transport .play') as HTMLElement | null)?.click()], ['Metronome', () => corner('Metronome')], ['Count in', () => corner('Count in')], ['High-quality sound', () => corner('High-quality')]]],
-    ['Tools', [['Audio → tab', () => clickText('.drawer-tabs button', 'Audio')], ['Versions', () => clickText('.drawer-tabs button', 'Versions')], ['Instrument settings', () => (document.querySelector('.track.active .track-head .mini') as HTMLElement | null)?.click() ?? corner('⚙')]]],
+    ['Tools', [['Audio → tab', () => clickText('.drawer-tabs button', 'Audio')], ['Versions', () => clickText('.dock-actions button', 'Versions')], ['Instrument settings', () => (document.querySelector('.track.active .track-head .mini') as HTMLElement | null)?.click() ?? corner('⚙')]]],
     ['Help', [['Keyboard shortcuts', () => clickText('.drawer-tabs button', 'Shortcuts')], ['Ask Picky', () => picky(nextTip())], ['About Band Tab Studio', about]]],
   ];
   let open: HTMLElement | null = null;

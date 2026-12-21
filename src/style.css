@@ -854,9 +854,8 @@ a.song-info:focus-visible { border-radius: 6px; }
 .chat-compose select { max-width: 60%; }
 @media (max-width: 640px) { .chat { height: calc(100dvh - 260px); } }
 
-/* ===== chords, key, theory mode ===== */
+/* ===== chords and key ===== */
 .bar-chord { position: absolute; transform: translateX(-50%); font: 700 12px/1 system-ui, sans-serif; color: var(--accent2); background: color-mix(in srgb, var(--score-bg, var(--panel)) 80%, transparent); padding: 1px 5px; border-radius: 6px; white-space: nowrap; pointer-events: none; }
-.bar-chord.theory { color: var(--text); border: 1px solid var(--line); }
 .theory-chip { font-size: 13px; white-space: nowrap; }
 .th-now { display: flex; align-items: baseline; gap: 10px; }
 .th-chord { font-size: 28px; font-weight: 800; }

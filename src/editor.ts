@@ -1,8 +1,13 @@
+import './selection.css';
+import { buildDock } from './dock';
+import { Recording } from './recording';
 import * as alphaTab from '@coderline/alphatab';
 import { SongStore, SongSnap } from './store';
+import './tone-panel.css';
 import { SyncProvider, Presence, colorFor } from './sync';
 import { songToTex } from './tex';
 import { Palette, ToolHost, ToolCtx } from './palette';
+import './editing.css';
 import { h, $, toast, promptText, modal, confirmBox, focusedByPointer } from './ui';
 import { Versions } from './versions';
 import { Talk, renderPanel as renderTalk, showBar, Anchor } from './comments';
@@ -54,6 +59,7 @@ export class Editor {
   private atEl!: HTMLDivElement;
   private overlay!: HTMLDivElement;
   private palette: Palette;
+  private editing = false;
   private playBtn!: HTMLButtonElement;
   private statusEl!: HTMLSpanElement;
   private peersEl!: HTMLDivElement;
@@ -72,6 +78,8 @@ export class Editor {
   private rendering = false;
   private playerReady = false;
   private loopOn = false;
+  private recording?: Recording;
+  private soloCurrent!: HTMLButtonElement;
   onExit: () => void = () => {};
   studio: StudioEngine | null = null;
   private studioTimer = 0;
@@ -82,7 +90,7 @@ export class Editor {
   constructor(public songId: string, public songTitle: string, private userName: string, private seed: SongSnap | null) {
     this.sync = new SyncProvider(songId, this.store);
     this.sync.color = colorFor(userName);
-    this.palette = new Palette(this.host(), () => this.palette.hide());
+    this.palette = new Palette(this.host(), () => { this.palette.hide(); this.drawOverlay(); });
     this.talk = new Talk(this.store, userName);
     this.root = this.buildUI();
     this.versions = new Versions({
@@ -141,6 +149,9 @@ export class Editor {
 
   destroy() {
     this.destroyed = true;
+    this.palette.hide();
+    this.recording?.dispose();
+    this.studio?.pause();
     window.removeEventListener('keydown', this.onKey);
     window.removeEventListener('bts-theme', this.onTheme as EventListener);
     this.versions.destroy();
@@ -170,11 +181,11 @@ export class Editor {
     this.api = new alphaTab.AlphaTabApi(this.atEl, settings);
     if (location.hostname === 'localhost') { (window as any).__api = this.api; (window as any).__alphaTab = alphaTab; }
     this.api.renderStarted.on(() => { this.rendering = true; });
-    this.api.postRenderFinished.on(() => { this.rendering = false; this.drawOverlay(); if (this.barTools) this.showBarTools(); });
+    this.api.postRenderFinished.on(() => { this.rendering = false; this.drawOverlay(); });
     this.studio = new StudioEngine();
     try { this.studio.hq = localStorage.getItem('bts-hq') === 'on'; } catch { /* ignore */ }
     if (location.hostname === 'localhost') (window as any).__studio = this.studio;
-    this.studio.onBusy = (busy, msg) => { if (this.busyEl) { this.busyEl.textContent = busy ? (msg ?? 'Working…') : ''; this.busyEl.classList.toggle('on', busy); } };
+    this.studio.onBusy = (busy, msg) => { if (this.busyEl) { this.busyEl.textContent = busy ? (msg ?? 'Working…') : ''; this.busyEl.classList.toggle('on', busy && msg !== 'Preview audio'); } };
     this.studio.onNotice = (m) => toast(m, 6000);
     this.studio.onStartFailed = () => { try { if (this.api.playerState === alphaTab.synth.PlayerState.Playing) this.api.stop(); } catch { /* ignore */ } this.updateTransport(); };
     // iOS only allows audio to start inside a tap: unlock on every kind of gesture, synchronously
@@ -185,7 +196,7 @@ export class Editor {
     if (mixSaved) this.studio.setMaster(mixSaved);
     const attach = () => {
       const out = (this.api.player as any)?.output as alphaTab.synth.IExternalMediaSynthOutput | undefined;
-      if (out && this.studio && out.handler !== this.studio) { out.handler = this.studio; this.studio.output = out; }
+      if (out && this.studio && out.handler !== (this.recording ?? this.studio)) { out.handler = this.recording ?? this.studio; this.studio.output = out; }
     };
     attach();
     this.api.playerReady.on(() => { attach(); this.playerReady = true; this.applyMixer(); this.updateTransport(); });
@@ -196,7 +207,7 @@ export class Editor {
     });
     this.api.error.on((e) => console.warn('alphaTab', e));
 
-    this.api.scoreLoaded.on(() => { this.studioDirty = true; this.scheduleStudio(150); this.applyMixer(); if (this.loopOn) this.applyLoop(); });
+    this.api.scoreLoaded.on(() => { this.studioDirty = true; this.scheduleStudio(0); this.applyMixer(); if (this.loopOn) this.applyLoop(); });
   }
 
   private onTheme = (e: CustomEvent<Theme>) => {
@@ -411,11 +422,11 @@ export class Editor {
     }
     // comments and reactions on bars
     if (!this.preview) this.drawTalkMarkers();
-    // chord names (and roman numerals in theory mode) over the bars
+    // chord names over the bars
     this.drawChords(song);
 
     // bars that don't add up to their time signature (#9)
-    if (!this.preview) this.drawBarTiming(tr.bars, song.master);
+    if (this.editing && !this.preview) this.drawBarTiming(tr.bars, song.master);
 
     // cursor
     if (this.preview) return;
@@ -432,8 +443,22 @@ export class Editor {
       this.overlay.append(h('div', { class: 'cur-note', style: { left: x + 'px', top: y - sp / 2 - 1 + 'px', width: w + 'px', height: sp + 2 + 'px' } },
         this.fretBuf ? h('b', null, this.fretBuf) : null));
     }
-    if (this.palette.visible) this.palette.place(x, bar.y, w, bar.h, this.scoreArea);
-    this.updatePalette();
+    if (this.editing) {
+      this.overlay.append(h('button', {
+        class: 'bar-menu', title: 'Notation and selection tools', 'aria-label': 'Notation tools for bar ' + (this.cur.bar + 1),
+        'aria-expanded': String(this.palette.visible),
+        style: { left: Math.max(0, bar.x + bar.w - 28) + 'px', top: Math.max(0, bar.y - 6) + 'px' },
+        onmousedown: (e: Event) => e.stopPropagation(),
+        onclick: () => {
+          if (this.palette.visible) this.palette.hide(); else this.palette.show();
+          this.drawOverlay();
+        },
+      }, '⋮'));
+      if (this.palette.visible) {
+        this.updatePalette();
+        this.palette.place(bar.x + this.atEl.offsetLeft, bar.y + this.atEl.offsetTop, bar.w, bar.h, this.scoreArea);
+      }
+    }
     // keep cursor in view
     const area = this.scoreArea;
     const top = bar.y + this.atEl.offsetTop, bottom = top + bar.h;
@@ -532,6 +557,7 @@ export class Editor {
   }
 
   private refreshRepeatBtn(keys: string[]) {
+    if (!this.editing) return this.hideRepeatBtn();
     const i = this.repBar;
     if (i < 0 || i >= keys.length || keys[i] === this.repOrig) { this.hideRepeatBtn(); return; }
     const matches = keys.map((k, j) => (j !== i && k === this.repOrig ? j : -1)).filter((j) => j >= 0);
@@ -583,7 +609,7 @@ export class Editor {
   }
 
   private moveTo(bar: number, beat: number, keepSel = false) {
-    if (!keepSel) { this.anchor = null; this.barTools?.remove(); this.barTools = null; }
+    if (!keepSel) this.anchor = null;
     queueMicrotask(() => this.pickyNudge());
     this.cur.bar = bar; this.cur.beat = beat;
     this.clampCursor();
@@ -890,7 +916,14 @@ export class Editor {
 
   action(a: Parameters<ToolHost['action']>[0]) {
     if (this.preview && !['copy'].includes(a)) return toast('Previewing a version. Restore it or go back to edit.');
+    if (!this.editing && a !== 'copy' && a !== 'comment') return;
     switch (a) {
+      case 'riff': return this.saveRiff();
+      case 'loop':
+        if (!this.selRange()) this.selectBars(this.cur.bar, this.cur.bar);
+        if (this.loopOn) this.applyLoop();
+        else this.root.querySelector<HTMLButtonElement>('.loop-btn')?.click();
+        return;
       case 'copy': return this.copy();
       case 'cut': return this.copy(true);
       case 'paste': return this.paste();
@@ -925,7 +958,7 @@ export class Editor {
         toast(`Deleted ${to - from + 1} bar${to > from ? 's' : ''} (all tracks)`);
         return this.moveTo(from, 0);
       }
-      case 'comment': this.openComments(this.store.barKey(this.cur.bar) ?? null); return;
+      case 'comment': this.openComments(this.store.barKey(this.selRange()?.[0].bar ?? this.cur.bar) ?? null); return;
       case 'fillRests': {
         const range = this.selRange();
         const from = range ? range[0].bar : this.cur.bar, to = range ? range[1].bar : this.cur.bar;
@@ -952,8 +985,10 @@ export class Editor {
     if (k === ' ' ) { handled(); return this.togglePlay(); }
     if (this.following && !['Shift', 'Control', 'Alt', 'Meta'].includes(k)) this.stopFollowing();
     if (k === '?') { handled(); return this.openDrawer('keys'); }
-    if (k === 'Escape') { this.anchor = null; this.fretBuf = ''; this.palette.hide(); this.barTools?.remove(); this.barTools = null; this.drawOverlay(); return; }
+    if (k === 'Escape') { this.anchor = null; this.fretBuf = ''; this.palette.hide(); this.drawOverlay(); return; }
     if (this.preview) return;
+    if (!this.editing && !['ArrowRight', 'ArrowLeft', 'ArrowUp', 'ArrowDown', 'Home', 'End'].includes(k)
+        && !(mod && ['a', 'c'].includes(k.toLowerCase()))) return;
 
     if (mod) {
       const lk = k.toLowerCase();
@@ -1043,7 +1078,7 @@ export class Editor {
   /** Show or hide the phone keypad (☰ menu → Fret keypad); remembered */
   private setKeypad(v: boolean) {
     this.keypad?.classList.toggle('closed', !v);
-    this.root?.classList.toggle('keypad-on', v);
+    this.root?.classList.toggle('keypad-on', this.editing && v);
     saveKeypadOpen(v);
   }
   private renderKeypad() {
@@ -1075,7 +1110,7 @@ export class Editor {
         drums ? key('↶', 'Undo', () => this.action('undo')) : key('𝄽', 'Rest', () => this.host().toggleRest()),
         key('⌄', 'Hide keypad', () => setOpen(false), 'kp-hide')),
     );
-    this.root?.classList.toggle('keypad-on', !el.classList.contains('closed'));
+    this.root?.classList.toggle('keypad-on', this.editing && !el.classList.contains('closed'));
   }
 
   private keepAnchor() {
@@ -1115,42 +1150,29 @@ export class Editor {
     this.fretBuf = '';
     this.sync.setCursor(this.track, this.cur.bar, this.cur.beat, this.cur.string);
     this.drawOverlay();
-    this.showBarTools();
     queueMicrotask(() => this.pickyNudge());
   }
 
-  /** Little toolbar for a bar selection */
-  private barTools: HTMLDivElement | null = null;
-  private showBarTools() {
-    const r = this.selRange();
-    if (!r || !this.selIsWholeBars(r)) { this.barTools?.remove(); this.barTools = null; return; }
-    const n = r[1].bar - r[0].bar + 1;
-    if (!this.barTools) {
-      this.barTools = h('div', { class: 'bar-tools' });
-      this.barTools.addEventListener('mousedown', (e) => e.stopPropagation());
-      this.scoreArea.append(this.barTools);
-    }
-    const t = this.barTools;
-    t.innerHTML = '';
-    const btn = (label: string, title: string, fn: () => void) => h('button', { title, onclick: fn }, label);
-    t.append(h('b', null, `Bars ${r[0].bar + 1}${n > 1 ? `–${r[1].bar + 1}` : ''}`),
-      btn('Copy', 'Ctrl+C', () => this.action('copy')),
-      btn('Cut', 'Ctrl+X', () => this.action('cut')),
-      btn('Paste over', 'Ctrl+V – replaces bars starting here', () => this.action('paste')),
-      btn('Paste as new bars', 'Ctrl+Shift+V – inserts after the selection', () => this.action('pasteBars')),
-      btn('Duplicate', 'Ctrl+D – copies these bars right after, on every track', () => this.action('duplicate')),
-      btn('Delete', 'Ctrl+Del – removes these bars from every track', () => this.action('deleteBar')),
-      btn('💾 Save to riff bank', 'Save these bars of this track for the whole band', () => this.saveRiff()),
-      btn('💬 Comment', 'Comment or react on these bars', () => this.openComments(this.store.barKey(r[0].bar) ?? null)),
-      btn('Loop', 'Loop these bars', () => { if (!this.loopOn) (this.root.querySelector('.transport .loop-btn') as HTMLButtonElement | null)?.click(); else this.applyLoop(); }));
-    // place it above the first selected bar
-    const lookup = this.api.renderer.boundsLookup;
-    const mb = lookup?.findMasterBarByIndex(r[0].bar);
-    if (mb) { t.style.left = Math.max(8, mb.realBounds.x + 14) + 'px'; t.style.top = Math.max(4, mb.realBounds.y + 10 - 44) + 'px'; }
-  }
+  private onNoteMenu = (e: MouseEvent) => {
+    if (!this.editing || this.preview || (e.target as Element).closest('button')) return;
+    const lookup = this.api?.renderer?.boundsLookup;
+    if (!lookup) return;
+    const r = this.atEl.getBoundingClientRect();
+    const x = e.clientX - r.left, y = e.clientY - r.top;
+    const beat = lookup.getBeatAtPos(x, y);
+    const note = beat && lookup.getNoteAtPos(beat, x, y);
+    if (!beat || !note) return;
+    e.preventDefault();
+    const ti = beat.voice.bar.staff.track.index;
+    if (ti !== this.track) this.selectTrack(ti);
+    if (!this.isDrums()) this.cur.string = this.strings() - note.string + 1;
+    this.palette.show();
+    this.moveTo(beat.voice.bar.index, beat.index);
+  };
 
   private onScoreMouseDown = (e: MouseEvent) => {
     if (e.button !== 0) return;
+    this.palette.hide();
     this.stopFollowing();
     const lookup = this.api?.renderer?.boundsLookup;
     if (!lookup) return;
@@ -1212,10 +1234,9 @@ export class Editor {
       if (!this.anchor) this.anchor = { bar: bi, beat: k };
       if (b2.voice.bar.index !== this.cur.bar || b2.index !== this.cur.beat) this.moveTo(b2.voice.bar.index, b2.index, true);
     };
-    const up = () => { window.removeEventListener('mousemove', move); window.removeEventListener('mouseup', up); if (this.anchor && this.anchor.bar === this.cur.bar && this.anchor.beat === this.cur.beat) { this.anchor = null; this.drawOverlay(); } this.showBarTools(); };
+    const up = () => { window.removeEventListener('mousemove', move); window.removeEventListener('mouseup', up); if (this.anchor && this.anchor.bar === this.cur.bar && this.anchor.beat === this.cur.beat) { this.anchor = null; this.drawOverlay(); } };
     window.addEventListener('mousemove', move);
     window.addEventListener('mouseup', up);
-    if (!this.palette.visible && localStorage.getItem('bts-palette') !== 'off') this.palette.show();
     this.drawOverlay();
   };
 
@@ -1227,7 +1248,7 @@ export class Editor {
   async togglePlay() {
     if (!this.playerReady) return toast('Loading… try again in a second');
     const playing = this.api.playerState === alphaTab.synth.PlayerState.Playing;
-    if (!playing) {
+    if (!playing && !this.recording) {
       // synchronous, inside the tap, before any await (iOS silent switch + autoplay rules)
       const unlocked = this.studio ? unlockAudio(this.studio.ctx) : Promise.resolve();
       try { await unlocked; } catch {
@@ -1235,6 +1256,10 @@ export class Editor {
       }
       if (this.studio?.ctx.state !== 'running') return toast('Could not start audio. Click the page and try Play again.');
       if (this.studioDirty) { clearTimeout(this.studioTimer); this.studioReady = this.studioReady.then(() => this.syncStudio()); }
+      if (this.studioDirty && this.studio?.previewWhileLoading(this.api, this.currentSong().tracks)) {
+        this.api.playPause();
+        return;
+      }
       await this.studioReady;
       if (this.studioDirty) return; // syncStudio already showed the preparation error
     }
@@ -1248,8 +1273,8 @@ export class Editor {
   private applyLoop() {
     if (!this.api.score) return;
     const range = this.selRange();
-    if (!this.loopOn) { this.api.isLooping = false; this.api.playbackRange = null; return; }
-    const r = range ?? [{ bar: this.cur.bar, beat: 0 }, { bar: this.cur.bar, beat: (this.bars()[this.cur.bar]?.length ?? 1) - 1 }];
+    if (!this.loopOn || !range) { this.api.playbackRange = null; this.api.isLooping = this.loopOn; return; }
+    const r = range;
     const a = this.atBeat(this.track, r[0].bar, r[0].beat);
     const b = this.atBeat(this.track, r[1].bar, r[1].beat);
     if (!a || !b) return;
@@ -1288,6 +1313,7 @@ export class Editor {
   /** Show an old version in the tab (read-only), or go back to the current song with null */
   private setPreview(snap: SongSnap | null) {
     this.preview = snap;
+    if (snap) this.palette.hide();
     this.root.classList.toggle('previewing', !!snap || !!this.cmp);
     this.lastTex = '';
     this.scheduleRender(0);
@@ -1512,7 +1538,7 @@ export class Editor {
   }
   /** Picky pops up when it can help with where you are (once per topic per visit; you can turn it off) */
   private pickyNudge() {
-    if (this.preview || this.destroyed) return;
+    if (!this.editing || this.preview || this.destroyed) return;
     const tr = this.tr();
     if (!tr) return;
     const sec = this.sectionAt(this.cur.bar);
@@ -1657,9 +1683,10 @@ export class Editor {
       track: () => { const t = this.tr(); return { kind: t.kind, tuning: t.tuning, name: t.name }; },
       cursorBar: () => this.cur.bar,
       place: (bars, masters, at, mode) => this.placeBars(bars, masters, at, mode),
-    });
+    }, { onSaveHint: 'In Edit mode, select bars and open ⋮ → Save riff. Drag a riff onto the tab or use the buttons below.' });
   }
   private placeBars(bars: BeatData[][], masters: MasterBarData[], at: number, mode: 'insert' | 'over') {
+    if (!this.editing) return toast('Turn on Edit to add bars.');
     if (this.preview) return toast('Previewing. Go back to the current song to add bars.');
     const s = this.store.snap();
     if (mode === 'insert') {
@@ -1693,7 +1720,7 @@ export class Editor {
     });
   }
 
-  // ======================= chords, key and theory mode =======================
+  // ======================= chords and key =======================
   private theoryChip!: HTMLButtonElement;
   private showChords = this.flag('bts-chords', false);
 
@@ -1702,7 +1729,6 @@ export class Editor {
     this.saveFlag('bts-chords', show);
     this.drawOverlay();
   }
-  private theoryMode = this.flag('bts-theory', false);
   private flag(k: string, d: boolean) { try { const v = localStorage.getItem(k); return v === null ? d : v === '1'; } catch { return d; } }
   private saveFlag(k: string, v: boolean) { try { localStorage.setItem(k, v ? '1' : '0'); } catch { /* ignore */ } }
   private chordCache: { song: SongSnap; key: theory.Key | null; auto: theory.Key | null; bars: (theory.Chord | null)[] } | null = null;
@@ -1725,14 +1751,14 @@ export class Editor {
       let last = '';
       hm.bars.forEach((c, bi) => {
         if (!c || c.shape === 'note') { last = ''; return; }
-        const label = c.name + (this.theoryMode && hm.key ? ` · ${theory.roman(c, hm.key)}` : '');
-        if (label === last && !this.theoryMode) return; // same chord again: don't repeat the name
+        const label = c.name;
+        if (label === last) return; // same chord again: don't repeat the name
         last = label;
         const ab = this.atBeat(this.track, bi, 0);
         const bb = ab && lookup.findBeat(ab);
         if (!bb) return;
         const rb = bb.barBounds.realBounds;
-        this.overlay.append(h('div', { class: 'bar-chord' + (this.theoryMode ? ' theory' : ''), style: { left: rb.x + rb.w / 2 + 'px', top: this.tagTop(bb) + 'px' } }, label));
+        this.overlay.append(h('div', { class: 'bar-chord', style: { left: rb.x + rb.w / 2 + 'px', top: this.tagTop(bb) + 'px' } }, label));
       });
     }
     this.updateTheoryChip(song);
@@ -1779,7 +1805,7 @@ export class Editor {
       d.append(...parts.filter((x): x is HTMLElement => !!x));
     }
     // whole song, by section, with votes
-    d.append(h('div', { class: 'section-label' }, this.theoryMode ? 'The whole song (theory mode)' : 'The whole song'),
+    d.append(h('div', { class: 'section-label' }, 'The whole song'),
       h('p', { class: 'hint' }, 'Give a chord 👍 if you like it there. A vote stays with that chord: change the chord and the votes start over.'));
     const keys = this.store.barKeys();
     const list = h('div', { class: 'th-form' });
@@ -1935,6 +1961,8 @@ export class Editor {
     const wrap = h('div', { class: 'at-wrap' }, this.atEl, this.overlay);
     this.scoreArea = h('div', { class: 'score-area', tabindex: '-1' }, wrap, this.palette.el);
     wrap.addEventListener('mousedown', this.onScoreMouseDown);
+    wrap.addEventListener('dblclick', this.onNoteMenu);
+    wrap.addEventListener('contextmenu', this.onNoteMenu);
     // drag a riff from the riff bank onto the tab
     wrap.addEventListener('dragover', (e) => { if (e.dataTransfer?.types.includes('application/x-bts-riff')) { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; wrap.classList.add('drop-ok'); } });
     wrap.addEventListener('dragleave', () => wrap.classList.remove('drop-ok'));
@@ -1945,6 +1973,7 @@ export class Editor {
       e.preventDefault();
       const r = riffById(id);
       if (!r || this.preview) return;
+      if (!this.editing) return toast('Turn on Edit to drop a riff.');
       const rect = this.atEl.getBoundingClientRect();
       const bar = this.barAt(e.clientX - rect.left, e.clientY - rect.top);
       const tr = this.tr();
@@ -1977,11 +2006,57 @@ export class Editor {
       volumeValue.textContent = percent;
       volume.setAttribute('aria-valuetext', percent);
       if (this.studio) this.studio.masterVolume = Number(volume.value) / 100;
+      if (this.recording) this.recording.masterVolume = Number(volume.value) / 100;
     });
-    const loop = h('button', { class: 'toggle loop-btn', title: 'Loop the selected bars or beats' }, '⟲ Loop');
+    const loop = h('button', { class: 'toggle loop-btn', title: 'Loop the song or selected bars and beats' }, '⟲ Loop');
+    const upload = h('button', { title: 'Use a finished mix starting at bar one for this session' }, 'Upload mix');
+    const file = h('input', { type: 'file', accept: 'audio/*' });
+    upload.onclick = () => {
+      if (!this.recording) { file.click(); return; }
+      this.api.stop();
+      this.recording.dispose();
+      this.recording = undefined;
+      if (this.studio?.output) this.studio.output.handler = this.studio;
+      upload.textContent = 'Upload mix';
+    };
+    file.onchange = () => {
+      const source = file.files?.[0];
+      if (!source) return;
+      file.value = '';
+      const audio = new Audio(URL.createObjectURL(source));
+      audio.onerror = () => { URL.revokeObjectURL(audio.src); toast('Cannot play this file. Try WAV or MP3.'); };
+      audio.onloadedmetadata = () => {
+        const out = this.studio?.output;
+        if (!out || this.destroyed || this.recording) { URL.revokeObjectURL(audio.src); return; }
+        this.api.stop();
+        this.recording = new Recording(audio, out, () => this.api.stop());
+        out.handler = this.recording;
+        this.recording.masterVolume = +volume.value / 100;
+        this.recording.playbackRate = +speed.value / 100;
+        upload.textContent = 'Remove mix';
+        toast('Playing ' + source.name + ' for this session. Remove mix to hear individual instruments and clicks.');
+      };
+    };
+    this.soloCurrent = h('button', { class: 'toggle', title: 'Solo current track', onclick: () => {
+      const mix = this.mixFor(this.tr().id);
+      mix.solo = !mix.solo;
+      this.applyMixer();
+      this.renderSide();
+    } }, 'Solo');
     loop.addEventListener('click', () => { this.loopOn = !this.loopOn; loop.classList.toggle('on', this.loopOn); this.applyLoop(); });
-    const palBtn = h('button', { class: 'toggle', title: 'Notation tools' }, '✎ Tools');
-    palBtn.addEventListener('click', () => { if (this.palette.visible) { this.palette.hide(); localStorage.setItem('bts-palette', 'off'); } else { this.palette.show(); localStorage.removeItem('bts-palette'); this.drawOverlay(); } });
+    const palBtn = h('button', { class: 'toggle edit-toggle', title: 'Edit mode. Use ⋮ on a bar or double-click or right-click a note for tools.', 'aria-pressed': 'false' }, '✎ Edit');
+    palBtn.addEventListener('click', () => {
+      this.editing = !this.editing;
+      palBtn.classList.toggle('on', this.editing);
+      palBtn.setAttribute('aria-pressed', String(this.editing));
+      palBtn.textContent = this.editing ? '✓ Editing' : '✎ Edit';
+      this.root.classList.toggle('editing', this.editing);
+      this.root.classList.toggle('keypad-on', this.editing && !this.keypad.classList.contains('closed'));
+      this.fretBuf = '';
+      this.palette.hide();
+      this.hideRepeatBtn();
+      this.drawOverlay();
+    });
     const zoom = h('select', { title: 'Zoom' }, ...[0.8, 0.9, 1.05, 1.2, 1.4].map((z) => h('option', { value: String(z), selected: z === (window.innerWidth < 640 ? 0.8 : 1.05) }, Math.round(z * 100) + '%')));
     zoom.addEventListener('change', () => { (this.api.settings.display as any).scale = +zoom.value; this.api.updateSettings(); this.api.render(); });
 
@@ -1989,7 +2064,7 @@ export class Editor {
     this.drawer = h('div', { class: 'drawer hidden' });
 
     // tone lives in each instrument's ⚙ settings; export, tempo and notes in the corner menu
-    const tabs: [string, string][] = [['audio', 'Audio → tab'], ['versions', 'Versions'], ['keys', 'Shortcuts']];
+    const tabs: [string, string][] = [['audio', 'Audio → tab'], ['keys', 'Shortcuts']];
     const tabBtns = h('div', { class: 'drawer-tabs' }, ...tabs.map(([id, label]) => h('button', { 'data-tab': id, onclick: () => this.openDrawer(id) }, label)));
 
     return h('div', { class: 'editor' },
@@ -2003,18 +2078,22 @@ export class Editor {
       ),
       h('div', { class: 'transport' },
         this.playBtn, stop, this.posEl, (this.busyEl = h('span', { class: 'busy' })),
-        h('label', { class: 'speed' }, 'Speed', speed, speedVal),
-        h('label', { class: 'song-volume' }, 'Volume', volume, volumeValue),
-        loop, palBtn, (this.theoryChip = h('button', { class: 'theory-chip', title: 'Chord and key at the cursor. Click for chord ideas and the whole song in roman numerals.', onclick: () => this.openDrawer('theory') }, '🎼')),
+        palBtn, (this.theoryChip = h('button', { class: 'theory-chip', title: 'Chords and key', onclick: () => this.openDrawer('theory') }, '🎼')),
         h('div', { class: 'spacer' }),
         h('label', null, 'Zoom ', zoom),
       ),
       h('div', { class: 'preview-banner' }),
       h('div', { class: 'main' },
-        h('aside', { class: 'side' }, this.trackList),
         this.scoreArea,
         this.drawer,
-        this.buildCornerMenu(),
+        buildDock({
+          mixer: h('aside', { class: 'side' }, h('label', { class: 'song-volume' }, 'Volume', volume, volumeValue), this.trackList),
+          speed: h('label', { class: 'speed' }, 'Speed', speed, speedVal),
+          controls: [loop, this.soloCurrent, upload,
+            h('button', { onclick: () => this.openDrawer('versions') }, 'Versions'),
+            h('button', { onclick: () => this.exportDialog() }, 'Download'),
+            this.buildCornerMenu()],
+        }),
       ),
       (this.keypad = this.buildKeypad()),
     );
@@ -2023,7 +2102,7 @@ export class Editor {
   // ======================= corner menu (bottom right) =======================
   private cornerPanel: HTMLDivElement | null = null;
   private buildCornerMenu(): HTMLElement {
-    const btn = h('button', { class: 'corner-btn', title: 'Playback, export and song options', 'aria-label': 'More options' }, '☰');
+    const btn = h('button', { class: 'corner-btn', title: 'Playback, export and song options', 'aria-label': 'Song settings' }, '⚙');
     const wrap = h('div', { class: 'corner-menu' }, btn);
     const close = () => { this.cornerPanel?.remove(); this.cornerPanel = null; btn.classList.remove('on'); document.removeEventListener('pointerdown', outside, true); };
     const outside = (e: Event) => { if (this.cornerPanel && !wrap.contains(e.target as Node)) close(); };
@@ -2043,8 +2122,7 @@ export class Editor {
         sw('Count in', 'Count one bar before playing', !!st?.countIn, (v) => { if (st) { st.countIn = v; st.countInBeats = this.store.snap().master[0]?.num ?? 4; } }),
         sw('High-quality sound', 'Renders at 48 kHz and records distorted guitars as four takes, like a studio mix. Takes longer to prepare and uses more processing.', !!st?.hq, (v) => this.setHq(v)),
         ...(window.matchMedia('(max-width: 640px)').matches ? [sw('Fret keypad', 'Number keys at the bottom of the screen', !this.keypad.classList.contains('closed'), (v) => this.setKeypad(v))] : []),
-        h('div', { class: 'corner-group' }, 'Theory'),
-        sw('Theory mode', 'Adds roman numerals (i, IV, V…) so everyone sees the harmony of the whole song', this.theoryMode, (v) => { this.theoryMode = v; this.saveFlag('bts-theory', v); this.drawOverlay(); if (this.drawerTab === 'theory') this.renderTheory(); }),
+        h('div', { class: 'corner-group' }, 'Harmony'),
         item('🎼 Chords & key…', () => this.openDrawer('theory'), 'Key, the chord at the cursor, ideas, and votes'),
         h('div', { class: 'corner-group' }, 'Instruments'),
         ...tracks.map((t, i) => item(`⚙ ${t.name}`, () => this.trackSettings(i), 'Tone, tuning and name')),
@@ -2155,6 +2233,9 @@ export class Editor {
     if (!this.trackList) return;
     const s = this.store.snap();
     if (document.activeElement !== this.titleInput && s.title && this.titleInput.value !== s.title) this.titleInput.value = s.title;
+    const solo = !!s.tracks[this.track] && this.mixFor(s.tracks[this.track].id).solo;
+    this.soloCurrent.classList.toggle('on', solo);
+    this.soloCurrent.setAttribute('aria-pressed', String(solo));
     const controlsKey = JSON.stringify([this.track, this.showAll, s.tracks.map((t) => {
       const { mute, solo } = this.mixFor(t.id);
       return [t.id, t.name, t.kind, t.tuning, t.tone.amp, mute, solo];
@@ -2218,11 +2299,11 @@ export class Editor {
   }
 
   /** Name, tuning, capo, move and delete: the top of an instrument's settings */
-  private trackSection(i: number): HTMLElement[] {
+  private trackSection(i: number) {
     const t = this.store.snap().tracks[i];
     const name = h('input', { value: t.name });
     name.addEventListener('change', () => { const v = name.value.trim(); if (v && v !== t.name) this.store.setTrack(i, 'name', v); });
-    const out: HTMLElement[] = [h('label', null, 'Name', name)];
+    const fields: HTMLElement[] = [];
     if (t.kind !== 'drums') {
       const group = TUNINGS[tuningGroup(t.kind, t.tuning.length)] ?? [];
       const tuneSel = h('select', null, ...group.map((g) => h('option', { value: g.strings.join(','), selected: g.strings.join() === t.tuning.join() }, g.name)),
@@ -2237,19 +2318,25 @@ export class Editor {
           this.store.setTrack(i, 'capo', Math.max(0, Math.min(12, parseInt(capo.value, 10) || 0)));
         });
       };
-      tuneSel.addEventListener('change', () => { if (tuneSel.value !== 'custom') { custom.value = tuneSel.value.split(',').map(Number).reverse().map(midiToName).join(' '); apply(); } });
+      const strings = h('label', { class: 'tone-strings', hidden: tuneSel.value !== 'custom' }, 'Strings (low to high)', custom);
+      tuneSel.addEventListener('change', () => {
+        strings.hidden = tuneSel.value !== 'custom';
+        if (!strings.hidden) { custom.focus(); custom.select(); return; }
+        custom.value = tuneSel.value.split(',').map(Number).reverse().map(midiToName).join(' ');
+        apply();
+      });
       custom.addEventListener('change', apply);
       capo.addEventListener('change', apply);
-      out.push(h('label', null, 'Tuning', tuneSel), h('label', null, 'Strings (low to high)', custom), h('label', null, 'Capo', capo));
+      fields.push(h('label', null, 'Tuning', tuneSel), h('label', null, 'Capo', capo), strings);
     }
-    out.push(h('div', { class: 'row track-actions' },
+    const actions = h('div', { class: 'row track-actions' },
       h('button', { onclick: () => { this.store.moveTrack(i, -1); this.trackSettings(Math.max(0, i - 1)); } }, '↑ Move up'),
       h('button', { class: 'danger', onclick: async () => {
         if (this.store.snap().tracks.length <= 1) { toast('A song needs at least one track'); return; }
         if (!(await confirmBox('Delete this track?', `"${t.name}" and everything in it will be removed for everyone. You can undo.`))) return;
         this.store.removeTrack(i); this.selectTrack(Math.max(0, i - 1)); this.openDrawer('tone');
-      } }, 'Delete track')));
-    return out;
+      } }, 'Delete track'));
+    return { fields, name: h('label', null, 'Name', name), actions };
   }
 
   openDrawer(tab: string) {
@@ -2278,13 +2365,33 @@ export class Editor {
   private renderToneTab() {
     const song = this.store.snap();
     const t = song.tracks[this.track];
+    const previous = this.drawer.querySelector<HTMLElement>('.tone-panel');
+    const sameTrack = previous?.dataset.track === t?.id;
+    const scroll = sameTrack ? this.drawer.scrollTop : 0;
+    const section = (key: string, title: string) => h('details', {
+      class: key, open: sameTrack && !!previous?.querySelector(`.${key}[open]`),
+    }, h('summary', null, title));
+    const advanced = section('tone-advanced', t?.kind === 'drums' ? 'Advanced drum settings' : 'Advanced tone, pedals & EQ');
+    const mix = section('tone-mix', 'Band presets & master mix');
     this.drawer.innerHTML = '';
     if (!t) { this.drawer.append(this.drawerHead('Instrument settings')); return; }
-    // keep typing focus if the panel redraws while editing the name
-    this.drawer.append(this.drawerHead(`${t.name} settings`), ...this.trackSection(this.track),
-      h('div', { class: 'section-label tone-head' }, 'Tone'));
-    // genre presets for the whole band
-    this.drawer.append(h('div', { class: 'section-label' }, 'Genre presets (whole band)'),
+    const panel = h('div', { class: 'tone-panel', 'data-track': t.id, role: 'dialog', 'aria-label': 'Instrument settings' });
+    const instrument = h('select', { onchange: (e: Event) => this.trackSettings(+(e.target as HTMLSelectElement).value) },
+      ...song.tracks.map((track, i) => h('option', { value: String(i), selected: i === this.track }, track.name)));
+    const { fields, name, actions } = this.trackSection(this.track);
+    const setup = section('tone-setup', 'Track name & order');
+    setup.append(name, actions);
+    const basics = h('div', { class: 'tone-fields' }, h('label', null, 'Instrument', instrument));
+    const close = () => {
+      this.openDrawer('tone');
+      panel.remove();
+    };
+    panel.append(h('div', { class: 'drawer-head' }, h('h3', null, 'Instrument settings'),
+      h('button', { class: 'mini', 'aria-label': 'Close instrument settings', onclick: close }, '×')),
+      basics, setup, advanced, mix,
+      h('div', { class: 'tone-footer' }, h('span', null, 'Changes save automatically'), h('button', { class: 'primary', onclick: close }, 'Done')));
+    this.drawer.append(panel);
+    mix.append(h('div', { class: 'section-label' }, 'Genre presets (whole band)'),
       h('div', { class: 'genre-row' }, ...GENRES.map((g) => h('button', { class: 'genre', title: g.note, onclick: () => this.applyGenre(g.id) }, g.label))));
 
     const setTone = (patch: Partial<ToneData>, live = true) => {
@@ -2308,22 +2415,27 @@ export class Editor {
 
     if (t.kind === 'drums') {
       const kit = t.tone.kit ?? 'punchy';
-      this.drawer.append(h('div', { class: 'section-label' }, `Drum kit for "${t.name}"`),
-        h('div', { class: 'amp-list' }, ...Object.entries(KITS).map(([id, k]) => h('button', { class: 'amp' + (kit === id ? ' on' : ''), onclick: () => save({ kit: id }) }, h('b', null, k.label), h('small', null, k.note)))),
+      const kits = h('select', null, ...Object.entries(KITS).map(([id, k]) =>
+        h('option', { value: id, selected: id === kit, title: k.note }, k.label)));
+      kits.onchange = () => save({ kit: kits.value });
+      basics.append(h('label', null, 'Drum kit', kits));
+      advanced.append(
         knob('Humanize', t.tone.human ?? 0.5, 0, 1, 0.05, pct, (v) => ({ human: v })),
         knob('Level', t.tone.level ?? 0, -12, 6, 1, db, (v) => ({ level: v })),
         h('p', { class: 'hint' }, 'Each kit is mixed like a record: separate kick, snare, toms and cymbals, plus room mics. Humanize adds small timing and velocity changes and a natural hi-hat feel. Kit and humanize changes re-record the drums.'));
     } else {
       const ids = (Object.keys(AMPS) as ToneData['amp'][]).filter((a) => AMPS[a].kinds.includes(t.kind));
-      this.drawer.append(h('div', { class: 'section-label' }, `Amp for "${t.name}"`),
-        h('div', { class: 'amp-list' }, ...ids.map((a) => h('button', { class: 'amp' + (t.tone.amp === a ? ' on' : ''), onclick: () => save({ amp: a }) }, h('b', null, AMPS[a].label), h('small', null, AMPS[a].note)))));
+      const tones = h('select', null, ...ids.map((a) =>
+        h('option', { value: a, selected: t.tone.amp === a, title: AMPS[a].note }, AMPS[a].label)));
+      tones.onchange = () => save({ amp: tones.value as ToneData['amp'] });
+      basics.append(h('label', null, 'Tone', tones), ...fields);
       if (t.kind === 'guitar') {
         const dbl = h('input', { type: 'checkbox', checked: this.studio?.isDouble(t) ?? false });
         dbl.addEventListener('change', () => save({ double: dbl.checked }));
-        this.drawer.append(h('label', { class: 'check' }, dbl, ' Double-track (two takes, left and right)'));
+        advanced.append(h('label', { class: 'check' }, dbl, ' Double-track (two takes, left and right)'));
 
       }
-      this.drawer.append(
+      advanced.append(
         knob('Amp gain', t.tone.gain ?? 0, -12, 12, 1, db, (v) => ({ gain: v })),
         knob('Humanize', t.tone.human ?? 0.5, 0, 1, 0.05, pct, (v) => ({ human: v })),
         knob('Level', t.tone.level ?? 0, -12, 6, 1, db, (v) => ({ level: v })),
@@ -2336,7 +2448,7 @@ export class Editor {
       );
       const div = h('select', null, ...[['16', '1/16'], ['8', '1/8'], ['8d', 'Dotted 1/8'], ['4', '1/4'], ['4d', 'Dotted 1/4']].map(([v, l]) => h('option', { value: v, selected: (fx.delayDiv ?? '8d') === v }, l)));
       div.addEventListener('change', () => save({ fx: { delayDiv: div.value as any } }));
-      this.drawer.append(h('label', { class: 'knob' }, h('span', null, 'Delay time'), div, h('span')),
+      advanced.append(h('label', { class: 'knob' }, h('span', null, 'Delay time'), div, h('span')),
         knob('Reverb', fx.reverb ?? AMPS[t.tone.amp]?.reverb ?? 0.1, 0, 1, 0.05, pct, (v) => ({ fx: { reverb: v } })),
         h('div', { class: 'section-label' }, 'EQ'),
         knob('Low cut', fx.lowCut ?? (t.kind === 'bass' ? 30 : 70), 20, 200, 5, hz, (v) => ({ fx: { lowCut: v } })),
@@ -2345,7 +2457,7 @@ export class Editor {
         h('p', { class: 'hint' }, 'Real amp captures (Neural Amp Modeler) and speaker cabinet recordings, built into the app so the whole band hears the same tone. Saved with the song.'));
     }
     const m = this.studio?.getMaster();
-    if (!m) return;
+    if (!m) { this.drawer.scrollTop = scroll; return; }
     const mk = (key: keyof MasterSettings, label: string, min: number, max: number, step: number) => {
       const val = h('span', { class: 'val' }, String(m[key]));
       const inp = h('input', { type: 'range', min: String(min), max: String(max), step: String(step), value: String(m[key]) });
@@ -2354,7 +2466,7 @@ export class Editor {
       return h('label', { class: 'knob' }, h('span', null, label), inp, val);
     };
     const out = h('pre', { class: 'tab-preview hidden' });
-    this.drawer.append(h('div', { class: 'section-label' }, 'Troubleshooting'),
+    mix.append(h('div', { class: 'section-label' }, 'Troubleshooting'),
       h('button', { onclick: () => {
         out.classList.remove('hidden');
         let c: ReturnType<StudioEngine['check']> | undefined;
@@ -2362,12 +2474,13 @@ export class Editor {
         out.scrollIntoView({ block: 'nearest' });
         out.textContent = c ? [`Audio: ${c.ctx} @ ${c.rate} Hz · output level ${c.master}`, ...c.tracks.map((t) => `${t.id} (${t.kind}, ${t.amp}): ${t.playing ? 'playing' : 'paused'} at ${t.t}s · in ${t.dry} → amp ${t.wet}${t.bypassed ? ' (amp bypassed)' : ''}`), ...(c.errors.length ? ['Errors:', ...c.errors] : ['No errors'])].join('\n') : 'Not started yet. Press Play first.';
       } }, '🔊 Sound check (press while playing)'), out);
-    this.drawer.append(
+    mix.append(
       h('div', { class: 'section-label' }, 'Band mix (whole song)'),
       mk('bass', 'Bass', -12, 12, 1), mk('mid', 'Mid', -12, 12, 1), mk('treble', 'Treble', -12, 12, 1),
       mk('reverb', 'Room', 0, 1.5, 0.05), mk('volume', 'Master', 0, 1.5, 0.05),
       h('p', { class: 'hint' }, 'A limiter on the output keeps the mix from clipping.'),
     );
+    this.drawer.scrollTop = scroll;
   }
 
   private applyGenre(id: string) {
@@ -2443,6 +2556,7 @@ export class Editor {
     const rows: [string, string][] = [
       ['0–9', 'Type a fret on the selected string (two digits for 10+)'],
       ['← → / ↑ ↓', 'Move between beats / strings'],
+      ['Edit mode', 'Turn on Edit, then click ⋮ on the active bar or double-click or right-click a note for tools.'],
       ['Shift + ← → or drag', 'Select beats (select whole bars to copy bars)'],
       ['Ctrl + ← →', 'Jump to next / previous bar'],
       ['Ctrl + A', 'Select everything in this track'],

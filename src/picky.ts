@@ -40,7 +40,6 @@ const TIPS = [
   'The ☰ menu has the metronome, count-in, export, the riff bank and branches.',
   'Trying a different chorus? Make a branch, then compare it with the main song while it plays.',
   'Save a riff you love to the riff bank and drag it into any song later.',
-  'Theory mode (☰ menu) shows roman numerals so everyone talks about the same chords.',
   'Leave a comment on a bar, or react with 🔥 to a bandmate\'s change.',
   'Deleted a song by mistake? It\'s in the Trash on the main menu.',
   'Building a set? Setlists on the main menu put songs in order with a Next button.',

@@ -201,7 +201,7 @@ function menus(): [string, string, () => Item[]][] {
     ]],
     ['Edit', 'Edit', () => [
       ['Undo', () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, bubbles: true })), !inEditor()],
-      ['Notation Tools', () => clickText('.transport button', 'Tools'), !inEditor()],
+      ['Toggle edit mode', () => document.querySelector<HTMLButtonElement>('.edit-toggle')?.click(), !inEditor()],
       ['Instrument Settings…', () => q('.track.active .track-head .mini')?.click(), !inEditor()],
     ]],
     ['View', 'View', () => inLibrary() ? [
@@ -209,7 +209,7 @@ function menus(): [string, string, () => Item[]][] {
       [(isList() ? '✓ ' : '   ') + 'as List', () => setView('list')],
     ] : [
       ['Audio → Tab', () => clickText('.drawer-tabs button', 'Audio'), !inEditor()],
-      ['Versions', () => clickText('.drawer-tabs button', 'Versions'), !inEditor()],
+      ['Versions', () => clickText('.dock-actions button', 'Versions'), !inEditor()],
       ['Keyboard Shortcuts', () => clickText('.drawer-tabs button', 'Shortcuts'), !inEditor()],
     ]],
     ['Special', 'Special', () => [

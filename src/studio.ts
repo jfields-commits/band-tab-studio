@@ -1,4 +1,5 @@
 import { exclusive } from './renderlock';
+import { guideEvents, PlaybackGuide } from './guide';
 // Studio tone engine.
 // Guitar and bass are rendered from the tab as clean "DI" takes (with human picking
 // dynamics, and a second take for double-tracking), then played through real amp
@@ -264,6 +265,9 @@ export class StudioEngine implements alphaTab.synth.IExternalMediaHandler {
   private _rate = 1;
   private _vol = 1;
   private durationMs = 0;
+  private guide: PlaybackGuide | null = null;
+  private guideScore: alphaTab.model.Score | null = null;
+  private levels = new Map<string, number>();
   private settings: MasterSettings = { ...DEFAULT_MASTER };
   metronome = false;
   /** High-quality sound: 48 kHz synth renders and four-take (quad-tracked) distorted guitars. Uses more processing. */
@@ -297,9 +301,29 @@ export class StudioEngine implements alphaTab.synth.IExternalMediaHandler {
   }
 
   // ---------- IExternalMediaHandler ----------
+  /** Start a temporary guide only on a cold first load. Keep count-in and click
+   * on the normal, sample-accurate path. */
+  previewWhileLoading(api: alphaTab.AlphaTabApi, tracks: { id: string; kind: TrackKind }[]) {
+    if (this.countIn || this.metronome || this.voices.size || this.pending.length || !api.score || !this.output) return false;
+    try {
+      const timeline = guideEvents(this.guideScore ?? api.score, api.settings, tracks);
+      if (!timeline.hits.length) return false;
+      this.durationMs = timeline.duration * 1000;
+      this.pendingPos = Math.max(0, api.timePosition / 1000);
+      this.guide = new PlaybackGuide(this.ctx, this.master, timeline, this.levels, seconds => {
+        this.output?.updatePosition(seconds * 1000);
+      });
+      this.onBusy(true, 'Preview audio');
+      return true;
+    } catch (e) {
+      this.errors.push('guide: ' + e);
+      return false;
+    }
+  }
   get backingTrackDuration() { return this.durationMs; }
   get playbackRate() { return this._rate; }
   set playbackRate(v: number) {
+    if (this.guide && this._rate !== v) this.guide.start(this.guide.position, v);
     const wasClock = !!this.clock && this.playing;
     if (wasClock && v !== 1) { const p = this.stopClock(); for (const el of this.elements()) el.currentTime = p; this.playing = false; this._rate = v; void this.start(); }
     this._rate = v;
@@ -312,6 +336,8 @@ export class StudioEngine implements alphaTab.synth.IExternalMediaHandler {
     this.outputGain.gain.setTargetAtTime(this._vol, this.ctx.currentTime, 0.02);
   }
   seekTo(ms: number) {
+    this.pendingPos = Math.max(0, ms / 1000);
+    this.guide?.start(this.pendingPos, this._rate);
     for (const el of this.elements()) el.currentTime = Math.max(0, ms / 1000);
     if (this.clock && this.playing) this.startClock(Math.max(0, ms / 1000));
     this.output?.updatePosition(ms);
@@ -319,6 +345,7 @@ export class StudioEngine implements alphaTab.synth.IExternalMediaHandler {
   /** set by the editor: stop the transport when audio could not start, so the cursor never runs in silence */
   onStartFailed: () => void = () => {};
   play() {
+    if (this.guide) return this.guide.start(this.pendingPos, this._rate);
     this.start().catch((e) => {
       this.errors.push('start: ' + (e?.message || e));
       this.playing = false; this.stopClock();
@@ -327,6 +354,11 @@ export class StudioEngine implements alphaTab.synth.IExternalMediaHandler {
     });
   }
   pause() {
+    if (this.guide) {
+      this.pendingPos = this.guide.position;
+      this.guide.stop();
+      this.guide = null;
+    }
     if (this.clock) { const p = this.stopClock(); for (const el of this.elements()) el.currentTime = p; }
     this.playing = false;
     this.loopGen++;
@@ -355,7 +387,7 @@ export class StudioEngine implements alphaTab.synth.IExternalMediaHandler {
     }
     if (this.pending.length) { await this.buildPending(); for (const el of this.elements()) el.currentTime = this.pendingPos; }
     if (this.metroPending) this.buildMetro();
-    if (this.metro && !this.metro.buf) this.metro.buf = await this.decodeUrl(this.metro.url);
+    if (this.metro && !this.metro.buf) await this.metroDecoded;
     const els = this.elements();
     if (!els.length) return;
     if (this.playing) return;
@@ -497,10 +529,10 @@ export class StudioEngine implements alphaTab.synth.IExternalMediaHandler {
 
   // ---------- mixing ----------
   setMix(id: string, mute: boolean, solo: boolean, anySolo: boolean, vol: number) {
-    const v = this.voices.get(id);
-    if (!v) return;
     const on = anySolo ? solo : !mute;
-    v.mix.gain.setTargetAtTime(on ? vol : 0, this.ctx.currentTime, 0.01);
+    this.levels.set(id, on ? vol : 0);
+    this.guide?.setLevel(id, on ? vol : 0);
+    this.voices.get(id)?.mix.gain.setTargetAtTime(on ? vol : 0, this.ctx.currentTime, 0.01);
   }
   /**
    * Record the whole mix exactly as it plays (tones, effects, mixer), silently, from the top.
@@ -883,14 +915,15 @@ export class StudioEngine implements alphaTab.synth.IExternalMediaHandler {
   async sync(api: alphaTab.AlphaTabApi, tracks: { id: string; kind: TrackKind; tone: ToneData; key: string }[], metroKey: string) {
     if (!api.score) return;
     const wasPlaying = this.playing;
-    const pos = this.elements()[0]?.currentTime ?? 0;
+    const pos = this.elements()[0]?.currentTime;
     const force = playSourceOverride();
     const renderKey = (t: { kind: TrackKind; tone: ToneData; key: string }, amp = t.tone.amp, src: PlaySource = playSourceFor(t.kind, t.tone.amp, force)) => t.key + '|' + (t.kind === 'drums' ? `${t.tone.kit}|${t.tone.human}` : `${amp}|${this.isDouble(t)}|${t.tone.human}|${t.tone.pmStyle ?? 'tight'}`) + (this.hq ? '|hq' + this.takes(t) : '') + (src === 'samples' ? '|smp' : '');
     const changed = tracks.filter((t) => { const p = this.pending.find((q) => q.t.id === t.id); const k = p ? p.rk : this.voices.get(t.id)?.key; return k !== renderKey(t); });
     const metroRenderKey = `${this.sr}|${metroKey}`;
     const metroChanged = (this.metroPending?.key ?? this.metro?.key) !== metroRenderKey;
     if (!changed.length && !metroChanged && tracks.every((t) => this.voices.has(t.id) || this.pending.some((p) => p.t.id === t.id))) return;
-    this.onBusy(true, 'Rendering studio tone…');
+    // Export may temporarily replace api.score with a palm-muted subset.
+    this.guideScore = api.score;
     const syncT0 = performance.now();
     try {
       if (wasPlaying) this.pause();
@@ -898,7 +931,9 @@ export class StudioEngine implements alphaTab.synth.IExternalMediaHandler {
       let songSeconds = 0;
       let done = 0;
       const total = changed.length + (metroChanged ? 1 : 0);
-      const progress = () => this.onBusy(true, total > 1 ? `Preparing audio… ${done}/${total}` : 'Preparing audio…');
+      const progress = () => {
+        if (!this.guide) this.onBusy(true, total > 1 ? `Preparing audio… ${done}/${total}` : 'Preparing audio…');
+      };
       progress();
       // Fetch amp and cabinet assets while the offline synth renders the notes.
       // Voice construction uses these same promises rather than fetching them again.
@@ -960,7 +995,7 @@ export class StudioEngine implements alphaTab.synth.IExternalMediaHandler {
             if (!events.length) throw new Error('no notes read');
             const end = events.reduce((m, e) => Math.max(m, e.t + e.dur), 0);
             const t0 = performance.now();
-            const takes = await renderPlayTakes({ events, kind: 'guitar', amp: t.tone.amp, tuning, sr, seconds: end + 2, takes: n, seedBase: ti, onStatus: (m) => this.onBusy(true, m) });
+            const takes = await renderPlayTakes({ events, kind: 'guitar', amp: t.tone.amp, tuning, sr, seconds: end + 2, takes: n, seedBase: ti, onStatus: (m) => { if (!this.guide) this.onBusy(true, m); } });
             console.debug(`[play] ${t.id}: ${events.length} notes x ${n} take(s) from the recordings in ${((performance.now() - t0) / 1000).toFixed(1)} s`);
             return { blob: this.toWavBlob(takes, sr), channels: takes.length, seconds: takes[0].length / sr };
           };
@@ -1012,16 +1047,25 @@ export class StudioEngine implements alphaTab.synth.IExternalMediaHandler {
       for (const t of tracks) { const v = this.voices.get(t.id); if (v) ordered.set(t.id, v); }
       this.voices = ordered;
       await Promise.all(this.elements().map((el) => new Promise<void>((r) => { if (el.readyState >= 1) r(); else el.addEventListener('loadedmetadata', () => r(), { once: true }); })));
+      // Keep the guide audible through the last decode, so Play doesn't stall
+      // or launch a second decode of the same metronome at handoff.
+      if (this.guide) await this.metroDecoded;
       this.durationMs = Math.max(songSeconds, 0, ...this.elements().map((el) => (Number.isFinite(el.duration) ? el.duration : 0))) * 1000;
-      for (const el of this.elements()) el.currentTime = pos;
-      this.pendingPos = pos;
+      const resumeAt = this.guide?.position ?? pos ?? this.pendingPos;
+      for (const el of this.elements()) el.currentTime = resumeAt;
+      this.pendingPos = resumeAt;
     } catch (e) {
+      if (this.guide) api.pause();
       this.errors.push('render: ' + (e as Error)?.message);
       throw e;
     } finally {
+      this.guideScore = null;
       this.onBusy(false);
     }
-    if (wasPlaying) void this.start();
+    const handoff = this.guide;
+    handoff?.stop();
+    this.guide = null;
+    if (wasPlaying || handoff) void this.start();
   }
 
   private async prepareMetronome(api: alphaTab.AlphaTabApi, renderKey: string) {
@@ -1035,6 +1079,7 @@ export class StudioEngine implements alphaTab.synth.IExternalMediaHandler {
   }
 
   private pendingPos = 0;
+  private metroDecoded: Promise<void> = Promise.resolve();
   private metroPending: { url: string; key: string } | null = null;
   private buildMetro() {
     const m = this.metroPending;
@@ -1048,7 +1093,7 @@ export class StudioEngine implements alphaTab.synth.IExternalMediaHandler {
     src.connect(gain); gain.connect(this.limiter);
     this.metro = { el, url: m.url, gain, src, key: m.key, buf: null, bsrc: null };
     const mm = this.metro;
-    void this.decodeUrl(m.url).then((b) => { mm.buf = b; });
+    this.metroDecoded = this.decodeUrl(m.url).then((b) => { mm.buf = b; });
   }
 
   private async decodeUrl(url: string): Promise<AudioBuffer | null> {
@@ -1165,6 +1210,7 @@ export class StudioEngine implements alphaTab.synth.IExternalMediaHandler {
         if (this.playing && live) void v.el.play().catch(() => {});
       }
       this.voices.set(r.t.id, v);
+      v.mix.gain.value = this.levels.get(r.t.id) ?? 1;
       if (old) {
         v.mix.gain.value = old.mix.gain.value;
         if (old.bsrc) { try { old.bsrc.stop(); old.bsrc.disconnect(); } catch { /* ignore */ } old.bsrc = null; }
@@ -1202,5 +1248,5 @@ export class StudioEngine implements alphaTab.synth.IExternalMediaHandler {
     return t.tone.double ?? AMPS[t.tone.amp]?.double ?? false;
   }
 
-  get isPlaying() { return this.playing; }
+  get isPlaying() { return this.playing || !!this.guide; }
 }
