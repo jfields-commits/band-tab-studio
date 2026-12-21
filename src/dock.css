@@ -1,7 +1,8 @@
 .song-dock {
   position: absolute;
   right: 16px;
-  bottom: max(16px, env(safe-area-inset-bottom));
+  /* Leave the lower corner free for Netlify's fixed badge. */
+  bottom: calc(76px + env(safe-area-inset-bottom, 0px));
   z-index: 26;
   display: flex;
   align-items: center;
@@ -79,7 +80,6 @@
 }
 @media (max-width: 720px) {
   .main:has(> .drawer:not(.hidden)) .song-dock { display: none; }
-  .song-dock { bottom: max(10px, env(safe-area-inset-bottom)); }
   .editor.keypad-on .song-dock { bottom: 182px; }
   .editor.keypad-on .song-dock :is(.dock-panel, .corner-panel) { max-height: 40dvh; }
 }
