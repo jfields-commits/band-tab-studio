@@ -99,6 +99,20 @@ describe('a short render is the start of the whole one (sampled guitars)', () =>
       expect(peak).toBeGreaterThan(0.01); // it is not just two silences
     }
   });
+  it('a window of the song (a seek) sounds like the whole render from just before it to validEnd', () => {
+    const full = renderSampleTake(events, bank(), { ...opts, length: SR * 20 });
+    const from = 9, skipBefore = from - 6;
+    const { used, validEnd } = headEvents(events, 12);
+    expect(used.length).toBeLessThan(events.length);
+    const win = renderSampleTake(used, bank(), { ...opts, length: SR * 14, skipBefore });
+    let diff = 0, peak = 0;
+    for (let i = Math.floor((from - 1) * SR); i < Math.floor(validEnd * SR); i++) { diff = Math.max(diff, Math.abs(win[i] - full[i])); peak = Math.max(peak, Math.abs(full[i])); }
+    expect(diff).toBe(0);
+    expect(peak).toBeGreaterThan(0.01);
+    // and nothing is made for the notes before the window
+    let early = 0; for (let i = 0; i < Math.floor((skipBefore - 0.5) * SR); i++) early = Math.max(early, Math.abs(win[i]));
+    expect(early).toBe(0);
+  });
   it('leaves everything in when the stretch reaches the end of the song', () => {
     const r = headEvents(events, Infinity);
     expect(r.used).toBe(events);
@@ -128,5 +142,37 @@ describe('drum kit one-shots shipped as files', () => {
       for (const l of p.layers) expect(l.stored).toBeLessThanOrEqual(l.length);
     }
     expect(readdirSync(dir).filter((f) => f.endsWith('.bin'))).toHaveLength(index.pieces.length);
+  });
+});
+
+describe('seek, loop, rate and pause keep the position and never wait for the whole song', () => {
+  const studio = readFileSync('src/studio.ts', 'utf8');
+  it('a seek past the rendered audio asks for a window of its own, at the seek position', () => {
+    expect(studio).toMatch(/private requestChunk\(t: number, margin: number\)/);
+    expect(studio).toMatch(/wantCoverage\(t: number\) \{[^}]*requestChunk\(t, 0\.6\)/s);
+    expect(studio).toMatch(/seekTo\(ms: number\)[\s\S]*?else this\.stall\(at\)/);
+  });
+  it('every voice must hold the second asked for: where its audio starts counts too', () => {
+    expect(studio).toMatch(/v\.validStart > t \|\| v\.validEnd <= t \+ margin/);
+  });
+  it('the playhead position is kept in one place, so a resume starts exactly where the seek went', () => {
+    expect(studio).toMatch(/const t = this\.pendingPos;/);
+    expect(studio).toMatch(/this\.pendingPos = at;\s*\n\s*for \(const el of this\.elements\(\)\) \{ el\.pause\(\); el\.currentTime = at; \}/);
+    // a render that was running when the seek came must not put the playhead back
+    expect(studio).toMatch(/const pos = this\.clock \? this\.clockPos\(\) : this\.playing \? this\.pendingPos : undefined;/);
+  });
+  it('slowed-down playback asks for the whole song at once, not stretch by stretch', () => {
+    expect(studio).toMatch(/this\.wantAll = true;/);
+    expect(studio).toMatch(/const end = this\.wantAll \? Infinity/);
+  });
+  it('a stretch that arrives late never shrinks what a window already gave', () => {
+    expect(studio).toMatch(/if \(r\.validEnd !== Infinity && v\.validEnd > r\.validEnd\) return;/);
+  });
+  it('playing towards the end of a window has the next one rendered ahead', () => {
+    expect(studio).toMatch(/this\.coveredEnd\(\) - now < 5\) this\.requestChunk\(now, 5\)/);
+  });
+  it('a window is never stored as the whole song in the cache', () => {
+    expect(studio).toMatch(/out\.validEnd === Infinity && !windowed\) void putCached/);
+    expect(studio).toMatch(/!out\.value\.start\) void putCached/);
   });
 });

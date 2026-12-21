@@ -231,11 +231,13 @@ interface TrackVoice {
   dsrc: PlaySource; play: PlayVoicing | null;
   probeIn: AnalyserNode; probeOut: AnalyserNode; bypassed: boolean; postIn: AudioNode; ampOut: AudioNode;
   buf: AudioBuffer | null; bsrc: AudioBufferSourceNode | null; fade: GainNode | null;
-  /** seconds up to which `buf` is exactly what the whole song renders to (Infinity once the whole song is there) */
-  validEnd: number;
+  /** the song second `buf` starts at, and the span of it that is exactly what the whole song renders to (validEnd Infinity once the song is there to its end) */
+  bufStart: number; validStart: number; validEnd: number;
+  /** how far the audio behind `url` is exact (the media element and rewiring use the url, the clock uses `buf`) */
+  urlEnd: number;
 }
 /** What plays on the audio clock: a track voice or the click */
-interface ClockSource { buf: AudioBuffer | null; bsrc: AudioBufferSourceNode | null; fade: GainNode | null; validEnd: number }
+interface ClockSource { buf: AudioBuffer | null; bsrc: AudioBufferSourceNode | null; fade: GainNode | null; bufStart: number; validStart: number; validEnd: number }
 
 /** Timing marks for cold-start measurement (localhost only): window.__btsMarks = [[label, ms since page start], ...] */
 export function mark(label: string) {
@@ -272,7 +274,8 @@ export async function sampledOrFallback<T>(samples: () => Promise<T>, fallback: 
 
 /** one stretch of audio for a track: a WAV, how many takes (channels) it holds and how much of the start of the song it is exact for */
 interface HeadRequest { end: number; out: { validEnd: number } }
-interface Rendered { blob: Blob; channels: number; seconds: number; validEnd: number }
+/** `start`: the song second the audio begins at; `validStart`: from where it is exact (a window of the song, not its first seconds) */
+interface Rendered { blob: Blob; channels: number; seconds: number; validEnd: number; start?: number; validStart?: number }
 interface StageOut extends Rendered { dsrc: PlaySource }
 interface PendingItem {
   t: { id: string; kind: TrackKind; tone: ToneData; key: string }; url: string; blob?: Blob; channels: number; seconds: number; rk: string;
@@ -287,6 +290,7 @@ interface TrackWork {
   have: number; settled: boolean; installed: boolean; dsrc: PlaySource;
   pmEv: { t: number; pm: boolean; n?: number; dur?: number }[] | null;
 }
+interface ChunkJob { from: number; to: number; margin: number; dead: boolean }
 interface MetroWork { key: string; hit: { blob: Blob; channels: number; seconds: number } | null; have: number; settled: boolean }
 const CANCELLED = new Error('superseded by a newer render');
 /** how much playing time the first stretch holds beyond the playhead */
@@ -309,7 +313,7 @@ export class StudioEngine implements alphaTab.synth.IExternalMediaHandler {
   private engine: Promise<NamEngine>;
   private soundFonts: Promise<Uint8Array[]> | null = null;
   private voices = new Map<string, TrackVoice>();
-  private metro: { el: HTMLAudioElement; url: string; gain: GainNode; src: MediaElementAudioSourceNode; key: string; buf: AudioBuffer | null; bsrc: AudioBufferSourceNode | null; fade: GainNode | null; validEnd: number } | null = null;
+  private metro: { el: HTMLAudioElement; url: string; gain: GainNode; src: MediaElementAudioSourceNode; key: string; buf: AudioBuffer | null; bsrc: AudioBufferSourceNode | null; fade: GainNode | null; bufStart: number; validStart: number; validEnd: number } | null = null;
   /** When set, tracks play from decoded buffers on the audio clock (sample-locked, immune to page stalls) */
   private clock: { t0: number; pos: number } | null = null;
   private master: GainNode;
@@ -362,7 +366,7 @@ export class StudioEngine implements alphaTab.synth.IExternalMediaHandler {
   get playbackRate() { return this._rate; }
   set playbackRate(v: number) {
     const wasClock = !!this.clock && this.playing;
-    if (wasClock && v !== 1) { const p = this.stopClock(); for (const el of this.elements()) el.currentTime = p; this.playing = false; this._rate = v; void this.start(); }
+    if (wasClock && v !== 1) { const p = this.stopClock(); this.pendingPos = p; for (const el of this.elements()) el.currentTime = p; this.playing = false; this._rate = v; void this.start(); }
     this._rate = v;
     for (const el of this.elements()) el.playbackRate = v;
     for (const vo of this.voices.values()) this.applyDelayTime(vo);
@@ -395,7 +399,8 @@ export class StudioEngine implements alphaTab.synth.IExternalMediaHandler {
   pause() {
     this.startEpoch++;
     if (this.stalled) { this.stalled = false; this.onBusy(false); }
-    if (this.clock) { const p = this.stopClock(); for (const el of this.elements()) el.currentTime = p; }
+    if (this.clock) { const p = this.stopClock(); this.pendingPos = p; for (const el of this.elements()) el.currentTime = p; }
+    else if (this.playing) { const live = this.elements().find((el) => !el.paused); if (live) this.pendingPos = live.currentTime; }
     this.playing = false;
     this.loopGen++;
     cancelAnimationFrame(this.raf);
@@ -432,7 +437,7 @@ export class StudioEngine implements alphaTab.synth.IExternalMediaHandler {
     if (this.playing) return;
     // the first seconds of a song are ready before the rest: wait only when the player is about to run past what is rendered
     // (slowed-down playback uses the whole rendered songs, so it waits for them)
-    const at0 = els[0].currentTime;
+    const at0 = this.pendingPos;
     if (this._rate !== 1) await this.waitSettled();
     else if (!this.covers(at0)) await this.waitCovered(at0);
     if (epoch !== this.startEpoch) return;
@@ -442,7 +447,8 @@ export class StudioEngine implements alphaTab.synth.IExternalMediaHandler {
     const lead = els[0];
     if (this.countIn && !resume) await this.playCountIn();
     if (epoch !== this.startEpoch) return;
-    const t = lead.currentTime;
+    const t = this.pendingPos;
+    void lead;
     for (const el of els) { el.currentTime = t; el.playbackRate = this._rate; (el as any).preservesPitch = true; }
     if (this.canClock()) {
       // sample-locked playback on the audio clock: tracks can't drift apart, even while the page is busy redrawing
@@ -469,7 +475,13 @@ export class StudioEngine implements alphaTab.synth.IExternalMediaHandler {
     if (this.metro) end = Math.min(end, this.metro.validEnd);
     return end;
   }
-  private covers(t: number) { return this.coveredEnd() > t + 0.6; }
+  /** every voice (and the click) has exact audio for the second `t` and a little after it */
+  private covers(t: number, margin = 0.6) {
+    for (const v of this.voices.values()) if (v.validStart > t || v.validEnd <= t + margin) return false;
+    if (this.metro && (this.metro.validStart > t || this.metro.validEnd <= t + margin)) return false;
+    return true;
+  }
+  private playheadNow() { return this.clock && this.playing ? this.clockPos() : this.pendingPos; }
   private covWaiters: { t: number; res: () => void; rej: (e: Error) => void }[] = [];
   private settledWaiters: { res: () => void; rej: (e: Error) => void }[] = [];
   /** the render that was asked for last failed after the first seconds were playable */
@@ -477,7 +489,30 @@ export class StudioEngine implements alphaTab.synth.IExternalMediaHandler {
   /** Ask the renderer to have the audio around `t` ready soon (a seek or a loop jump past what is rendered) */
   private wantCoverage(t: number) {
     if (this.settled || this.covers(t)) return;
-    this.coverNeed = t;
+    this.requestChunk(t, 0.6);
+  }
+  /**
+   * Have a window of the song around `t` rendered right away (a seek, a loop jump, or the playhead running towards the end of
+   * the stretch rendered so far), without waiting for the stretches that are being rendered from the start of the song.
+   */
+  private requestChunk(t: number, margin: number) {
+    const fn = this.chunkFn;
+    if (!fn || this.settled) return;
+    const j = this.chunkJob;
+    if (j && !j.dead && j.from <= t + 0.5 && j.to > t + Math.max(margin, 0.6) && j.margin <= margin) return;
+    if (j) j.dead = true;
+    const job: ChunkJob = { from: Math.max(0, t), to: 0, margin, dead: false };
+    this.chunkJob = job;
+    mark(`chunk requested at ${t.toFixed(1)}`);
+    void fn(job.from, job).catch((e) => { if (e !== CANCELLED) this.errors.push('chunk: ' + (e as Error)?.message); })
+      .finally(() => { if (this.chunkJob === job) this.chunkJob = null; });
+  }
+  /** a window rendered for a seek takes the place of the audio a voice holds, if it holds the playhead */
+  private installChunk(h: ClockSource & { id?: string }, dests: AudioNode[], buf: AudioBuffer, validEnd: number, start: number, validStart: number) {
+    const cur = this.clock && this.playing ? this.clockPos() : this.pendingPos;
+    if (h.validStart <= validStart && h.validEnd >= validEnd) return; // what is there already reaches as far
+    if (validStart > cur + 0.05 || validEnd <= cur + 0.3) return; // the playhead went elsewhere meanwhile
+    this.swapSource(h, dests, buf, validEnd, start, validStart);
   }
   private waitCovered(t: number): Promise<void> {
     if (this.covers(t) || this.settled) return Promise.resolve();
@@ -491,6 +526,7 @@ export class StudioEngine implements alphaTab.synth.IExternalMediaHandler {
     if (this.settled) return Promise.resolve();
     if (this.renderError) return Promise.reject(this.renderError);
     this.onBusy(true, 'Preparing audio…');
+    this.wantAll = true;
     return new Promise<void>((res, rej) => this.settledWaiters.push({ res: () => { this.onBusy(false); res(); }, rej: (e) => { this.onBusy(false); rej(e); } }));
   }
   private notifyCoverage() {
@@ -506,10 +542,12 @@ export class StudioEngine implements alphaTab.synth.IExternalMediaHandler {
   }
   /** Playback reached the end of the rendered audio before the rest was ready: hold still (silently) until it is, then carry on */
   private stall(at: number) {
+    console.debug('[play] stall at', at.toFixed(2), JSON.stringify([...this.voices.values()].map((v) => [v.id, +v.bufStart.toFixed(1), +v.validStart.toFixed(1), v.validEnd === Infinity ? 'inf' : +v.validEnd.toFixed(1)])));
     if (this.clock) this.stopClock();
     cancelAnimationFrame(this.raf);
     this.loopGen++;
     this.playing = false;
+    this.pendingPos = at;
     for (const el of this.elements()) { el.pause(); el.currentTime = at; }
     this.stalled = true;
     const epoch = this.startEpoch;
@@ -536,10 +574,13 @@ export class StudioEngine implements alphaTab.synth.IExternalMediaHandler {
       try {
         if (this.clock) {
           const now = this.clockPos();
+          this.pendingPos = now;
           this.output?.updatePosition(now * 1000);
           if (now * 1000 >= this.durationMs) { this.stopClock(); this.playing = false; for (const el of this.elements()) el.currentTime = now; return; }
           // out of rendered audio (a long song on a slow device): wait for it instead of running on in silence
           if (this.coveredEnd() - now < 0.15) { this.stall(now); return; }
+          // a window of a long song: have the next stretch rendered before the playhead gets to the end of this one
+          if (!this.settled && this.coveredEnd() - now < 5) this.requestChunk(now, 5);
           this.raf = requestAnimationFrame(tick);
           return;
         }
@@ -547,6 +588,7 @@ export class StudioEngine implements alphaTab.synth.IExternalMediaHandler {
         const lead = els.find((el) => !el.paused) ?? els[0];
         if (lead) {
           const now = lead.currentTime;
+          this.pendingPos = now;
           const t = performance.now();
           if (t - lastFix > 250) {
             lastFix = t;
@@ -1066,7 +1108,7 @@ export class StudioEngine implements alphaTab.synth.IExternalMediaHandler {
     mark(`voice ${id} chain wired`);
     const buf = blob ? await this.decodeBlob(blob) : await this.decodeUrl(url);
     mark(`voice ${id} decoded`);
-    const v: TrackVoice = { id, kind, el, url, src, input, pre, boost, boostGain, comp, comps, amps, irs, lowCut, mid, highCut, chorusWet, chorusLfo, delay, delayFb, delayWet, level, mix: mixG, send, key, ampId: tone.amp, tone, dsrc, play, probeIn, probeOut, bypassed: false, postIn: lowCut, ampOut: post, buf, bsrc: null, fade: null, validEnd, pmLp, pmGain, pmEv: pmEv ?? null };
+    const v: TrackVoice = { id, kind, el, url, src, input, pre, boost, boostGain, comp, comps, amps, irs, lowCut, mid, highCut, chorusWet, chorusLfo, delay, delayFb, delayWet, level, mix: mixG, send, key, ampId: tone.amp, tone, dsrc, play, probeIn, probeOut, bypassed: false, postIn: lowCut, ampOut: post, buf, bsrc: null, fade: null, bufStart: 0, validStart: 0, validEnd, urlEnd: validEnd, pmLp, pmGain, pmEv: pmEv ?? null };
     return v;
   }
 
@@ -1086,8 +1128,11 @@ export class StudioEngine implements alphaTab.synth.IExternalMediaHandler {
   /** Everything the song has is rendered (nothing left to do in the background) */
   private settled = true;
   private syncGen = 0;
-  /** a seek or loop asked for audio around this second; -1 = nobody */
-  private coverNeed = -1;
+  /** somebody needs every track whole (slowed-down playback, export) */
+  private wantAll = false;
+  /** renders a window of the song around a second the stretches so far do not reach (set by the running sync) */
+  private chunkFn: ((from: number, job: ChunkJob) => Promise<void>) | null = null;
+  private chunkJob: ChunkJob | null = null;
   private songSec = 0;
   private runner: Promise<void> | null = null;
   /** the click render key the running render is producing */
@@ -1133,7 +1178,8 @@ export class StudioEngine implements alphaTab.synth.IExternalMediaHandler {
   async sync(api: alphaTab.AlphaTabApi, tracks: { id: string; kind: TrackKind; tone: ToneData; key: string }[], metroKey: string) {
     if (!api.score) return;
     const wasPlaying = this.playing;
-    const pos = this.clock ? this.clockPos() : this.elements()[0]?.currentTime;
+    // where the playhead is, when it is running (otherwise a seek that comes while this renders is the position to keep)
+    const pos = this.clock ? this.clockPos() : this.playing ? this.pendingPos : undefined;
     const force = playSourceOverride();
     const renderKey = (t: { kind: TrackKind; tone: ToneData; key: string }, amp = t.tone.amp, src: PlaySource = playSourceFor(t.kind, t.tone.amp, force)) => t.key + '|' + (t.kind === 'drums' ? `${t.tone.kit}|${t.tone.human}` : `${amp}|${this.isDouble(t)}|${t.tone.human}|${t.tone.pmStyle ?? 'tight'}`) + (this.hq ? '|hq' + this.takes(t) : '') + (src === 'samples' ? '|smp' : '');
     // what each track has: nothing, audio of an older version, the first seconds of this version, or all of it
@@ -1156,6 +1202,9 @@ export class StudioEngine implements alphaTab.synth.IExternalMediaHandler {
     const gen = ++this.syncGen;
     this.metroTarget = metroRenderKey;
     this.settled = false;
+    this.wantAll = this.settledWaiters.length > 0;
+    this.chunkFn = null;
+    if (this.chunkJob) { this.chunkJob.dead = true; this.chunkJob = null; }
     this.renderError = null;
     const syncT0 = performance.now();
     mark(`sync start (${stale.length} changed, ${partial.length} unfinished)`);
@@ -1196,7 +1245,8 @@ export class StudioEngine implements alphaTab.synth.IExternalMediaHandler {
       if (metroChanged) void this.loadSoundFonts().catch(() => { this.soundFonts = null; });
 
       const startAt = wasPlaying ? pos ?? 0 : this.pendingPos;
-      const ladder = stageLadder(startAt, D);
+      // the stretches grow from the start of the song; a playhead further in is served by a window of its own (see chunkFn)
+      const ladder = stageLadder(0, D);
       const firstEnd = ladder[0] === Infinity ? Infinity : ladder[0];
       // 1. what is in the browser cache already, and the notes of the sampled guitars
       const works: TrackWork[] = await Promise.all([...stale, ...partial].map(async ({ t, ti, st }): Promise<TrackWork> => {
@@ -1240,6 +1290,35 @@ export class StudioEngine implements alphaTab.synth.IExternalMediaHandler {
         w.pmEv = w.t.kind !== 'guitar' ? null : r.dsrc === 'samples' && w.events.length ? pmOnsets(w.events) : (w.pmEv ?? this.pmEventsFor(api, w.ti));
         this.pending.push({ t: w.t, url: URL.createObjectURL(r.blob), blob: r.blob, channels: r.channels, seconds: r.seconds, rk: w.rk, pmEv: w.pmEv, dsrc: r.dsrc, validEnd: r.validEnd });
       };
+      // a window of the song around `from`, for the voices that do not hold it (a seek, a loop jump, or a long song's next stretch)
+      const chunk = async (from: number, job: ChunkJob) => {
+        const to = from + HEAD_SECONDS + 4 >= D - 6 ? Infinity : from + HEAD_SECONDS + 4;
+        job.to = to;
+        const holds = (h: { validStart: number; validEnd: number }) => h.validStart <= from && h.validEnd > from + job.margin;
+        const t0 = performance.now();
+        const parts = works.filter((w) => { const v = this.voices.get(w.t.id); return !w.settled && v && v.key === w.rk && v.dsrc === w.dsrc && !holds(v); });
+        const mt = this.metro && metroWork && !metroWork.settled && this.metro.key === metroWork.key && !holds(this.metro) ? metroWork : null;
+        if (!parts.length && !mt) return;
+        const outs = await Promise.all([
+          ...parts.map(async (w) => {
+            const r = await this.renderStage(api, w, to, 0, gen, midi?.mf, from);
+            return { w, r, buf: await this.decodeBlob(r.blob) };
+          }),
+          ...(mt ? [(async () => { const r = await this.renderMetro(api, mt.key, to, gen); return { w: null, r, buf: await this.decodeBlob(r.blob) }; })()] : []),
+        ]);
+        if (job.dead || gen !== this.syncGen) return;
+        // all at once, so the voices change together
+        for (const { w, r, buf } of outs) {
+          if (!buf) continue;
+          if (w) { const v = this.voices.get(w.t.id); if (v && v.key === w.rk && v.dsrc === r.dsrc) this.installChunk(v, [v.input, v.probeIn], buf, r.validEnd, r.start ?? 0, r.validStart ?? 0); }
+          else if (this.metro) this.installChunk(this.metro, [this.metro.gain], buf, r.validEnd, r.start ?? 0, r.validStart ?? 0);
+        }
+        console.debug(`[play] window from ${from.toFixed(1)} s ready in ${((performance.now() - t0) / 1000).toFixed(1)} s`);
+        mark(`chunk at ${from.toFixed(1)} installed`);
+        this.refreshDuration();
+        this.notifyCoverage();
+      };
+      this.chunkFn = chunk;
       const run = async () => {
         let stage = 0;
         for (;;) {
@@ -1250,10 +1329,12 @@ export class StudioEngine implements alphaTab.synth.IExternalMediaHandler {
           const todo = works.filter((w) => !w.settled);
           if (todo.length) {
             const have = Math.min(...todo.map((w) => w.have));
-            const need = this.coverNeed >= 0 ? this.coverNeed + 0.7 : -1;
-            let end = ladder.find((e) => e > Math.max(have, need)) ?? Infinity;
-            // somebody is waiting for audio around a second the next stretch would not reach (or would overshoot by far)
-            if (need >= 0 && need + HEAD_SECONDS < end) end = need + HEAD_SECONDS >= D - 12 ? Infinity : need + HEAD_SECONDS;
+            // slowed-down playback needs the whole song: no steps in between
+            // (a playhead already past the next stretch makes it pointless: go to the one that reaches it)
+            const end = this.wantAll ? Infinity : ladder.find((e) => e > Math.max(have, stage > 0 ? this.playheadNow() : 0)) ?? Infinity;
+            // a window for a seek is being rendered: let it have the processor first
+            for (let waited = 0; this.chunkJob && !this.chunkJob.dead && waited < 8000; waited += 100) await new Promise<void>((r) => setTimeout(r, 100));
+            if (gen !== this.syncGen) throw CANCELLED;
             const prio = stage === 0 || this.covWaiters.length ? 0 : 1;
             const results = new Map<TrackWork, StageOut>();
             const jobs: Promise<void>[] = todo.filter((w) => w.have < end).map((w) => this.renderStage(api, w, end, prio, gen, midi?.mf).then((r) => { results.set(w, r); }));
@@ -1266,7 +1347,6 @@ export class StudioEngine implements alphaTab.synth.IExternalMediaHandler {
             mark(`stage ${end === Infinity ? 'full' : end.toFixed(0) + 's'} rendered`);
             for (const [w, r] of results) install(w, r);
             if (metroOut) await this.installMetro(metroWork!, metroOut);
-            if (this.coverNeed >= 0 && this.covers(this.coverNeed)) this.coverNeed = -1;
           }
           stage++;
           // short stretches are enough to play: wire them up (this is what Play waits for)
@@ -1276,6 +1356,10 @@ export class StudioEngine implements alphaTab.synth.IExternalMediaHandler {
           if (this.metroPending && this.ctx.state === 'running') this.buildMetro();
           if (needFirst.size && works.every((w) => !needFirst.has(w.t.id) || w.installed)) { mark('first stage playable'); finishFirst(); }
           this.notifyCoverage();
+          // somebody is waiting for a stretch the voices that were not ready yet could not take part in
+          if (this.covWaiters.length) this.wantCoverage(this.covWaiters[0].t);
+          // the cursor sits further in than the first stretch: have the audio there ready before Play is pressed
+          else if (!this.playing && this.pendingPos > HEAD_SECONDS - 1) this.wantCoverage(this.pendingPos);
           if (!works.some((w) => !w.settled) && metroWork && !metroWork.settled) {
             // every track is whole: now the click for the whole song
             const out = await this.renderMetro(api, metroWork.key, Infinity, gen);
@@ -1323,33 +1407,34 @@ export class StudioEngine implements alphaTab.synth.IExternalMediaHandler {
 
   private refreshDuration() {
     let have = 0;
-    for (const v of this.voices.values()) have = Math.max(have, v.buf?.duration ?? 0);
+    for (const v of this.voices.values()) have = Math.max(have, v.buf ? v.bufStart + v.buf.duration : 0);
     for (const q of this.pending) have = Math.max(have, q.seconds);
-    if (this.metro) have = Math.max(have, this.metro.buf?.duration ?? 0);
+    if (this.metro) have = Math.max(have, this.metro.buf ? this.metro.bufStart + this.metro.buf.duration : 0);
     // while only the first stretches exist, the song's own length (from its notes) stands in for the whole render
     this.durationMs = (this.settled ? have : Math.max(have, this.songSec + 2.5)) * 1000;
   }
 
   /** One track, rendered for the first `end` seconds (Infinity = the whole song) */
-  private async renderStage(api: alphaTab.AlphaTabApi, w: TrackWork, end: number, priority: number, gen: number, midi?: alphaTab.midi.MidiFile): Promise<StageOut> {
+  private async renderStage(api: alphaTab.AlphaTabApi, w: TrackWork, end: number, priority: number, gen: number, midi?: alphaTab.midi.MidiFile, from = 0): Promise<StageOut> {
     if (gen !== this.syncGen) throw CANCELLED;
     const { t, ti } = w;
     const sr = this.sr;
     const t0 = performance.now();
-    const part = end === Infinity ? 'whole song' : `first ${end.toFixed(0)} s`;
+    const part = (from > 0 ? `from ${from.toFixed(0)} s to ` : '') + (end === Infinity ? 'the end' : `${end.toFixed(0)} s`);
     const done = (r: StageOut) => {
       console.debug(`[play] ${t.id} (${t.kind}) ${part} in ${((performance.now() - t0) / 1000).toFixed(1)} s, ${r.dsrc === 'samples' ? 'recorded samples' : 'soundfont/drum engine'}`);
       return r;
     };
     if (t.kind === 'drums') {
-      const out = { validEnd: Infinity };
-      const buf = await renderDrums(api, ti, t.tone.kit ?? 'punchy', t.tone.human ?? 0.5, 0, { endSec: end, out, midi });
+      const out: { validEnd: number; start?: number } = { validEnd: Infinity };
+      const buf = await renderDrums(api, ti, t.tone.kit ?? 'punchy', t.tone.human ?? 0.5, 0, { endSec: end, fromSec: from > 0 ? from : undefined, out, midi });
+      const windowed = (out.start ?? 0) > 0;
       mark(`${t.id} drums rendered (${part})`);
       const blob = this.toWavBlob([buf.getChannelData(0), buf.getChannelData(1)], buf.sampleRate);
       mark(`${t.id} drums wav encoded`);
       const r = { blob, channels: 2, seconds: buf.duration };
-      if (out.validEnd === Infinity) void putCached(w.ck, r);
-      return done({ ...r, validEnd: out.validEnd, dsrc: 'gm' });
+      if (out.validEnd === Infinity && !windowed) void putCached(w.ck, r);
+      return done({ ...r, validEnd: out.validEnd, dsrc: 'gm', start: out.start ?? 0, validStart: windowed ? from - 1 : 0 });
     }
     const n = this.takes(t);
     // the General MIDI soundfont take(s): the fallback for guitars, and the source for bass and acoustic
@@ -1381,11 +1466,16 @@ export class StudioEngine implements alphaTab.synth.IExternalMediaHandler {
         return { blob: this.toWavBlob(quiet, sr), channels: n, seconds: 1, validEnd };
       }
       const last = used.reduce((m, e) => Math.max(m, e.t + e.dur), 0);
-      const takes = await renderPlayTakes({ events: used, kind: 'guitar', amp: t.tone.amp, tuning: w.tuning, sr, seconds: last + 2, takes: n, seedBase: ti, priority });
+      // a window: the notes before it still take their turn in the dice, but only the last few seconds before it are played
+      const skipBefore = from > 6 ? from - 6 : 0;
+      const takes = await renderPlayTakes({ events: used, kind: 'guitar', amp: t.tone.amp, tuning: w.tuning, sr, seconds: last + 2, takes: n, seedBase: ti, priority, skipBefore: skipBefore || undefined });
       mark(`${t.id} sampler takes done (${part})`);
-      const wav = this.toWavBlob(takes, sr);
+      const first = Math.floor(skipBefore * sr);
+      const cut = skipBefore > 0 && first < takes[0].length - sr ? takes.map((x) => x.subarray(first)) : takes;
+      const windowed = cut !== takes;
+      const wav = this.toWavBlob(cut, sr);
       mark(`${t.id} sampler wav encoded`);
-      return { blob: wav, channels: takes.length, seconds: takes[0].length / sr, validEnd };
+      return { blob: wav, channels: cut.length, seconds: cut[0].length / sr, validEnd, start: windowed ? skipBefore : 0, validStart: windowed ? from - 1 : 0 };
     };
     if (gen !== this.syncGen) throw CANCELLED;
     if (w.wantSamples) {
@@ -1398,7 +1488,7 @@ export class StudioEngine implements alphaTab.synth.IExternalMediaHandler {
         return made;
       }, (e) => { this.errors.push('samples: ' + ((e as Error)?.message ?? e)); console.warn('Guitar recordings unavailable, using the soundfont', e); });
       if (out.src === 'gm') w.wantSamples = false; // the same voicing for every stretch of this track
-      if (out.src === 'samples' && out.value.validEnd === Infinity) void putCached(w.ck, out.value);
+      if (out.src === 'samples' && out.value.validEnd === Infinity && !out.value.start) void putCached(w.ck, out.value);
       return done({ ...out.value, dsrc: out.src });
     }
     const r = await soundfont();
@@ -1441,7 +1531,7 @@ export class StudioEngine implements alphaTab.synth.IExternalMediaHandler {
     const gain = this.ctx.createGain();
     gain.gain.value = this.metronome ? 0.9 : 0;
     src.connect(gain); gain.connect(this.limiter);
-    this.metro = { el, url: m.url, gain, src, key: m.key, buf: null, bsrc: null, fade: null, validEnd: m.validEnd };
+    this.metro = { el, url: m.url, gain, src, key: m.key, buf: null, bsrc: null, fade: null, bufStart: 0, validStart: 0, validEnd: m.validEnd };
     const mm = this.metro;
     this.metroDecoded = this.decodeBlob(m.blob).then((b) => { mm.buf = b; });
   }
@@ -1468,14 +1558,18 @@ export class StudioEngine implements alphaTab.synth.IExternalMediaHandler {
     try { v.el.currentTime = t; } catch { /* set again once loaded */ }
     URL.revokeObjectURL(old);
     v.pmEv = r.pmEv ?? v.pmEv;
-    this.swapSource(v, [v.input, v.probeIn], buf, r.validEnd);
+    v.urlEnd = r.validEnd;
+    // a render made meanwhile (for a seek) that reaches further than this stretch stays
+    if (r.validEnd !== Infinity && v.validEnd > r.validEnd) return;
+    this.swapSource(v, [v.input, v.probeIn], buf, r.validEnd, 0, 0);
   }
   /**
    * Put a longer render in place of a shorter one. While playing on the clock the new buffer takes over a few ms from now with a
    * short crossfade; the two are the same signal there, so nothing is heard but the audio carrying on.
    */
-  private swapSource(h: ClockSource, dests: AudioNode[], buf: AudioBuffer, validEnd: number) {
+  private swapSource(h: ClockSource, dests: AudioNode[], buf: AudioBuffer, validEnd: number, start = 0, validStart = 0) {
     h.buf = buf;
+    h.bufStart = start; h.validStart = validStart;
     h.validEnd = validEnd;
     if (!this.clock || !this.playing) return;
     const ctx = this.ctx, XF = 0.012;
@@ -1483,7 +1577,7 @@ export class StudioEngine implements alphaTab.synth.IExternalMediaHandler {
     const at = this.clock.pos + Math.max(0, when - this.clock.t0);
     const old = h.bsrc, oldFade = h.fade;
     h.bsrc = null; h.fade = null;
-    if (at >= buf.duration) { if (old) this.killNodes(old, oldFade); return; }
+    if (at - start >= buf.duration || at < start) { if (old) this.killNodes(old, oldFade); return; }
     const s = ctx.createBufferSource();
     s.buffer = buf;
     const fade = ctx.createGain();
@@ -1491,7 +1585,7 @@ export class StudioEngine implements alphaTab.synth.IExternalMediaHandler {
     fade.gain.linearRampToValueAtTime(1, when + XF);
     s.connect(fade);
     for (const d of dests) fade.connect(d);
-    s.start(when, at);
+    s.start(when, at - start);
     h.bsrc = s; h.fade = fade;
     if (old && oldFade) {
       oldFade.gain.setValueAtTime(1, when);
@@ -1524,14 +1618,15 @@ export class StudioEngine implements alphaTab.synth.IExternalMediaHandler {
   private clockPos() { return this.clock ? this.clock.pos + Math.max(0, this.ctx.currentTime - this.clock.t0) : 0; }
   private startVoiceSource(v: ClockSource, dests: AudioNode[], when: number, at: number) {
     this.killSource(v);
-    if (!v.buf || at >= v.buf.duration) return;
+    const off = at - v.bufStart;
+    if (!v.buf || off >= v.buf.duration || off < 0) return;
     const s = this.ctx.createBufferSource();
     s.buffer = v.buf;
     // every source goes through its own gain, so a longer render can take over from it with a crossfade (swapSource)
     const fade = this.ctx.createGain();
     s.connect(fade);
     for (const d of dests) fade.connect(d);
-    s.start(when, Math.max(0, at));
+    s.start(when, off);
     v.bsrc = s; v.fade = fade;
   }
   private startClock(at: number) {
@@ -1657,7 +1752,7 @@ export class StudioEngine implements alphaTab.synth.IExternalMediaHandler {
 
   /** Rebuild every track's audio wiring (used if a track stays silent) */
   private async rewireAll() {
-    for (const v of this.voices.values()) this.pending.push({ t: { id: v.id, kind: v.kind, tone: v.tone, key: '' }, url: v.url, channels: v.kind === 'drums' ? 2 : Math.max(1, v.amps.length, v.irs.length), seconds: 0, rk: v.key, pmEv: v.pmEv, dsrc: v.dsrc, validEnd: v.validEnd });
+    for (const v of this.voices.values()) this.pending.push({ t: { id: v.id, kind: v.kind, tone: v.tone, key: '' }, url: v.url, channels: v.kind === 'drums' ? 2 : Math.max(1, v.amps.length, v.irs.length), seconds: 0, rk: v.key, pmEv: v.pmEv, dsrc: v.dsrc, validEnd: v.urlEnd });
     for (const v of this.voices.values()) { v.el.pause(); try { v.src.disconnect(); v.mix.disconnect(); } catch { /* ignore */ } }
     this.voices = new Map();
     await this.buildPending();
