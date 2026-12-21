@@ -6,6 +6,7 @@
 import { NamEngine, IrNode, fetchModel, fetchIr } from 'neural-amp-modeler-wasm';
 import type { ToneData, TrackKind } from '../model';
 import { AMPS, DEFAULT_MASTER, DIV, pmStyleOf, noteRand } from '../studio';
+import { buildTightener } from '../playchain';
 
 export const HQ_SR = 48000;
 
@@ -29,6 +30,8 @@ export interface StemInput {
   stereo?: { L: Float32Array; R: Float32Array; sr: number };
   /** samples of the DI already include a mic'd cab: skip the cab IR */
   bypassCab?: boolean;
+  /** the takes are the recorded DI (hq/sampler.ts): an electric guitar then uses its preset's `play` voicing, like live playback */
+  sampled?: boolean;
   /** onsets with palm-mute flags (guitar) */
   pm?: PmEvent[];
   bpm: number;
@@ -77,14 +80,16 @@ export async function renderStem(inp: StemInput, onProgress: (frac: number) => v
   src.connect(input);
 
   // ---- before the amp ----
-  const hp = ctx.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = def?.hp ?? 20; hp.Q.value = 0.7;
+  // recorded DI guitars: the same tightener, post EQ and makeup as live playback (studio.ts buildVoice), not the soundfont voicing
+  const play = kind === 'guitar' && inp.sampled && def?.play ? def.play : null;
+  const hp = ctx.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = play?.inHp ?? def?.hp ?? 20; hp.Q.value = 0.7;
   const comp = ctx.createDynamicsCompressor();
   const compAmt = drums ? 0 : fx.comp ?? 0;
   comp.threshold.value = compAmt ? -10 - compAmt * 25 : 0; comp.ratio.value = compAmt ? 2 + compAmt * 6 : 1; comp.attack.value = 0.005; comp.release.value = 0.12;
   const boostAmt = drums ? 0 : fx.boost ?? 0;
   const boost = ctx.createBiquadFilter(); boost.type = 'peaking'; boost.frequency.value = 720; boost.Q.value = 0.9; boost.gain.value = boostAmt ? Math.min(6, boostAmt * 0.6) : 0;
   const boostGain = ctx.createGain(); boostGain.gain.value = boostAmt ? dbl(boostAmt) : 1;
-  const pre = ctx.createGain(); pre.gain.value = dbl((tone.gain ?? 0) + (def?.gain ?? 0));
+  const pre = ctx.createGain(); pre.gain.value = dbl((tone.gain ?? 0) + (def?.gain ?? 0) + (play?.trimDb ?? 0));
   input.connect(hp); hp.connect(comp); comp.connect(boost); boost.connect(boostGain); boostGain.connect(pre);
 
   // ---- amp + cab per take ----
@@ -100,7 +105,8 @@ export async function renderStem(inp: StemInput, onProgress: (frac: number) => v
       aborted();
       let node: AudioNode = ctx.createGain();
       split.connect(node, takes > 1 ? c : 0);
-      for (const [type, f, gain, q] of def?.preVoice ?? []) {
+      if (play?.ts) { const ts = buildTightener(ctx, play.ts); node.connect(ts.input); node = ts.output; }
+      else for (const [type, f, gain, q] of def?.preVoice ?? []) {
         const bq = ctx.createBiquadFilter(); bq.type = type; bq.frequency.value = f; bq.gain.value = gain; bq.Q.value = q;
         node.connect(bq); node = bq;
       }
@@ -130,7 +136,14 @@ export async function renderStem(inp: StemInput, onProgress: (frac: number) => v
     post.connect(lp); lp.connect(pg); post = pg;
     schedulePm(lp.frequency, pg.gain, inp.pm ?? []);
   }
-  if (!drums && def?.voice?.length) {
+  if (play) {
+    for (const [type, f, gain, q] of play.post) {
+      const bq = ctx.createBiquadFilter(); bq.type = type; bq.frequency.value = f; bq.gain.value = gain; bq.Q.value = q;
+      post.connect(bq); post = bq;
+    }
+    const mk = ctx.createGain(); mk.gain.value = dbl(play.makeupDb);
+    post.connect(mk); post = mk;
+  } else if (!drums && def?.voice?.length) {
     for (const [type, f, gain, q] of def.voice) {
       const bq = ctx.createBiquadFilter(); bq.type = type; bq.frequency.value = f; bq.gain.value = gain; bq.Q.value = q;
       post.connect(bq); post = bq;

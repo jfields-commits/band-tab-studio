@@ -155,16 +155,20 @@ export const AMPS: Record<ToneData['amp'], AmpDef> = {
       ['peaking', 3000, -3, 0.6], ['peaking', 6000, -4, 1.4], ['peaking', 400, -3, 1.2], ['peaking', 2000, -1.5, 1.2],
       ['lowshelf', 20000, (globalThis as any).__trim ?? -6, 0.7]], // last one: level trim so the boosts keep headroom
     // sampled DI: screamer-style tightener into the 5153, then tight lows, a chug bump and less fizz
-    play: { inHp: 90, trimDb: 0, ts: { hp: 130, low: [300, -5], hump: [760, 9, 0.9], driveDb: 20, clip: 3, outDb: 4, lp: 7000 }, post: [['highpass', 100, 0, 0.7], ['peaking', 120, 2.5, 1.2], ['peaking', 3800, -1, 1.0], ['lowpass', 9000, 0, 0.7]], makeupDb: -2.2 } },
+    // The `voice` EQ above was fitted to the GM synth; on the recorded DI it stacked into a 140 Hz-4.5 kHz band-pass
+    // (-30 dB at Drop D's 73 Hz, -28 dB at 7 kHz). The sampled path skips it: the amp + cab already sound like an amp,
+    // so the post EQ only keeps the low end tight (low D stays), adds chug depth near 100 Hz, trims mud and opens the top.
+    play: { inHp: 90, trimDb: 0, ts: { hp: 130, low: [300, -5], hump: [760, 9, 0.9], driveDb: 20, clip: 3, outDb: 4, lp: 7000 },
+      post: [['highpass', 70, 0, 0.7], ['peaking', 100, 2.5, 1.1], ['peaking', 420, -2, 1.1], ['peaking', 1100, 2.5, 1.2], ['highshelf', 4500, 3, 0.7], ['lowpass', 11000, 0, 0.7]], makeupDb: 3.8 } },
   tightRhythm: { label: 'Tight rhythm (EVH 5153)', kinds: ['guitar'], program: 27, model: '5153.nam', ir: 'mesa.wav', gain: 4, hp: 115, reverb: 0.04, double: true, note: 'Focused low end for fast palm-muted riffs',
     preVoice: [['peaking', 850, 3, 0.9]], voice: [['peaking', 300, -3, 0.9], ['peaking', 1700, 2, 1], ['lowpass', 6300, 0, 0.7]],
-    play: { inHp: 100, trimDb: 0, ts: { hp: 140, low: [320, -5], hump: [850, 8, 0.9], driveDb: 20, clip: 3, outDb: 4, lp: 7000 }, post: [['highpass', 105, 0, 0.7], ['peaking', 120, 2, 1.2], ['peaking', 3800, -1, 1.0], ['lowpass', 9000, 0, 0.7]], makeupDb: -2.3 } },
+    play: { inHp: 100, trimDb: 0, ts: { hp: 140, low: [320, -5], hump: [850, 8, 0.9], driveDb: 20, clip: 3, outDb: 4, lp: 7000 }, post: [['highpass', 80, 0, 0.7], ['peaking', 110, 2, 1.1], ['peaking', 300, -3, 0.9], ['peaking', 1700, 2, 1], ['highshelf', 4500, 2, 0.7], ['lowpass', 10500, 0, 0.7]], makeupDb: 3.8 } },
   scoopedRhythm: { label: 'Scooped rhythm (EVH 5153)', kinds: ['guitar'], program: 27, model: '5153.nam', ir: 'mesa.wav', gain: 3, hp: 85, reverb: 0.06, double: true, note: 'Heavy low end with a wider mid scoop',
     voice: [['peaking', 135, 2, 0.8], ['peaking', 720, -5, 0.9], ['peaking', 2350, 2, 0.9], ['lowpass', 6800, 0, 0.7]],
-    play: { inHp: 80, trimDb: 0, ts: { hp: 120, low: [260, -3], hump: [800, 6, 0.9], driveDb: 20, clip: 3, outDb: 4, lp: 8000 }, post: [['highpass', 90, 0, 0.7], ['peaking', 120, 2, 1.2], ['peaking', 2400, 5, 0.9], ['lowpass', 9000, 0, 0.7]], makeupDb: -5.2 } },
+    play: { inHp: 80, trimDb: 0, ts: { hp: 120, low: [260, -3], hump: [800, 6, 0.9], driveDb: 20, clip: 3, outDb: 4, lp: 8000 }, post: [['highpass', 70, 0, 0.7], ['peaking', 100, 3, 1.0], ['peaking', 720, -5, 0.9], ['peaking', 2400, 3, 0.9], ['highshelf', 4500, 3, 0.7], ['lowpass', 11000, 0, 0.7]], makeupDb: 1.8 } },
   midLead: { label: 'Mid-forward lead (Marshall JCM800)', kinds: ['guitar'], program: 27, model: 'jcm.nam', ir: 'celestion.wav', gain: 6, hp: 85, reverb: 0.14, double: true, note: 'Saturated mids for leads and harmonies',
     voice: [['peaking', 260, -2, 0.8], ['peaking', 1100, 3, 0.9], ['peaking', 2400, 2, 1.2], ['lowpass', 7100, 0, 0.7]],
-    play: { inHp: 80, trimDb: 3, ts: { hp: 150, low: [250, -2], hump: [1300, 6, 0.9], driveDb: 0, clip: 1, outDb: 0, lp: 8000 }, post: [['highpass', 90, 0, 0.7], ['peaking', 2800, 3.5, 0.9], ['peaking', 5000, 1.5, 0.9], ['lowpass', 9000, 0, 0.7]], makeupDb: -4.2 } },
+    play: { inHp: 80, trimDb: 3, ts: { hp: 150, low: [250, -2], hump: [1300, 6, 0.9], driveDb: 0, clip: 1, outDb: 0, lp: 8000 }, post: [['highpass', 90, 0, 0.7], ['peaking', 1100, 3, 0.9], ['peaking', 2400, 2, 1.2], ['peaking', 2800, 3.5, 0.9], ['peaking', 5000, 1.5, 0.9], ['lowpass', 9000, 0, 0.7]], makeupDb: -2.9 } },
   acoustic: { label: 'Acoustic', kinds: ['guitar'], program: 25, gain: 0, reverb: 0.2, double: false, note: 'Steel-string acoustic' },
   bassclean: { label: 'Bass DI + Ampeg 8x10', kinds: ['bass'], program: 33, ir: 'ampeg.wav', gain: 0, reverb: 0, double: false, note: 'Round clean bass' },
   bassdrive: { label: 'Bass driven (Ampeg)', kinds: ['bass'], program: 34, model: 'ampeg.nam', ir: 'ampeg.wav', gain: -6, hp: 35, reverb: 0, double: false, note: 'Gritty picked bass' },
@@ -195,7 +199,7 @@ export const GENRES: GenrePreset[] = [
     guitar: { amp: 'crunch', gain: 6, double: true, human: 0.6, fx: { boost: 6, reverb: 0.08, lowCut: 90, mid: 2, highCut: 8000 } },
     bass: { amp: 'bassdrive', gain: 0, fx: { comp: 0.5 } }, drums: { amp: 'clean', kit: 'hardcore', human: 0.65 }, master: { reverb: 0.35 } },
   { id: 'djent', label: 'Djent', note: 'Boosted 5153, tight low end, gated clicky kit',
-    guitar: { amp: 'highgain', gain: 2, double: true, human: 0.35, fx: { boost: 8, comp: 0.3, lowCut: 120, mid: 1, highCut: 9500, reverb: 0.05 } },
+    guitar: { amp: 'highgain', gain: 2, double: true, human: 0.35, fx: { boost: 8, comp: 0.3, lowCut: 80, mid: 1, highCut: 9500, reverb: 0.05 } },
     bass: { amp: 'bassdrive', gain: 2, fx: { comp: 0.8 } }, drums: { amp: 'clean', kit: 'djent', human: 0.3 }, master: { reverb: 0.2 } },
   { id: 'numetal', label: 'Nu metal', note: 'Scooped high gain, huge kit and low end',
     guitar: { amp: 'highgain', gain: 0, double: true, human: 0.45, fx: { boost: 3, lowCut: 80, mid: -5, highCut: 8000, reverb: 0.08 } },
@@ -857,7 +861,8 @@ export class StudioEngine implements alphaTab.synth.IExternalMediaHandler {
       pmGain = ctx.createGain(); pmGain.gain.value = 1;
       post.connect(pmLp); pmLp.connect(pmGain); post = pmGain;
     }
-    if (kind !== 'drums' && def?.voice?.length) {
+    // the GM-era voice EQ is for the soundfont only: a sampled guitar's `play` voicing owns its post EQ
+    if (kind !== 'drums' && !play && def?.voice?.length) {
       for (const [type, f, gain, q] of def.voice) {
         const bq = ctx.createBiquadFilter(); bq.type = type; bq.frequency.value = f; bq.gain.value = gain; bq.Q.value = q;
         post.connect(bq); post = bq;

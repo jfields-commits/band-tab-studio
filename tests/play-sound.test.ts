@@ -19,11 +19,13 @@ describe('heavy presets: gain staging', () => {
       expect(p.inHp).toBeLessThanOrEqual(130);
       expect(Math.abs(p.makeupDb)).toBeLessThan(10);
       expect(Math.abs(p.trimDb)).toBeLessThan(10);
-      // tight lows after the cab: a high-pass of 90-110 Hz and a low-pass around 9 kHz, no harsh 3-5 kHz boost
-      const hp = p.post.find(([t]) => t === 'highpass')!;
-      expect(hp[1]).toBeGreaterThanOrEqual(90); expect(hp[1]).toBeLessThanOrEqual(110);
+      // tight lows after the cab without losing Drop D's low D (73 Hz): one high-pass of 65-100 Hz (80 at most on the
+      // 5153 presets), and a low-pass of 8.5-11.5 kHz so the pick attack stays; no harsh 3-5 kHz peak
+      const hps = p.post.filter(([t]) => t === 'highpass');
+      expect(hps, id).toHaveLength(1);
+      expect(hps[0][1]).toBeGreaterThanOrEqual(65); expect(hps[0][1]).toBeLessThanOrEqual((HEAVY as readonly string[]).includes(id) ? 80 : 100);
       const lp = p.post.find(([t]) => t === 'lowpass')!;
-      expect(lp[1]).toBeGreaterThanOrEqual(8500); expect(lp[1]).toBeLessThanOrEqual(10000);
+      expect(lp[1]).toBeGreaterThanOrEqual(8500); expect(lp[1]).toBeLessThanOrEqual(11500);
       for (const [t, f, g] of p.post) if (t === 'peaking' && f >= 3000 && f <= 5000 && id !== 'crunch' && id !== 'midLead') expect(g, `${id} ${f} Hz`).toBeLessThanOrEqual(0);
       expect(p.ts).toBeTruthy();
     }
@@ -202,7 +204,9 @@ describe('palm-mute gate and lift on the audio clock', () => {
     expect(gates[0][2]).toBeCloseTo(1 - PLAY_PM.lead + PLAY_PM.lead + Math.min(PLAY_PM.gateAfter, 0.2 * PLAY_PM.gateFrac), 3);
     expect(gates[1][2] - 1.25).toBeLessThan(gates[0][2] - 1);
     // the filter closes toward the dark end for each palm mute
-    expect(f.calls.filter((c) => c[0] === 'target' && c[1] < 1200)).toHaveLength(2);
+    expect(f.calls.filter((c) => c[0] === 'target' && c[1] <= PLAY_PM.endHz * 1.1)).toHaveLength(2);
+    // darker, but the crunch stays: the palm closes the tone to 1-2.5 kHz, not to a thud
+    expect(PLAY_PM.endHz).toBeGreaterThanOrEqual(1000); expect(PLAY_PM.endHz).toBeLessThanOrEqual(2500);
     // the open note puts everything back: bright, full level, no gate
     expect(f.calls.some((c) => c[0] === 'set' && c[1] === 20000 && c[2] === 2)).toBe(true);
     expect(g.calls.some((c) => c[0] === 'target' && c[1] === 1 && c[2] === 2)).toBe(true);

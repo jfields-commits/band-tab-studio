@@ -205,7 +205,7 @@ export async function renderSongHq(
         if (takes[0].length < length) { const x = new Float32Array(length); x.set(takes[0]); takes[0] = x; }
       }
       aborted(signal);
-      const stem = await renderStem({ kind: t.kind, tone: t.tone, takes, pm: t.kind === 'guitar' ? pmEventsOf(events) : undefined, bpm: snap.tempo, seconds },
+      const stem = await renderStem({ kind: t.kind, tone: t.tone, takes, sampled: src === 'samples', pm: t.kind === 'guitar' ? pmEventsOf(events) : undefined, bpm: snap.tempo, seconds },
         (f) => onProgress({ text: `${t.name}: running through the amp`, frac: doneFrac + weight * (0.3 + 0.7 * f) }), signal);
       stemL = stem.L; stemR = stem.R;
     }

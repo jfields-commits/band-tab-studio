@@ -80,7 +80,8 @@ export interface PlayPmEvent { connectedPick?: boolean; t: number; pm: boolean; 
  */
 export const PLAY_PM = {
   liftDb: 1.5,
-  startHz: 4800, endHz: 760, tau: 0.028, lead: 0.008,
+  // after the amp: darker than open notes, but the crunch (1-4 kHz) stays so a chug still has bite and thump
+  startHz: 6000, endHz: 1500, tau: 0.028, lead: 0.008,
   decayDelay: 0.02, decayTau: 0.05, gainEnd: 0.55,
   gateAfter: 0.13, gateFrac: 0.7, gateTau: 0.012, gateFloor: 0.02,
   /** false = no gate (clean guitars: the chug just fades) */
