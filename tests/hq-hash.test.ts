@@ -17,7 +17,7 @@ describe('scoreHash', () => {
     const song = exampleSong();
     const base = await scoreHash(song, 'full');
     expect(await scoreHash(song, 'nodrums')).not.toBe(base);
-    expect(await scoreHash(song, 'full', 'hq2')).not.toBe(base);
+    expect(await scoreHash(song, 'full', 'hq1')).not.toBe(base);
     const edits: ((s: SongSnap) => void)[] = [
       (s) => { s.tempo += 1; },
       (s) => { s.master[0].num = 3; },

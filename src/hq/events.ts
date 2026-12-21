@@ -2,9 +2,9 @@
 // Timing comes from the same MIDI alphaTab plays: its tick lookup walks the bars in playback order, and the MIDI tempo
 // events give the tempo map, so a render lines up with the live player.
 import * as alphaTab from '@coderline/alphatab';
-import type { NoteEvent } from './pluck';
+import type { NoteEvent } from './schedule';
 
-export type { NoteEvent } from './pluck';
+export type { NoteEvent } from './schedule';
 
 const DYN_VEL: Record<number, number> = { 0: 0.3, 1: 0.42, 2: 0.55, 3: 0.66, 4: 0.76, 5: 0.86, 6: 0.94, 7: 1 };
 

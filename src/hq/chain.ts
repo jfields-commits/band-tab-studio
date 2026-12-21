@@ -9,7 +9,7 @@ import { AMPS, DEFAULT_MASTER, DIV, pmStyleOf, noteRand } from '../studio';
 
 export const HQ_SR = 48000;
 
-/** palm-mute treatment after the cab. The string model already damps and darkens palm mutes, so this is lighter than live. */
+/** palm-mute treatment after the cab. The sampler already uses the staccato layer with a closing low-pass for palm mutes, so this is lighter than live. */
 export const HQ_PM = {
   /** Joe's rule: palm mutes about 1.5 dB louder than the other notes */
   liftDb: 1.5,

@@ -1,9 +1,10 @@
-// Worker for the heavy, pure-JS parts of an HQ render: the string model (one take per request) and the master bus.
-import { renderPluckTake, type NoteEvent, type PluckOpts } from './pluck';
+// Worker for the heavy, pure-JS parts of an HQ render: sampler takes (one per request) and the master bus.
+import { renderSampleTake, bankFromPayload, type BankPayload, type SampleTakeOpts } from './sampler';
+import type { NoteEvent } from './schedule';
 import { masterBus } from './loudness';
 
 export type WorkerRequest =
-  | { type: 'take'; id: number; events: NoteEvent[]; opts: PluckOpts }
+  | { type: 'take'; id: number; events: NoteEvent[]; bank: BankPayload; opts: SampleTakeOpts }
   | { type: 'master'; id: number; L: Float32Array; R: Float32Array; sr: number };
 export type WorkerReply =
   | { type: 'done'; id: number; pcm: Float32Array }
@@ -15,7 +16,7 @@ ctx.onmessage = (e) => {
   const m = e.data;
   try {
     if (m.type === 'take') {
-      const pcm = renderPluckTake(m.events, m.opts);
+      const pcm = renderSampleTake(m.events, bankFromPayload(m.bank), m.opts);
       ctx.postMessage({ type: 'done', id: m.id, pcm }, [pcm.buffer]);
     } else {
       const report = masterBus(m.L, m.R, m.sr);

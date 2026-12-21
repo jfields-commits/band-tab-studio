@@ -18,6 +18,8 @@ import {
 } from './model';
 import { StudioEngine, AMPS, MasterSettings, GENRES } from './studio';
 import { KITS } from './drums';
+import { unlockAudio, watchAudioContext } from './audiounlock';
+import { keypadOpen, saveKeypadOpen } from './keypadpref';
 import { currentTheme, Theme } from './themes';
 
 interface Clip {
@@ -174,9 +176,11 @@ export class Editor {
     if (location.hostname === 'localhost') (window as any).__studio = this.studio;
     this.studio.onBusy = (busy, msg) => { if (this.busyEl) { this.busyEl.textContent = busy ? (msg ?? 'Working…') : ''; this.busyEl.classList.toggle('on', busy); } };
     this.studio.onNotice = (m) => toast(m, 6000);
-    const wake = () => { if (this.studio && this.studio.ctx.state !== 'running') void this.studio.ctx.resume(); };
-    window.addEventListener('pointerdown', wake, { capture: true });
-    window.addEventListener('keydown', wake, { capture: true });
+    this.studio.onStartFailed = () => { try { if (this.api.playerState === alphaTab.synth.PlayerState.Playing) this.api.stop(); } catch { /* ignore */ } this.updateTransport(); };
+    // iOS only allows audio to start inside a tap: unlock on every kind of gesture, synchronously
+    const wake = () => { if (this.studio) void unlockAudio(this.studio.ctx).catch(() => {}); };
+    for (const ev of ['pointerdown', 'touchend', 'click', 'keydown']) window.addEventListener(ev, wake, { capture: true });
+    watchAudioContext(this.studio.ctx);
     const mixSaved = this.store.meta.get('mix');
     if (mixSaved) this.studio.setMaster(mixSaved);
     const attach = () => {
@@ -1033,10 +1037,14 @@ export class Editor {
     // taps must not take focus (that would scroll the page or open the phone keyboard)
     el.addEventListener('pointerdown', (e) => { if ((e.target as HTMLElement).closest('button')) e.preventDefault(); });
     el.addEventListener('mousedown', (e) => e.stopPropagation());
-    let open = true;
-    try { open = localStorage.getItem('bts-keypad') !== 'off'; } catch { /* ignore */ }
-    el.classList.toggle('closed', !open);
+    el.classList.toggle('closed', !keypadOpen());
     return el;
+  }
+  /** Show or hide the phone keypad (☰ menu → Fret keypad); remembered */
+  private setKeypad(v: boolean) {
+    this.keypad?.classList.toggle('closed', !v);
+    this.root?.classList.toggle('keypad-on', v);
+    saveKeypadOpen(v);
   }
   private renderKeypad() {
     const el = this.keypad;
@@ -1048,11 +1056,7 @@ export class Editor {
     this.keypadKind = kind;
     el.innerHTML = '';
     const key = (label: string, aria: string, fn: () => void, cls = '') => h('button', { class: 'kp ' + cls, 'aria-label': aria, onclick: fn }, label);
-    const setOpen = (v: boolean) => {
-      el.classList.toggle('closed', !v);
-      this.root.classList.toggle('keypad-on', v);
-      try { if (v) localStorage.removeItem('bts-keypad'); else localStorage.setItem('bts-keypad', 'off'); } catch { /* ignore */ }
-    };
+    const setOpen = (v: boolean) => this.setKeypad(v);
     const top = drums
       ? DRUM_PIECES.slice(0, 5).map((p, i) => key(p.name.replace('Hi-hat ', 'HH ').replace(' tom', ''), p.name, () => this.toggleDrum(i), 'kp-drum'))
       : ['1', '2', '3', '4', '5'].map((d) => key(d, 'Fret ' + d, () => this.typeDigit(d), 'kp-num'));
@@ -1070,7 +1074,6 @@ export class Editor {
         key('⌫', 'Delete note', () => this.action('deleteNote')),
         drums ? key('↶', 'Undo', () => this.action('undo')) : key('𝄽', 'Rest', () => this.host().toggleRest()),
         key('⌄', 'Hide keypad', () => setOpen(false), 'kp-hide')),
-      h('button', { class: 'kp-show', 'aria-label': 'Show fret keypad', onclick: () => setOpen(true) }, '⌨ Keypad'),
     );
     this.root?.classList.toggle('keypad-on', !el.classList.contains('closed'));
   }
@@ -1225,7 +1228,9 @@ export class Editor {
     if (!this.playerReady) return toast('Loading… try again in a second');
     const playing = this.api.playerState === alphaTab.synth.PlayerState.Playing;
     if (!playing) {
-      try { await this.studio?.ctx.resume(); } catch {
+      // synchronous, inside the tap, before any await (iOS silent switch + autoplay rules)
+      const unlocked = this.studio ? unlockAudio(this.studio.ctx) : Promise.resolve();
+      try { await unlocked; } catch {
         return toast('Could not start audio. Click the page and try Play again.');
       }
       if (this.studio?.ctx.state !== 'running') return toast('Could not start audio. Click the page and try Play again.');
@@ -2037,6 +2042,7 @@ export class Editor {
         sw('Metronome', 'Click on every beat', !!st?.metronome, (v) => st?.setMetronome(v)),
         sw('Count in', 'Count one bar before playing', !!st?.countIn, (v) => { if (st) { st.countIn = v; st.countInBeats = this.store.snap().master[0]?.num ?? 4; } }),
         sw('High-quality sound', 'Renders at 48 kHz and records distorted guitars as four takes, like a studio mix. Takes longer to prepare and uses more processing.', !!st?.hq, (v) => this.setHq(v)),
+        ...(window.matchMedia('(max-width: 640px)').matches ? [sw('Fret keypad', 'Number keys at the bottom of the screen', !this.keypad.classList.contains('closed'), (v) => this.setKeypad(v))] : []),
         h('div', { class: 'corner-group' }, 'Theory'),
         sw('Theory mode', 'Adds roman numerals (i, IV, V…) so everyone sees the harmony of the whole song', this.theoryMode, (v) => { this.theoryMode = v; this.saveFlag('bts-theory', v); this.drawOverlay(); if (this.drawerTab === 'theory') this.renderTheory(); }),
         item('🎼 Chords & key…', () => this.openDrawer('theory'), 'Key, the chord at the cursor, ideas, and votes'),

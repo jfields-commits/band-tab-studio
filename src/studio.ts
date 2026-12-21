@@ -274,7 +274,16 @@ export class StudioEngine implements alphaTab.synth.IExternalMediaHandler {
     if (this.clock && this.playing) this.startClock(Math.max(0, ms / 1000));
     this.output?.updatePosition(ms);
   }
-  play() { void this.start(); }
+  /** set by the editor: stop the transport when audio could not start, so the cursor never runs in silence */
+  onStartFailed: () => void = () => {};
+  play() {
+    this.start().catch((e) => {
+      this.errors.push('start: ' + (e?.message || e));
+      this.playing = false; this.stopClock();
+      this.onNotice('Could not start the sound on this device: ' + (e?.message || e) + '. Try reloading the page.');
+      this.onStartFailed();
+    });
+  }
   pause() {
     if (this.clock) { const p = this.stopClock(); for (const el of this.elements()) el.currentTime = p; }
     this.playing = false;
@@ -297,6 +306,11 @@ export class StudioEngine implements alphaTab.synth.IExternalMediaHandler {
   }
   private async startNow() {
     if (this.ctx.state !== 'running') await this.ctx.resume();
+    if ((this.ctx.state as string) !== 'running') {
+      this.onNotice('Your browser blocked sound. Tap Play again.');
+      this.onStartFailed();
+      return;
+    }
     if (this.pending.length) { await this.buildPending(); for (const el of this.elements()) el.currentTime = this.pendingPos; }
     if (this.metroPending) this.buildMetro();
     if (this.metro && !this.metro.buf) this.metro.buf = await this.decodeUrl(this.metro.url);

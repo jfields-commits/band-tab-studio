@@ -1,10 +1,12 @@
 // Orchestration of an HQ render: song snapshot -> per-track stems -> mix -> master -> stereo PCM at 48 kHz.
 //
-// Sources per track (the "hybrid" of the plan):
-//   distorted guitar          string model (pluck.ts, in a Worker)           -> NAM amp + cab IR
-//   clean guitar, bass        Karoryfer samples (sampler.ts)                  -> NAM amp (+ cab IR for bass)
+// Sources per track:
+//   distorted guitar          real DI recordings, "black" guitar (sampler.ts, in a Worker)  -> NAM amp + cab IR
+//   clean guitar              real DI recordings, "green" guitar (sampler.ts)               -> NAM amp + cab IR
+//   bass                      real DI recordings, "darkblack" bass (sampler.ts)             -> NAM amp + cab IR
 //   drums                     the existing drum engine (drums.ts)
 //   acoustic                  the GM soundfont through alphaTab (fallback)
+// (The Karplus-Strong string model that played distorted guitar before engine hq2 is gone.)
 // Tracks are rendered one after the other and added into one stereo accumulator, to keep memory down (a 4-minute song:
 // mix 92 MB + one stem 92 MB + the takes).
 import * as alphaTab from '@coderline/alphatab';
@@ -14,29 +16,31 @@ import { renderDrums } from '../drums';
 import { exclusive } from '../renderlock';
 import { renderStem, HQ_SR, type PmEvent } from './chain';
 import { trackEvents, type NoteEvent } from './events';
-import { renderPluckTake, type PluckOpts } from './pluck';
-import { loadSampleSet, renderSampleTake, SAMPLES_MIKED } from './sampler';
+import { loadBank, browserIO, bankPayload, renderSampleTake, setFor, type SampleBank, type SampleSetId, type SampleTakeOpts } from './sampler';
 import { masterBus, type MasterReport } from './loudness';
 import { presetById, dbToGain } from './presets';
 import type { WorkerReply, WorkerRequest } from './synth.worker';
 
-export type HqSource = 'ks' | 'samples' | 'sf';
+export type HqSource = 'samples' | 'sf';
 export const HQ_SRC_KEY = 'bts-hq-src';
-/** A/B switch for listening tests: localStorage['bts-hq-src'] = 'auto' | 'ks' | 'samples' | 'sf' */
+/** A/B switch for listening tests: localStorage['bts-hq-src'] = 'auto' | 'samples' | 'sf' ('ks' from older builds counts as samples) */
 export function sourceOverride(): 'auto' | HqSource {
-  try { const v = localStorage.getItem(HQ_SRC_KEY); if (v === 'ks' || v === 'samples' || v === 'sf') return v; } catch { /* ignore */ }
+  try { const v = localStorage.getItem(HQ_SRC_KEY); if (v === 'sf') return 'sf'; if (v === 'samples' || v === 'ks') return 'samples'; } catch { /* ignore */ }
   return 'auto';
 }
 
 /** Which source plays a track */
 export function sourceFor(kind: TrackSnap['kind'], amp: TrackSnap['tone']['amp'], force: 'auto' | HqSource = 'auto'): HqSource {
-  if (kind === 'drums') return 'ks'; // unused: drums have their own engine
+  if (kind === 'drums') return 'samples'; // unused: drums have their own engine
   if (force === 'sf') return 'sf';
   if (force === 'samples') return 'samples';
-  if (force === 'ks') return 'ks';
-  if (amp === 'acoustic') return 'sf';
-  if (kind === 'bass') return 'samples';
-  return amp === 'clean' || amp === 'jcclean' ? 'samples' : 'ks';
+  return amp === 'acoustic' ? 'sf' : 'samples';
+}
+
+/** Listening/diagnostic hook: localStorage['bts-hq-debug'] = '{"only":["guitar"],"seconds":6,"log":true}' renders just those kinds of track and the first N seconds */
+export function debugOptions(): { only?: TrackSnap['kind'][]; seconds?: number; log?: boolean } {
+  try { const v = JSON.parse(localStorage.getItem('bts-hq-debug') || 'null'); if (v && typeof v === 'object') return v; } catch { /* ignore */ }
+  return {};
 }
 
 export interface HqProgress { text: string; frac: number }
@@ -68,16 +72,16 @@ function runWorker<T extends WorkerReply>(msg: WorkerRequest, transfer: Transfer
   });
 }
 
-/** One take of the string model, off the main thread when workers are available */
-async function stringTake(events: NoteEvent[], opts: PluckOpts): Promise<Float32Array> {
-  if (typeof Worker === 'undefined') { await tick(); return renderPluckTake(events, opts); }
+/** One take from samples, off the main thread when workers are available (the loaded PCM is copied to the worker) */
+async function sampleTake(events: NoteEvent[], bank: SampleBank, opts: SampleTakeOpts): Promise<Float32Array> {
+  if (typeof Worker === 'undefined') { await tick(); return renderSampleTake(events, bank, opts); }
   try {
-    const r = await runWorker({ type: 'take', id: 1, events, opts }, [], (x) => (x.type === 'done' ? x : null));
+    const r = await runWorker({ type: 'take', id: 1, events, bank: bankPayload(bank), opts }, [], (x) => (x.type === 'done' ? x : null));
     return r.pcm;
   } catch (e) {
     console.warn('HQ worker failed, rendering on the page instead', e);
     await tick();
-    return renderPluckTake(events, opts);
+    return renderSampleTake(events, bank, opts);
   }
 }
 
@@ -167,9 +171,10 @@ export async function renderSongHq(
   const force = sourceOverride();
   const sources: HqRender['sources'] = {};
 
-  const included = snap.tracks.map((t, ti) => ({ t, ti, gainDb: preset.gain[t.kind] })).filter((x) => x.gainDb !== null) as { t: TrackSnap; ti: number; gainDb: number }[];
+  const dbg = debugOptions();
+  const included = snap.tracks.map((t, ti) => ({ t, ti, gainDb: dbg.only && !dbg.only.includes(t.kind) ? null : preset.gain[t.kind] })).filter((x) => x.gainDb !== null) as { t: TrackSnap; ti: number; gainDb: number }[];
   if (!included.length) throw new Error('Nothing to render: this preset leaves out every track.');
-  snap.tracks.forEach((t) => { sources[t.id] = preset.gain[t.kind] === null ? 'muted' : t.kind === 'drums' ? 'drums' : sourceFor(t.kind, t.tone.amp, force); });
+  snap.tracks.forEach((t) => { sources[t.id] = !included.some((x) => x.t === t) ? 'muted' : t.kind === 'drums' ? 'drums' : sourceFor(t.kind, t.tone.amp, force); });
 
   // 1. everything that reads the live score happens first: the notes of each track and the drum audio
   onProgress({ text: 'Reading the notes…', frac: 0 });
@@ -191,6 +196,7 @@ export async function renderSongHq(
     drums.set(ti, buf);
     songSeconds = Math.max(songSeconds, buf.duration - 2.5);
   }
+  if (dbg.seconds) songSeconds = Math.min(songSeconds, dbg.seconds);
   songSeconds = Math.max(songSeconds, 0.5);
   const seconds = songSeconds + TAIL_SECONDS;
   const length = Math.ceil(seconds * HQ_SR);
@@ -217,24 +223,30 @@ export async function renderSongHq(
       const src = sources[t.id] as HqSource;
       const double = isDoubleTracked(t);
       const nTakes = double ? 2 : 1;
-      const base = { sr: HQ_SR, tuning: t.tuning, kind: (t.kind === 'bass' ? 'bass' : 'guitar') as 'bass' | 'guitar', length };
-      stepText(src === 'ks' ? 'playing the string model' : src === 'samples' ? 'playing the samples' : 'playing the soundfont');
+      const base = { sr: HQ_SR, tuning: t.tuning, length };
+      stepText(src === 'samples' ? 'loading the recordings' : 'playing the soundfont');
       let takes: Float32Array[];
-      if (src === 'ks') {
-        takes = await Promise.all(Array.from({ length: nTakes }, (_, k) => stringTake(events, { ...base, seed: (ti + 1) * 1013 + k * 7919, loose: double ? LOOSE.double[k] : LOOSE.single })));
-      } else if (src === 'samples') {
-        const ctx = new OfflineAudioContext(1, 1, HQ_SR);
-        const set = await loadSampleSet(t.kind === 'bass' ? 'bass' : 'guitar', ctx);
+      if (src === 'samples') {
+        const set: SampleSetId = setFor(t.kind === 'bass' ? 'bass' : 'guitar', t.tone.amp);
+        const bank = await loadBank(set, events, browserIO(new OfflineAudioContext(1, 1, HQ_SR)));
+        stepText('playing the recordings');
         takes = [];
-        for (let k = 0; k < nTakes; k++) { aborted(signal); await tick(); takes.push(renderSampleTake(events, set, { ...base, kind: base.kind, seed: (ti + 1) * 1013 + k * 7919, loose: double ? LOOSE.double[k] : LOOSE.single })); }
+        for (let k = 0; k < nTakes; k++) {
+          aborted(signal);
+          takes.push(await sampleTake(events, bank, { ...base, takeIndex: k, seed: (ti + 1) * 1013 + k * 7919, loose: double ? LOOSE.double[k] : LOOSE.single }));
+        }
       } else {
         takes = [await soundfontTrack(api, score, ti)];
         if (takes[0].length < length) { const x = new Float32Array(length); x.set(takes[0]); takes[0] = x; }
       }
       aborted(signal);
-      const stem = await renderStem({ kind: t.kind, tone: t.tone, takes, bypassCab: src === 'samples' && SAMPLES_MIKED[t.kind === 'bass' ? 'bass' : 'guitar'], pm: t.kind === 'guitar' ? pmEventsOf(events) : undefined, bpm: snap.tempo, seconds },
+      const stem = await renderStem({ kind: t.kind, tone: t.tone, takes, pm: t.kind === 'guitar' ? pmEventsOf(events) : undefined, bpm: snap.tempo, seconds },
         (f) => onProgress({ text: `${t.name}: running through the amp`, frac: doneFrac + weight * (0.3 + 0.7 * f) }), signal);
       stemL = stem.L; stemR = stem.R;
+    }
+    if (debugOptions().log) {
+      let e = 0; for (let i = 0; i < stemL.length; i += 4) e += stemL[i] * stemL[i] + stemR[i] * stemR[i];
+      console.info(`[hq] stem ${t.name} (${t.kind}): ${(10 * Math.log10(e / (stemL.length / 4) / 2 + 1e-12)).toFixed(1)} dB RMS, preset gain ${gainDb} dB`);
     }
     const n = Math.min(length, stemL.length);
     for (let i = 0; i < n; i++) { mixL[i] += stemL[i] * gain; mixR[i] += stemR[i] * gain; }

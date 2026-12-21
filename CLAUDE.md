@@ -29,6 +29,9 @@ Code: https://github.com/jfields-commits/band-tab-studio (branch `main`).
 - Themes: the original Y2K pack stays. "Desktop 2001" (id `luna`, `src/desktop.ts`) is an experimental full-desktop theme:
   taskbar, Start menu, title-bar windows, Picky the helper. It only adds UI while the theme is on and must fully clean up when switched off.
 - Bar numbers on every bar. Phone layout only applies under 640 px; the desktop layout stays as is.
+- Phone fret keypad is hidden by default (Joe found it in the way); it's a "Fret keypad" switch in the ☰ menu, phones only. No floating keypad button. Bottom controls sit above Netlify's free-plan "Powered by Netlify" badge (don't hide the badge).
+- iPhone audio must play with the silent switch on (`src/audiounlock.ts`: audioSession "playback" + unlock inside the tap). The cursor must not run when audio failed to start.
+- HQ renders (`src/hq/`) use real recorded CC0 Karoryfer DI samples (Black and Green Guitars, Black and Blue Basses) through the NAM chain, never synthetic plucks; Joe wants Songsterr-like realism. Samples are built by `scripts/prepare-hq-samples.mjs`. Bump `HQ_ENGINE` in `src/hq/hash.ts` when the render sound changes.
 - Deleting a song moves it to the Trash; only "Delete forever" on a trashed song erases it.
 - Presence must be reliable: a goodbye can't be undone by a late heartbeat (seq), away after 60 s idle (`netlify/lib/presence.ts`).
 - Never fetch from songsterr.com (their policy forbids automated access). Import works from Guitar Pro files.

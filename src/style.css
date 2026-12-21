@@ -493,9 +493,10 @@ html[data-theme] body { transition: background .3s; }
 .track-actions { display: flex; gap: 8px; margin: 4px 0 2px; }
 .tone-head { margin-top: 10px; }
 @media (max-width: 640px) {
-  .corner-menu { right: 10px; bottom: 70px; }
-  .main:has(.corner-menu) .repeat-apply { left: 10px; right: 64px; bottom: 70px; }
-  .update-bar { bottom: 124px; }
+  /* clear of Netlify's "Powered by Netlify" badge (~64 px) on phones */
+  .corner-menu { right: 10px; bottom: calc(72px + env(safe-area-inset-bottom)); }
+  .main:has(.corner-menu) .repeat-apply { left: 10px; right: 64px; bottom: calc(72px + env(safe-area-inset-bottom)); }
+  .update-bar { bottom: calc(126px + env(safe-area-inset-bottom)); }
 }
 
 /* ===== new version available ===== */
@@ -720,7 +721,7 @@ body:has(.editor) .xp-icons, body:has(.xp-login) .xp-icons { display: none; }
   .xp-picky .xp-balloon { position: fixed; left: 8px; right: 8px; bottom: 40px; width: auto; margin: 0; }
   .xp-picky .xp-balloon::after { left: 112px; }
   .xp-picky .xp-balloon::before { left: 113px; }
-  [data-theme=luna] .corner-menu { bottom: 74px; right: 10px; }
+  [data-theme=luna] .corner-menu { bottom: calc(76px + env(safe-area-inset-bottom)); right: 10px; }
   [data-theme=luna] .side { padding: 4px 6px; }
   [data-theme=luna] .side .track { padding: 4px 6px; }
   [data-theme=luna] #toasts { bottom: 96px; left: 10px; right: 10px; }
@@ -752,10 +753,7 @@ a.song-info:focus-visible { border-radius: 6px; }
   .keypad button.kp-num { font-weight: 700; font-size: 20px !important; }
   .keypad button.kp-drum { font-size: 12px !important; white-space: normal; line-height: 1.1; }
   .keypad button.kp-play { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
-  .keypad .kp-show { display: none; }
-  .keypad.closed { left: 10px; right: auto; bottom: 12px; padding: 0; background: none; border: 0; box-shadow: none; }
-  .keypad.closed .kp-row { display: none; }
-  .keypad.closed .kp-show { display: block; padding: 8px 12px; font-size: 14px; border-radius: 20px; box-shadow: 0 6px 18px #0007; }
+  .keypad.closed { display: none; } /* hidden by default; turn on in the ☰ menu */
   /* keep the tab, the ☰ menu, the "apply to bars" bar and messages above the open keypad */
   .editor.keypad-on .at-wrap { padding-bottom: 230px; }
   .editor.keypad-on .corner-menu { bottom: 182px; }
@@ -764,7 +762,6 @@ a.song-info:focus-visible { border-radius: 6px; }
   body:has(.editor.keypad-on) .update-bar { bottom: 236px; }
   body:has(.editor.keypad-on) .export-bar { bottom: 186px; }
   [data-theme=luna] .keypad { bottom: 30px; z-index: 10005; }
-  [data-theme=luna] .keypad.closed { bottom: 42px; }
   [data-theme=luna] .editor.keypad-on .corner-menu { bottom: 212px; }
   [data-theme=luna] body:has(.editor.keypad-on) #toasts { bottom: 216px; }
   [data-theme=luna] body:has(.editor.keypad-on) .xp-picky .xp-balloon { bottom: 212px; }

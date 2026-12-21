@@ -1,28 +1,29 @@
 Band Tab Studio: "Render HQ audio" sample credits
 ==================================================
 
-Clean guitar and bass samples (public/hq/samples/guitar, public/hq/samples/bass)
-  Recordings: "guitar el" and "bass" from the Karoryfer Samples collection
-              (https://www.karoryfer.com/karoryfer-samples)
-  Collected and edited (trimmed, normalised) by Nicholaus Brosowsky in
-              https://github.com/nbrosowsky/tonejs-instruments  (samples/guitar-electric, samples/bass-electric)
-  Source info: sample-source-info.txt in that repository lists "guitar el - Karoryfer" and "bass - Karoryfer".
+Guitar recordings (public/hq/samples/guitar-dist, public/hq/samples/guitar-clean)
+  "Black and Green Guitars" by Karoryfer Lecolds, recorded and photographed by Brian Wood (2022)
+  https://github.com/sfzinstruments/karoryfer.black-and-green-guitars
+  Licence: CC0 1.0 (public domain dedication, "royalty-free for all commercial and non-commercial use").
+  No credit is required; it is given here and in the HQ dialog anyway.
+  - guitar-dist  = the black Hofner Club: sustained notes (p / mf / f), staccato and release noise. Used for crunch,
+                   high-gain and every other non-clean tone. Chosen for its fuller low end (96% of the energy of its
+                   low E below 300 Hz against 80% for the Gretsch, about +4.5 dB level).
+  - guitar-clean = the green Gretsch Anniversary: sustained notes (p / mf / f), staccato, release noise and hammer-ons.
+                   Used for the clean amps.
 
-  Licence of the samples: Creative Commons Attribution 3.0 (CC BY 3.0)
-              https://creativecommons.org/licenses/by/3.0/
-              You may share and adapt them, including commercially, if you give credit (this file and the
-              credit line in the HQ dialog do that).
-  Licence of the repository code: MIT, (c) 2018 Nicholaus P. Brosowsky (the code is not used here, only the files).
+Bass recordings (public/hq/samples/bass)
+  "Black and Blue Basses" by Karoryfer Lecolds (the "darkblack" bass)
+  https://github.com/sfzinstruments/karoryfer.black-and-blue-basses
+  Licence: CC0 1.0.
+  Sustained notes (p / mf / f), staccato and release noise.
 
-  What we use: 17 guitar notes (C#2 to C6, every minor third) and 15 bass notes (E1 to A#4, every minor third),
-  mp3, 6.1 MB in total. Downloaded once by scripts/fetch-hq-samples.mjs and committed; the app never fetches them
-  from GitHub. A note is pitch-shifted by at most 1.5 semitones inside the sampled range.
-
-  Checked on the files: above 4 kHz the guitar samples are 40-50 dB below their low mids, so they were recorded
-  through a mic'd amp. They are therefore played without the cab impulse response (SAMPLES_MIKED in src/hq/sampler.ts).
-
-Distorted guitar
-  No samples: a physical model (extended Karplus-Strong string) written for this app in src/hq/pluck.ts.
+How they were made
+  scripts/prepare-hq-samples.mjs picks a key every 3 semitones (guitars E2 to C#7, bass B1 to D5), two round robins per
+  layer, cuts the silence before the pick, caps and fades the tails, matches the level of each key (the recorded
+  p / mf / f differences stay), converts to mono 48 kHz and encodes MP3 64 kbps with a manifest.json per set.
+  The measured tuning of every key is stored in the manifest and corrected when playing. About 9 MB in total.
+  The earlier samples (via tonejs-instruments) and the Karplus-Strong string model are gone.
 
 Drums
   The existing drum engine and kit (public/kits/gu-std.sf3, see public/kits/GeneralUser-LICENSE.txt).

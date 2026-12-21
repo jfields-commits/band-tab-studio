@@ -7,7 +7,7 @@ import { HQ_PRESETS, presetLabel } from './presets';
 import { HQ_ENGINE, scoreHash } from './hash';
 import { listRenders, uploadRender, fetchRender, deleteRender, pruneCached, type RenderMeta } from './api';
 
-export const HQ_CREDIT = 'Guitar & bass samples: Karoryfer via tonejs-instruments (CC BY 3.0)';
+export const HQ_CREDIT = 'Guitar & bass recordings: Karoryfer Lecolds, Black & Green Guitars and Black & Blue Basses (CC0)';
 
 export const ago = (ts: number) => {
   const s = Math.max(0, (Date.now() - ts) / 1000);

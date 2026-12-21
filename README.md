@@ -54,4 +54,4 @@ Use the [GitHub issue forms](https://github.com/jfields-commits/band-tab-studio/
 
 ## HQ audio render
 
-The song menu and each library row have a 🎧 HQ render option. It renders the tab offline in studio quality, uploads an MP3 so any bandmate can listen, and keeps the last 3 renders per song. Details are in `ARCHITECTURE.md`. Sample credits: `public/hq/samples/CREDITS.txt`.
+The song menu and each library row have a 🎧 HQ render option. It renders the tab offline in studio quality, uploads an MP3 so any bandmate can listen, and keeps the last 3 renders per song. Details are in `ARCHITECTURE.md`. Guitar and bass are real recorded DI samples (CC0, Karoryfer); credits: `public/hq/samples/CREDITS.txt`. To rebuild the sample sets: `node scripts/prepare-hq-samples.mjs --guitars <clone of karoryfer.black-and-green-guitars> --basses <clone of karoryfer.black-and-blue-basses>` (see the header of that script; never clone the big repos fully).
