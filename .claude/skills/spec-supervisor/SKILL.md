@@ -9,9 +9,9 @@ Stay in the parent session. Own scope, decisions, acceptance and communication. 
 
 ## Dispatch
 
-For "preview" or "dry run", return phase, tier, reason, allowed files and checks only. Otherwise read CLAUDE.md and applicable repo instructions, locate the active feature and inspect status. Honor the requested endpoint. Default to zero workers, including for multi-file work. Complete checks, specifications, plans, routine implementation and review inline. Batch related reads and checks. Use evidence already in context. Phase tiers describe difficulty, never a command to spawn.
+For "preview" or "dry run", return phase, tier, reason, allowed files and checks only. Otherwise read CLAUDE.md and applicable repo instructions, locate the active feature and inspect status. Honor the requested endpoint. For implement, checks and converge, follow the "Supervisor and subagents" section of CLAUDE.md: route routine edits to the `quick-edit` or `feature-dev` subagents and checks to `checker` when that saves usage. Keep specifications, plans, clarifications and review in the parent. Batch related reads and checks. Use evidence already in context. Phase tiers describe difficulty, never a command to spawn.
 
-Delegate only on explicit request or when a specific blocker needs stronger reasoning after one failed local attempt, or an isolated investigation would keep substantially more context out of the parent than a fresh worker consumes. If unsure, stay inline. Before spawning state the blocker or expected context avoided. Cap at one worker per request unless explicitly authorized. No nested delegation, fan-out or duplicate reviews.
+Otherwise delegate when a specific blocker needs stronger reasoning after one failed local attempt, or an isolated investigation would keep substantially more context out of the parent than a fresh worker consumes. Before spawning state the blocker or expected context avoided. Cap at one worker per request unless explicitly authorized. No nested delegation, fan-out or duplicate reviews.
 
 | Tier | Codex model and effort | Claude Code alias | Selection rule |
 |---|---|---|---|
