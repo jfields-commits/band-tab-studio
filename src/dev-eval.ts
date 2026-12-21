@@ -7,6 +7,9 @@ import { GUITAB_MODELS } from './guitab/models';
 import { TUNING_CHOICES, choiceFor, formatCustom, parseCustom } from './guitab/tuning';
 import { bestOffset, evaluate, fingerEstimates, refNotes, type EvalNote, type Kind, type PRF } from './guitab/eval';
 
+// ?bench: the headless transcription benchmark (scripts/bench/run.mts) drives this page instead of the manual UI
+if (new URLSearchParams(location.search).has('bench')) void import('../scripts/bench/page');
+
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const app = $('app');
 app.innerHTML = `

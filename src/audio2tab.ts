@@ -40,11 +40,11 @@ async function decodeTo22k(file: Blob): Promise<{ mono: Float32Array; original: 
 }
 
 /** Basic Pitch note activations per frame (88 notes, 256-sample hops at 22,050 Hz) */
-async function detectFrames(mono: Float32Array, onProgress: (p: number) => void): Promise<number[][]> {
+async function detectFrames(mono: Float32Array, onProgress: (p: number) => void): Promise<{ frames: number[][]; onsets: number[][] }> {
   const { model } = await loadBasicPitch();
-  const frames: number[][] = [];
-  await model.evaluateModel(mono, (f: number[][]) => { frames.push(...f); }, onProgress);
-  return frames;
+  const frames: number[][] = [], onsets: number[][] = [];
+  await model.evaluateModel(mono, (f: number[][], o: number[][]) => { frames.push(...f); onsets.push(...o); }, onProgress);
+  return { frames, onsets };
 }
 
 async function detect(mono: Float32Array, onProgress: (p: number) => void, sensitivity: number): Promise<DetNote[]> {
@@ -783,8 +783,8 @@ function playNotes(notes: DetNote[], onEnd: () => void) {
  */
 export async function legacyTranscribe(file: Blob, tuning: number[], capo: number, opts: { fixedBpm?: number } = {}): Promise<{ events: { start: number; end: number; notes: { s: number; f: number }[] }[]; bpm: number; origin: number }> {
   const { mono } = await decodeTo22k(file);
-  const frames = await detectFrames(mono, () => {});
-  const r = transcribeRiff3(mono, frames, tuning, capo, { fixedBpm: opts.fixedBpm });
+  const { frames, onsets } = await detectFrames(mono, () => {});
+  const r = transcribeRiff3(mono, frames, tuning, capo, { fixedBpm: opts.fixedBpm, onsets });
   return { events: r.events.map((e) => ({ start: e.start, end: e.end, notes: e.notes.map((n) => ({ s: n.s, f: n.f })) })), bpm: r.bpm, origin: r.origin };
 }
 
@@ -796,6 +796,7 @@ export function buildAudioPanel(host: Host): HTMLElement {
   let bars: BeatData[][] = [];
   let riffEvents: V2Event[] | null = null;
   let riffFrames: number[][] | null = null;
+  let riffOnsets: number[][] | null = null;
   let riffGridBpm = 0; // precise tempo the notes are placed with (the box shows it rounded)
   const audio = h('audio', { controls: true, class: 'hidden' });
   // shared by both engines: the tuning of the recording (Legacy uses it in place of the track's tuning)
@@ -840,7 +841,7 @@ export function buildAudioPanel(host: Host): HTMLElement {
     audio.src = URL.createObjectURL(f);
     audio.classList.remove('hidden');
     status.textContent = `Loaded ${name}`;
-    detected = []; bars = []; riffEvents = null; riffFrames = null;
+    detected = []; bars = []; riffEvents = null; riffFrames = null; riffOnsets = null;
     previewBox.classList.add('hidden'); actions.classList.add('hidden');
     guitab.reset();
   };
@@ -888,7 +889,7 @@ export function buildAudioPanel(host: Host): HTMLElement {
   const runRiff3 = (fixedBpm?: number) => {
     if (!lastMono || !riffFrames) return;
     const tr = legacyTr();
-    const r = transcribeRiff3(lastMono, riffFrames, tr.tuning, tr.capo, { fixedBpm });
+    const r = transcribeRiff3(lastMono, riffFrames, tr.tuning, tr.capo, { fixedBpm, onsets: riffOnsets ?? undefined });
     riffEvents = r.events; origin = r.origin; riffGridBpm = r.bpm; bpm.value = String(Math.round(r.bpm));
     detected = r.events.flatMap((e) => e.notes.map((n) => ({ start: e.start, dur: Math.max(0.05, e.end - e.start), pitch: tr.tuning[n.s - 1] + tr.capo + n.f, amp: 0.8 })));
     const barSec = (60 / r.bpm) * 4;
@@ -922,13 +923,14 @@ export function buildAudioPanel(host: Host): HTMLElement {
       if (tr.kind === 'drums') { status.textContent = 'Pick a guitar or bass track first. Audio to tab is for pitched instruments.'; return; }
       if (mode.value === 'riff') {
         status.textContent = 'Listening with the AI model… (first run downloads it, ~1 MB; about a minute per minute of audio)';
-        riffFrames = await detectFrames(pcm, (p) => { fill.style.width = Math.round(p * 90) + '%'; });
+        const det = await detectFrames(pcm, (p) => { fill.style.width = Math.round(p * 90) + '%'; });
+        riffFrames = det.frames; riffOnsets = det.onsets;
         status.textContent = 'Finding the tuning, pick attacks, tempo and chord shapes…';
         await new Promise((r) => setTimeout(r, 30));
         let tuneNote = '';
         const t0 = host.track();
         if (autoTune.checked && !picker.explicit() && t0.kind === 'guitar' && t0.tuning.length === 6 && host.setTuning) {
-          const low = lowestRiffNote(pcm, riffFrames, autoTempo.checked ? undefined : +bpm.value);
+          const low = lowestRiffNote(pcm, riffFrames, autoTempo.checked ? undefined : +bpm.value, riffOnsets ?? undefined);
           const sug = low != null ? suggestTuning(low - t0.capo, t0.tuning) : null;
           if (sug) { host.setTuning(sug.strings); tuneNote = `The riff goes down to ${noteName(low!)}, so I switched "${t0.name}" to ${sug.name}. `; }
         }
