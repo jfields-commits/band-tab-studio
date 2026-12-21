@@ -4,7 +4,8 @@
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { randomUUID } from 'node:crypto';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { BlobsServer } from '@netlify/blobs/server';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -13,13 +14,14 @@ process.env.SESSION_SECRET = 'local-dev-secret-0123456789abcdefghij';
 process.env.PICKY_FAKE = process.env.PICKY_FAKE ?? '1'; // canned Picky answers locally (no AI key here)
 const PORT = Number(process.env.PORT || 8888);
 const BLOBS_PORT = Number(process.env.BLOBS_PORT || 8971);
-const blobs = new BlobsServer({ directory: path.join(ROOT, '.local-blobs'), port: BLOBS_PORT, token: 'tok' });
+const token = randomUUID();
+const blobs = new BlobsServer({ directory: process.env.TABULOUS_DATA || path.join(ROOT, '.local-blobs'), port: BLOBS_PORT, token });
 await blobs.start();
-process.env.NETLIFY_BLOBS_CONTEXT = Buffer.from(JSON.stringify({ siteID: 'site1', token: 'tok', edgeURL: `http://localhost:${BLOBS_PORT}`, uncachedEdgeURL: `http://localhost:${BLOBS_PORT}` })).toString('base64');
+process.env.NETLIFY_BLOBS_CONTEXT = Buffer.from(JSON.stringify({ siteID: 'site1', token, edgeURL: `http://localhost:${BLOBS_PORT}`, uncachedEdgeURL: `http://localhost:${BLOBS_PORT}` })).toString('base64');
 
 const fns: { paths: string[]; handler: (r: Request) => Promise<Response> }[] = [];
 for (const f of fs.readdirSync(path.join(ROOT, 'netlify/functions')).filter((x) => x.endsWith('.mts')).map((x) => x.replace(/\.mts$/, ''))) {
-  const m = await import(`${ROOT}/netlify/functions/${f}.mts`);
+  const m = await import(pathToFileURL(path.join(ROOT, "netlify/functions", f + ".mts")).href);
   const p = m.config.path; fns.push({ paths: Array.isArray(p) ? p : [p], handler: m.default });
 }
 const types: Record<string, string> = { '.js': 'text/javascript', '.css': 'text/css', '.html': 'text/html', '.json': 'application/json', '.sf2': 'application/octet-stream', '.woff2': 'font/woff2', '.woff': 'font/woff', '.otf': 'font/otf', '.bin': 'application/octet-stream', '.svg': 'image/svg+xml', '.wasm': 'application/wasm', '.mjs': 'text/javascript', '.mp3': 'audio/mpeg', '.onnx': 'application/octet-stream' };
@@ -44,4 +46,8 @@ http.createServer(async (req, res) => {
   if (!file.startsWith(path.join(ROOT, 'dist')) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) file = path.join(ROOT, 'dist/index.html');
   res.writeHead(200, { 'content-type': types[path.extname(file)] ?? 'application/octet-stream' });
   fs.createReadStream(file).pipe(res);
-}).listen(PORT, () => console.log('listening ' + PORT));
+}).listen(PORT, '127.0.0.1', () => {
+  console.log('Local preview listening on ' + PORT);
+  process.send?.('ready');
+});
+if (process.connected) process.on('disconnect', () => process.exit());

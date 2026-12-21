@@ -49,10 +49,9 @@ Code: https://github.com/jfields-commits/band-tab-studio (branch `main`).
 - Test changes in a real browser (Playwright with Chrome works) before deploying.
 
 ## Deploying
-- Use the Netlify connector's deploy-site operation for the site id above, then run the command it returns
-  from the repo root (delete `dist/` first). Each production deploy costs about 15 Netlify credits:
-  batch changes into one deploy per run.
-- After deploying, commit and push to `main` on GitHub.
+- Check GitHub main for other contributors' changes before starting and pushing. Preserve their work.
+- Test and push completed changes to main with [skip netlify] unless Joe requests a different branch or local-only work.
+- The Windows preview follows main. Only publish to Netlify when Joe explicitly requests a live deployment.
 - Bump the audio cache key in `src/studio.ts` (`RENDER_CACHE_VERSION`, now `v16`) whenever a change alters how tracks render.
 
 ## Bug reports and ideas from the band

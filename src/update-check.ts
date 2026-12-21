@@ -19,7 +19,7 @@ function showBanner() {
   bar.className = 'update-bar';
   bar.setAttribute('role', 'status');
   const msg = document.createElement('span');
-  msg.textContent = 'A new version of Tabulous is live.';
+  msg.textContent = 'A new update is available';
   const reload = document.createElement('button');
   reload.className = 'primary';
   reload.textContent = 'Reload';
@@ -27,7 +27,7 @@ function showBanner() {
   const later = document.createElement('button');
   later.className = 'ghost';
   later.textContent = 'Later';
-  later.title = 'Your edits are already saved. Reload whenever you like.';
+  later.title = 'Remind me in 15 minutes.';
   later.addEventListener('click', () => { bar.remove(); shown = false; snoozeUntil = Date.now() + 15 * 60 * 1000; });
   bar.append(msg, reload, later);
   document.body.append(bar);
@@ -42,7 +42,9 @@ async function check() {
 
 export function startUpdateCheck() {
   if (location.hostname === 'localhost' && !location.search.includes('updatecheck')) return;
-  setInterval(check, EVERY_MS);
+  const preview = location.hostname === '127.0.0.1' && location.port === '18888';
+  if (preview) document.title = 'Tabulous Preview';
+  setInterval(check, preview ? 5000 : EVERY_MS);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) void check(); });
   (globalThis as any).__checkForUpdate = check;
 }
