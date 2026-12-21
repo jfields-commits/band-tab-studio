@@ -26,14 +26,21 @@ export function tempoMap(mf: alphaTab.midi.MidiFile): (tick: number) => number {
   };
 }
 
-/** Events of one track, in playback order. `seconds` is the time of the last note's end. */
-export function trackEvents(score: alphaTab.model.Score, settings: alphaTab.Settings, ti: number): { events: NoteEvent[]; seconds: number } {
-  const track = score.tracks[ti];
-  const staff = track.staves[0];
-  const nStrings = staff.tuning.length || 6;
+/** The song's MIDI, generated once and shared by everything that reads the notes (each generation walks the whole score) */
+export interface SongMidi { mf: alphaTab.midi.MidiFile; gen: alphaTab.midi.MidiFileGenerator }
+export function generateMidi(score: alphaTab.model.Score, settings: alphaTab.Settings): SongMidi {
   const mf = new alphaTab.midi.MidiFile();
   const gen = new alphaTab.midi.MidiFileGenerator(score, settings, new alphaTab.midi.AlphaSynthMidiFileHandler(mf));
   gen.generate();
+  return { mf, gen };
+}
+
+/** Events of one track, in playback order. `seconds` is the time of the last note's end. */
+export function trackEvents(score: alphaTab.model.Score, settings: alphaTab.Settings, ti: number, shared?: SongMidi): { events: NoteEvent[]; seconds: number } {
+  const track = score.tracks[ti];
+  const staff = track.staves[0];
+  const nStrings = staff.tuning.length || 6;
+  const { mf, gen } = shared ?? generateMidi(score, settings);
   const sec = tempoMap(mf);
   const events: NoteEvent[] = [];
   let chord = 0, end = 0;
