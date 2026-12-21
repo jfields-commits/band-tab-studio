@@ -278,6 +278,8 @@ export interface SampleTakeOpts extends Pick<TakeOpts, 'sr' | 'seed' | 'tuning' 
    * amp chain: a brighter pick that closes faster, a quicker fade and a hard stop after ~150 ms, so chugs stop dead
    */
   pm?: 'default' | 'punch';
+  /** only the audio of notes that start at or after this second is made (the others still take their turn in the round robin, so the rest sounds the same) */
+  skipBefore?: number;
 }
 
 /** palm-mute low-pass (Hz): starts open and closes over a few tens of ms; the note also fades fast */
@@ -346,6 +348,8 @@ export function renderSampleTake(events: NoteEvent[], bank: SampleBank, o: Sampl
     if (!first.length) continue;
     const pick = nextRr(first, lastRr.get(rkey), take, r);
     lastRr.set(rkey, pick.rr);
+    // a note before the window makes no sound, but goes through everything else, so the dice (round robins, release noise) land the same
+    const skip = o.skipBefore !== undefined && sc.start < o.skipBefore;
     const voices: { pcm: Float32Array; w: number }[] = [];
     const names: string[] = [];
     for (const l of plan.layers) {
@@ -354,8 +358,8 @@ export function renderSampleTake(events: NoteEvent[], bank: SampleBank, o: Sampl
       const pcm = e && bank.pcm(e);
       if (pcm) { voices.push({ pcm, w: l.w }); names.push(e.file); }
     }
-    if (!voices.length) continue;
-    log?.push({ index: sc.index, art, key: plan.key, file: names[0], rr: pick.rr, layers: names });
+    if (!voices.length && !skip) continue;
+    if (!skip) log?.push({ index: sc.index, art, key: plan.key, file: names[0], rr: pick.rr, layers: names });
 
     const legatoSoft = ev.legato && art === 'sustain'; // no pick: start after the pick transient
     const curve = techniqueCurve(ev);
@@ -368,7 +372,7 @@ export function renderSampleTake(events: NoteEvent[], bank: SampleBank, o: Sampl
     const pmx = ev.pm && ev.connectedPick ? PM_RUN : ev.pm && o.pm === 'punch' ? PM_PUNCH : PM;
     const pmTau = pmx.ampTau * (0.85 + 0.3 * r());
     const dampSec = nextLegato.has(sc) ? Math.max(sc.damp, 0.04) : ev.connectedPick ? Math.max(sc.damp, 0.032) : sc.damp;
-    const total = Math.min(out.length - start, Math.round((Math.min(sc.stop - sc.start, 12) + dampSec) * sr));
+    const total = skip ? 0 : Math.min(out.length - start, Math.round((Math.min(sc.stop - sc.start, 12) + dampSec) * sr));
     const dampStart = Math.min((sc.stop - sc.start) * sr, pmx === PM_PUNCH ? PM_PUNCH.hold * sr : Infinity), dampLen = Math.max(8, dampSec * sr);
     const fadeIn = Math.round((legatoSoft || art === 'hammer' ? 0.012 : ev.connectedPick ? 0.004 : 0.0015) * sr);
     let pos = legatoSoft ? LEGATO_OFFSET * bank.manifest.sampleRate : 0;
@@ -406,7 +410,7 @@ export function renderSampleTake(events: NoteEvent[], bank: SampleBank, o: Sampl
       const rk = `release|${plan.releaseKey}`;
       const e = nextRr(list, lastRr.get(rk), take, r);
       lastRr.set(rk, e.rr);
-      const pcm = bank.pcm(e);
+      const pcm = skip ? null : bank.pcm(e);
       if (pcm) {
         const at = Math.round(sc.stop * sr);
         const g = bank.level * 0.5 * Math.min(1, vel + 0.1);

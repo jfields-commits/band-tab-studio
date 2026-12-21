@@ -137,6 +137,8 @@ export interface PlayTakesRequest {
   takes: number;
   /** track index, so two tracks do not play the same dice */
   seedBase: number;
+  /** make audio only for notes starting at or after this second (a window of the song; the earlier notes still keep the dice in step) */
+  skipBefore?: number;
   /** 0 = the player is waiting for it, 1 = background */
   priority?: number;
   onStatus?: (text: string) => void;
@@ -162,14 +164,14 @@ export async function renderPlayTakes(req: PlayTakesRequest, deps: PlayTakesDeps
   if (!req.events.length) throw new Error('No notes to play');
   const set = setFor(req.kind, req.amp);
   req.onStatus?.('Loading the guitar recordings…');
-  const bank = await deps.load(set, req.events);
+  const bank = await deps.load(set, req.skipBefore ? req.events.filter((e) => e.t >= req.skipBefore!) : req.events);
   mark(`bank ${set} loaded (${bank.data.size} files)`);
   req.onStatus?.('Playing the recordings…');
   const length = Math.max(1, Math.ceil(req.seconds * req.sr));
   const n = Math.max(1, req.takes);
   const out = await Promise.all(Array.from({ length: n }, (_, k) => deps.take(req.events, bank, {
     sr: req.sr, tuning: req.tuning, length, takeIndex: k, seed: (req.seedBase + 1) * 1013 + k * 7919,
-    loose: n > 1 ? PLAY_LOOSE[k % PLAY_LOOSE.length] : SINGLE_LOOSE, pm: 'punch',
+    loose: n > 1 ? PLAY_LOOSE[k % PLAY_LOOSE.length] : SINGLE_LOOSE, pm: 'punch', skipBefore: req.skipBefore,
   }, req.priority ?? 1)));
   let sum = 0;
   for (const t of out) for (let i = 0; i < t.length; i += 97) sum += Math.abs(t[i]);

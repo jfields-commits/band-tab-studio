@@ -261,24 +261,27 @@ export function prefetchKit(api: alphaTab.AlphaTabApi, trackIndex: number, kitId
 }
 
 /** The part of a render that is exactly what the whole song would give: `validEnd` is when the first left-out hit can start to sound */
-export interface DrumWindow { endSec?: number; out?: { validEnd: number }; /** the song's MIDI, when the caller has generated it already */ midi?: alphaTab.midi.MidiFile }
+export interface DrumWindow { /** seconds of tail rendered after `endSec` (default 4) */ tail?: number; endSec?: number; /** start of a window: the render begins a few seconds before it (the earlier hits are not played) and `out.start` says where the audio begins */ fromSec?: number; out?: { validEnd: number; start?: number }; /** the song's MIDI, when the caller has generated it already */ midi?: alphaTab.midi.MidiFile }
 
 /** Render a drum part with a kit into a stereo buffer. With `win.endSec`, only the hits that start before it (the rest of the song is skipped). */
-export async function renderDrums(api: alphaTab.AlphaTabApi, trackIndex: number, kitId: string, human: number, totalSeconds: number, win?: DrumWindow): Promise<AudioBuffer> {
+async function renderDrumsOnce(api: alphaTab.AlphaTabApi, trackIndex: number, kitId: string, human: number, totalSeconds: number, win?: DrumWindow): Promise<AudioBuffer> {
   const kit = KITS[kitId] ?? KITS.punchy;
   const { hits: allHits, duration } = drumHits(api, trackIndex, win?.midi);
   const endSec = win?.endSec ?? Infinity;
   const hits = endSec < Infinity ? allHits.filter((h) => h.time < endSec) : allHits;
   if (win?.out) win.out.validEnd = hits.length < allHits.length ? allHits[hits.length].time - 0.1 : Infinity;
+  // a window starts a few seconds early, so the room and the cymbal tails of the hits just before it are there
+  const startSec = win?.fromSec ? Math.max(0, win.fromSec - LEAD) : 0;
+  if (win?.out) win.out.start = startSec;
   mark('drums hits read');
-  const shots = await kitShots(api, kitId, kit, hits.map((h) => h.key));
+  const shots = await kitShots(api, kitId, kit, hits.filter((h) => h.time >= startSec).map((h) => h.key));
   mark('drums shots ready');
   if (location.hostname === 'localhost') {
     const peaks: Record<number, number[]> = {};
     for (const [k, list] of shots) peaks[k] = list.map((sh: any) => { const d = (sh.buf ?? sh).getChannelData(0); let m = 0; for (let i = 0; i < d.length; i += 10) m = Math.max(m, Math.abs(d[i]) || 0); return +m.toFixed(3); });
     (window as any).__drumShots = shots; (window as any).__drumDebug = { hits: hits.length, firstHits: hits.slice(0, 5), keys: [...new Set(hits.map((h) => h.key))], shotKeys: [...shots.keys()], peaks };
   }
-  const len = Math.ceil((endSec < Infinity ? Math.min(duration, endSec + 4) : Math.max(duration, totalSeconds)) * SR);
+  const len = Math.ceil(((endSec < Infinity ? Math.min(duration, endSec + (win?.tail ?? 4)) : Math.max(duration, totalSeconds)) - startSec) * SR);
   const ctx = new OfflineAudioContext(2, Math.max(len, SR), SR);
   // channels of the drum mix
   const buses: Record<Bus, { in: GainNode; room: GainNode }> = {} as any;
@@ -318,7 +321,7 @@ export async function renderDrums(api: alphaTab.AlphaTabApi, trackIndex: number,
   const r = seeded(allHits.length * 7919 + Math.round(totalSeconds * 13));
   let hatIdx = 0;
   for (const hit of hits) {
-    const list = shots.get(hit.key) ?? shots.get(38)!;
+    const list = shots.get(hit.key) ?? shots.get(38) ?? [];
     const bus = keyBus(hit.key);
     // humanize: a little looser on cymbals, accents that follow the groove
     let vel = hit.vel;
@@ -336,10 +339,12 @@ export async function renderDrums(api: alphaTab.AlphaTabApi, trackIndex: number,
     let best = list[0];
     for (const s of list) if (Math.abs(s.vel - pickVel) < Math.abs(best.vel - pickVel)) best = s;
     const jitter = gauss(r) * (bus === 'kick' ? 0.0018 : bus === 'snare' ? 0.0025 : 0.0035) * human;
-    const t = Math.max(0, hit.time + jitter);
+    const rate = 1 + gauss(r) * 0.006 * human; // no two hits exactly alike
+    if (hit.time < startSec) continue; // before the window: the dice above are thrown all the same, so the hits after it match the whole song
+    const t = Math.max(0, hit.time + jitter - startSec);
     const src = ctx.createBufferSource();
     src.buffer = best.buf;
-    src.playbackRate.value = 1 + gauss(r) * 0.006 * human; // no two hits exactly alike
+    src.playbackRate.value = rate;
     const g = ctx.createGain();
     g.gain.value = Math.pow(vel / best.vel, 1.3);
     let last: AudioNode = g;
@@ -363,6 +368,46 @@ export async function renderDrums(api: alphaTab.AlphaTabApi, trackIndex: number,
   void hatIdx;
   mark('drums graph built');
   return ctx.startRendering();
+}
+
+/** Seconds of the song rendered by one offline context: a context that holds the hits of a whole song gets slower than the sum of its parts */
+const SEG = 16;
+/** seconds before a window that are rendered too, so the room and the cymbals ringing into it are there */
+const LEAD = 6;
+/**
+ * Render a drum part with a kit into a stereo buffer. With `win.endSec`, only the hits that start before it; with `win.fromSec`,
+ * the audio begins a few seconds before it (`win.out.start`). Long stretches are rendered in pieces that each start a few seconds
+ * early (so the room and the cymbal tails are there) and are put together: the same sound, in a third of the time.
+ */
+export async function renderDrums(api: alphaTab.AlphaTabApi, trackIndex: number, kitId: string, human: number, totalSeconds: number, win?: DrumWindow): Promise<AudioBuffer> {
+  const { hits, duration } = drumHits(api, trackIndex, win?.midi);
+  const endSec = win?.endSec ?? Infinity;
+  const base = win?.fromSec ? Math.max(0, win.fromSec - LEAD) : 0;
+  const stop = endSec < Infinity ? Math.min(duration, endSec + (win?.tail ?? 4)) : Math.max(duration, totalSeconds);
+  if (stop - base <= SEG * 2 || (globalThis as any).__drumsWhole) return renderDrumsOnce(api, trackIndex, kitId, human, totalSeconds, win);
+  const out = win?.out ?? { validEnd: Infinity };
+  out.validEnd = endSec < Infinity && hits.some((h) => h.time >= endSec) ? hits.find((h) => h.time >= endSec)!.time - 0.1 : Infinity;
+  out.start = base;
+  const frames = Math.ceil((stop - base) * SR);
+  const L = new Float32Array(frames), R = new Float32Array(frames);
+  for (let s = base; s < stop; s += SEG) {
+    const last = s + SEG >= stop - 2;
+    const e = last ? stop : s + SEG;
+    const piece = await renderDrumsOnce(api, trackIndex, kitId, human, totalSeconds, {
+      // pieces after the first start `fromSec` = their own start (which renders from 4 s before it); the last one runs to the end of the part
+      fromSec: s > 0 ? s : undefined, endSec: last ? win?.endSec : e, tail: last ? (win?.tail ?? 4) : 0, midi: win?.midi, out: { validEnd: Infinity },
+    });
+    // where the piece starts: LEAD s before `s`, or at 0
+    const off = Math.round((s - Math.max(0, s - LEAD)) * SR);
+    const n = Math.min(Math.round((e - s) * SR), piece.length - off, frames - Math.round((s - base) * SR));
+    const at = Math.round((s - base) * SR);
+    L.set(piece.getChannelData(0).subarray(off, off + n), at);
+    R.set(piece.getChannelData(1).subarray(off, off + n), at);
+  }
+  mark('drums pieces joined');
+  const buf = new AudioBuffer({ numberOfChannels: 2, length: frames, sampleRate: SR });
+  buf.copyToChannel(L, 0); buf.copyToChannel(R, 1);
+  return buf;
 }
 const mark = (label: string) => { try { if (location.hostname === 'localhost') ((globalThis as any).__btsMarks ??= []).push([label, Math.round(performance.now())]); } catch { /* ignore */ } };
 
