@@ -53,7 +53,7 @@ Code: https://github.com/jfields-commits/band-tab-studio (branch `main`).
   from the repo root (delete `dist/` first). Each production deploy costs about 15 Netlify credits:
   batch changes into one deploy per run.
 - After deploying, commit and push to `main` on GitHub.
-- Bump the audio cache key in `src/studio.ts` (`RENDER_CACHE_VERSION`, now `v14`) whenever a change alters how tracks render.
+- Bump the audio cache key in `src/studio.ts` (`RENDER_CACHE_VERSION`, now `v16`) whenever a change alters how tracks render.
 
 ## Bug reports and ideas from the band
 - Submitted from the main menu; stored in Netlify Forms (form `band-feedback`) and in the app (`/api/feedback`).
