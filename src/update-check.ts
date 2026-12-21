@@ -19,7 +19,7 @@ function showBanner() {
   bar.className = 'update-bar';
   bar.setAttribute('role', 'status');
   const msg = document.createElement('span');
-  msg.textContent = 'A new version of Band Tab Studio is live.';
+  msg.textContent = 'A new version of Tabulous is live.';
   const reload = document.createElement('button');
   reload.className = 'primary';
   reload.textContent = 'Reload';

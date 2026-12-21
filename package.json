@@ -1,7 +1,7 @@
 {
-  "name": "band-tab-studio",
+  "name": "tabulous",
   "version": "1.0.0",
-  "description": "Band Tab Studio: private real-time tab editor for the band",
+  "description": "Tabulous: private real-time tab editor for the band",
   "scripts": {
     "dev": "vite",
     "build": "vite build",

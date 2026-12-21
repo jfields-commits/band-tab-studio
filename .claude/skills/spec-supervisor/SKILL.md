@@ -1,9 +1,9 @@
 ---
 name: spec-supervisor
-description: Coordinate Band Tab Studio feature work using GitHub Spec Kit and minimal delegation. Use for supervised feature requests, Spec Kit phases or task IDs, GitHub issue intake, and routing previews.
+description: Coordinate Tabulous feature work using GitHub Spec Kit and minimal delegation. Use for supervised feature requests, Spec Kit phases or task IDs, GitHub issue intake, and routing previews.
 ---
 
-# Band Tab Studio supervisor
+# Tabulous supervisor
 
 Stay in the parent session. Own scope, decisions, acceptance and communication. Prefer a Sol low or Sonnet parent when starting a new session. Never claim to change the current parent model. Use the current host only. No API keys, cross-provider calls, paid fallback or background teams.
 

@@ -1,4 +1,4 @@
-# Band Tab Studio
+# Tabulous
 
 A private web app for writing, playing back and co-editing your band's original tabs in real time.
 

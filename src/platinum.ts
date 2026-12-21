@@ -114,9 +114,9 @@ function dialog(title: string, body: string | HTMLElement, buttons: [string, () 
 function about() {
   const box = el('div', 'pt-about');
   const art = el('div', 'pt-about-art'); art.innerHTML = MONITOR_SVG;
-  const tx = el('div', 'pt-dialog-msg', 'Band Tab Studio\nPlatinum Edition 9.0.4\n\nBuilt-in memory: 64 MB\nRiff memory: 640 MB (virtual)\nLargest unused block: room for one more solo');
+  const tx = el('div', 'pt-dialog-msg', 'Tabulous\nPlatinum Edition 9.0.4\n\nBuilt-in memory: 64 MB\nRiff memory: 640 MB (virtual)\nLargest unused block: room for one more solo');
   box.append(art, tx);
-  dialog('About Band Tab Studio', box);
+  dialog('About Tabulous', box);
 }
 
 /** Appearance control panel: the theme picker in platinum style */
@@ -157,7 +157,7 @@ function decorate() {
     upd();
     if (list) { const mo = new MutationObserver(upd); mo.observe(list, { childList: true }); listObservers.add(mo); }
     lib.prepend(titleBar('My Songs', {
-      onClose: () => dialog('Band Tab Studio', 'The song window can\'t be closed while the band is still writing.\n\nTry the collapse box at the top right instead.', [['OK', () => {}]], '🎸'),
+      onClose: () => dialog('Tabulous', 'The song window can\'t be closed while the band is still writing.\n\nTry the collapse box at the top right instead.', [['OK', () => {}]], '🎸'),
       onZoom: () => lib.classList.toggle('pt-zoomed'), onShade: () => shade(lib),
     }), head);
     lib.append(el('div', 'pt-grow'));
@@ -182,7 +182,7 @@ type Item = [string, () => void, boolean?] | null; // [label, action, disabled]
 function menus(): [string, string, () => Item[]][] {
   return [
     ['pick', PICK_SVG, () => [
-      ['About Band Tab Studio…', about],
+      ['About Tabulous…', about],
       null,
       ['Appearance…', appearance],
       ['My Songs', () => onLibrary(() => {})],
@@ -226,7 +226,7 @@ function menus(): [string, string, () => Item[]][] {
       ['Keyboard Shortcuts', () => clickText('.drawer-tabs button', 'Shortcuts'), !inEditor()],
       ['Report a Bug or Idea…', feedback],
       null,
-      ['About Band Tab Studio…', about],
+      ['About Tabulous…', about],
     ]],
   ];
 }
@@ -279,16 +279,16 @@ function buildMenubar() {
   tick(); clockTimer = window.setInterval(tick, 15000);
   const app = el('button', 'pt-menu pt-appmenu');
   app.type = 'button';
-  app.append(el('span', 'pt-app-ic', '🎸'), el('span', 'pt-app-name', 'Band Tab Studio'));
+  app.append(el('span', 'pt-app-ic', '🎸'), el('span', 'pt-app-name', 'Tabulous'));
   app.addEventListener('click', (e) => {
     e.stopPropagation();
     if (app.classList.contains('on')) { closeMenus(); return; }
     const wins = [...document.querySelectorAll<HTMLElement>('.pt-window:not(.pt-login)')];
     showMenu(app, [
-      ['Hide Band Tab Studio', () => wins.forEach((w) => w.classList.add('pt-shaded')), !wins.length],
+      ['Hide Tabulous', () => wins.forEach((w) => w.classList.add('pt-shaded')), !wins.length],
       ['Show All', () => wins.forEach((w) => w.classList.remove('pt-shaded')), !wins.length],
       null,
-      ['✓ 🎸 Band Tab Studio', () => {}],
+      ['✓ 🎸 Tabulous', () => {}],
     ]);
     if (openMenu) { openMenu.style.left = ''; openMenu.style.right = '0px'; }
   });
@@ -347,7 +347,7 @@ function boot(force = false) {
   later(() => {
     art.remove();
     const w = el('div', 'pt-welcome');
-    w.innerHTML = '<div class="pt-welcome-title">Band Tab Studio</div><div class="pt-welcome-sub">Starting up…</div><div class="pt-welcome-bar"><i></i></div>';
+    w.innerHTML = '<div class="pt-welcome-title">Tabulous</div><div class="pt-welcome-sub">Starting up…</div><div class="pt-welcome-bar"><i></i></div>';
     b.append(w);
     const parade = el('div', 'pt-parade');
     b.append(parade);

@@ -21,13 +21,13 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ----------------------------------------------------------------------
-Notes for Band Tab Studio
+Notes for Tabulous
 
 - The JavaScript in src/guitab/vendor/ is copied from Guitab (https://github.com/DanieleMorotti/guitab),
   commit b2537dcd1ad68fa2c1cde35496a353b0a33081d6, under the MIT licence above.
 - The Guitab model weights (guitab_e25.onnx, guitab_e24.onnx, guitab_e19.onnx) are NOT part of this
   repository. They are downloaded in the browser from https://huggingface.co/danmor/guitab and are
-  licensed CC BY-NC-SA 4.0 (research and personal use, non-commercial, share-alike). Band Tab Studio is
+  licensed CC BY-NC-SA 4.0 (research and personal use, non-commercial, share-alike). Tabulous is
   a private app for one band's original songs; do not use the weights in a commercial product.
 - The beat tracker (beat_this_small0_int8.onnx) is a converted copy of Beat This! and keeps its MIT licence
   (https://github.com/CPJKU/beat_this).

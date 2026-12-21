@@ -1,4 +1,4 @@
-# GitHub intake for Band Tab Studio
+# GitHub intake for Tabulous
 
 Use [New issue](https://github.com/jfields-commits/band-tab-studio/issues/new/choose) to report a bug, request a feature, or start a brainstorm. Each form collects the information the supervisor needs. The chooser uses the forms from the default branch.
 

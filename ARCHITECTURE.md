@@ -1,4 +1,4 @@
-# How Band Tab Studio fits together
+# How Tabulous fits together
 
 A short map for anyone fixing something. Project layout and Joe's standing decisions are in `CLAUDE.md`;
 how simultaneous edits resolve is in `docs/collaboration.md`.

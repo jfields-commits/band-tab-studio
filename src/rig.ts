@@ -73,7 +73,7 @@ function vuMeter(side: string) {
 function grille(small = false) {
   const g = el('div', 'rig-grille' + (small ? ' rig-grille-sm' : ''));
   const badge = el('div', 'rig-badge');
-  badge.append(el('span', 'rig-badge-script', 'Band Tab Studio'));
+  badge.append(el('span', 'rig-badge-script', 'Tabulous'));
   if (!small) badge.append(el('span', 'rig-badge-model', 'BTS-100 · all tube'));
   g.append(badge);
   g.setAttribute('aria-hidden', 'true');

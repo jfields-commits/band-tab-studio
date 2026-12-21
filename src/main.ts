@@ -49,7 +49,7 @@ async function boot() {
 function showSetup() {
   app.innerHTML = '';
   app.append(h('div', { class: 'center' }, h('div', { class: 'card wide' },
-    h('div', { class: 'logo' }, '🎸 ', h('span', { class: 'logo-text' }, 'Band Tab Studio')),
+    h('div', { class: 'logo' }, '🎸 ', h('span', { class: 'logo-text' }, 'Tabulous')),
     h('h2', null, 'One more setup step'),
     h('p', null, 'The band passcode isn’t set yet. In Netlify, open this project → Project configuration → Environment variables, and add:'),
     h('ul', null,
@@ -78,7 +78,7 @@ function showLogin() {
   };
   pass.addEventListener('keydown', (e) => { if (e.key === 'Enter') void go(); });
   app.append(h('div', { class: 'center' }, h('div', { class: 'card' },
-    h('div', { class: 'logo' }, '🎸 Band Tab Studio'),
+    h('div', { class: 'logo' }, '🎸 Tabulous'),
     h('p', { class: 'muted' }, 'Write and play your band’s songs together.'),
     name, pass, err,
     h('button', { class: 'primary big', onclick: go }, 'Enter'),
@@ -139,7 +139,7 @@ async function showLibrary() {
   const tabs = h('div', { class: 'lib-tabs', role: 'tablist', 'aria-label': 'Library' }, tabBtn('songs', '🎵 Songs'), tabBtn('setlists', '📋 Setlists'), tabBtn('chat', '💬 Band chat'), tabBtn('trash', '🗑 Trash'));
   app.append(h('div', { class: 'library' }, importInput,
     h('header', { class: 'lib-top' },
-      h('div', { class: 'logo' }, '🎸 Band Tab Studio'),
+      h('div', { class: 'logo' }, '🎸 Tabulous'),
       h('div', { class: 'spacer' }),
       h('button', { class: 'ghost feedback-btn', title: 'Report a bug or suggest a feature', onclick: () => openFeedback(songsCache) }, '💬', h('span', { class: 'fb-label' }, ' Bug / idea')),
       themePicker(),

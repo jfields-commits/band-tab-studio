@@ -1,4 +1,4 @@
-# Band Tab Studio Constitution
+# Tabulous Constitution
 
 ## Core Principles
 

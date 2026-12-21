@@ -189,7 +189,7 @@ function boot() {
   const logo = el('div', 'cn-logo');
   for (let i = 0; i < 4; i++) logo.append(el('i', 'cn-cube'));
   logo.append(el('i', 'cn-flare'));
-  const word = el('div', 'cn-word', 'Band Tab Studio');
+  const word = el('div', 'cn-word', 'Tabulous');
   const sub = el('div', 'cn-sub', 'system menu');
   b.append(logo, word, sub);
   document.body.append(b);

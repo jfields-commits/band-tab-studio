@@ -95,7 +95,7 @@ function dialog(title: string, icon: string, body: string | HTMLElement, buttons
 }
 
 function about() {
-  dialog('About Band Tab Studio', '🎸', 'Band Tab Studio 98\nSecond Edition (4.10.1998)\n\nThis product is licensed to:\n   The Band\n\nPhysical memory available to riffs:  65,536 KB\nSystem resources:  98% free');
+  dialog('About Tabulous', '🎸', 'Tabulous 98\nSecond Edition (4.10.1998)\n\nThis product is licensed to:\n   The Band\n\nPhysical memory available to riffs:  65,536 KB\nSystem resources:  98% free');
 }
 
 /** Display Properties: the theme picker, era style */
@@ -187,7 +187,7 @@ function libraryMenus() {
     ['Help', () => [
       ['Report a bug or idea…', feedback],
       null,
-      ['About Band Tab Studio', about],
+      ['About Tabulous', about],
     ]],
   ]);
 }
@@ -200,7 +200,7 @@ function editorMenus() {
     ]],
     ['Play', () => [['Play / pause', () => q('.transport .play')?.click()], null, ['Metronome', () => corner('Metronome')], ['Count in', () => corner('Count in')], ['High-quality sound', () => corner('High-quality')]]],
     ['Tools', () => [['Audio → tab', () => clickText('.drawer-tabs button', 'Audio')], ['Versions', () => clickText('.dock-actions button', 'Versions')], ['Instrument settings', () => { const b = q('.track.active .track-head .mini'); if (b) b.click(); }]]],
-    ['Help', () => [['Keyboard shortcuts', () => clickText('.drawer-tabs button', 'Shortcuts')], null, ['About Band Tab Studio', about]]],
+    ['Help', () => [['Keyboard shortcuts', () => clickText('.drawer-tabs button', 'Shortcuts')], null, ['About Tabulous', about]]],
   ]);
 }
 
@@ -239,7 +239,7 @@ function decorate() {
     lib.prepend(
       titleBar('My Songs', '📁', {
         onMin: () => minimize(lib), onMax: () => lib.classList.toggle('w98-maxed'),
-        onClose: () => dialog('Band Tab Studio', '⚠️', 'This program has performed an illegal riff and will be shut down.\n\nJust kidding. The riffs stay open.', [['OK', () => {}], ['Details >>', () => { dialog('Details', 'ℹ️', 'BANDTAB caused a power chord fault in module AMP.VXD at 0028:C0DE4A11.\nRegisters: E=82 A=110 D=146 G=196 B=246 E=329'); }]]),
+        onClose: () => dialog('Tabulous', '⚠️', 'This program has performed an illegal riff and will be shut down.\n\nJust kidding. The riffs stay open.', [['OK', () => {}], ['Details >>', () => { dialog('Details', 'ℹ️', 'TABULOUS caused a power chord fault in module AMP.VXD at 0028:C0DE4A11.\nRegisters: E=82 A=110 D=146 G=196 B=246 E=329'); }]]),
       }),
       libraryMenus(), address,
     );
@@ -248,17 +248,17 @@ function decorate() {
   if (ed && !ed.querySelector(':scope > .w98-titlebar')) {
     ed.classList.add('w98-window');
     const name = () => q<HTMLInputElement>('.title-input')?.value || 'Untitled';
-    const bar = titleBar(name() + ' - Band Tab Studio', '🎸', {
+    const bar = titleBar(name() + ' - Tabulous', '🎸', {
       onMin: () => minimize(ed), onMax: () => ed.classList.toggle('w98-maxed'), onClose: back,
     });
     ed.prepend(bar, editorMenus());
-    const sync = () => { const t = bar.querySelector('.w98-tname'); if (t) t.textContent = name() + ' - Band Tab Studio'; renderTasks(); };
+    const sync = () => { const t = bar.querySelector('.w98-tname'); if (t) t.textContent = name() + ' - Tabulous'; renderTasks(); };
     q('.title-input')?.addEventListener('change', sync, sig());
     later(sync, 300);
   }
   if (card && !card.querySelector('.w98-titlebar') && !lib && !ed) {
     card.classList.add('w98-window', 'w98-login');
-    card.prepend(titleBar('Welcome to Band Tab Studio', '🔑', { min: false, max: false, help: () => dialog('Help', '❓', 'Type your name and the band passcode, then press Enter.'), onClose: () => dialog('Band Tab Studio', 'ℹ️', 'You must log on to rock.') }));
+    card.prepend(titleBar('Welcome to Tabulous', '🔑', { min: false, max: false, help: () => dialog('Help', '❓', 'Type your name and the band passcode, then press Enter.'), onClose: () => dialog('Tabulous', 'ℹ️', 'You must log on to rock.') }));
   }
   renderTasks();
 }
@@ -308,7 +308,7 @@ function renderTasks() {
   if (!tasks) return;
   tasks.innerHTML = '';
   for (const w of document.querySelectorAll<HTMLElement>('.library.w98-window, .editor.w98-window')) {
-    const name = w.querySelector('.w98-tname')?.textContent ?? 'Band Tab Studio';
+    const name = w.querySelector('.w98-tname')?.textContent ?? 'Tabulous';
     const b = el('button', 'w98-task' + (w.classList.contains('w98-minimized') ? '' : ' on'));
     b.type = 'button';
     b.append(el('span', 'w98-task-ic', w.classList.contains('editor') ? '🎸' : '📁'), el('span', 'w98-task-name', name));
@@ -325,7 +325,7 @@ function toggleStart() {
   const m = el('div', 'w98-startmenu');
   m.setAttribute('role', 'menu');
   const banner = el('div', 'w98-sm-banner');
-  banner.innerHTML = '<span><b>BandTab</b>98</span>';
+  banner.innerHTML = '<span><b>Tabulous</b>98</span>';
   const items = el('div', 'w98-sm-items');
   const item = (icon: string, label: string, fn: () => void) => {
     const b = el('button', 'w98-sm-item');
@@ -350,7 +350,7 @@ function toggleStart() {
   (items.querySelector('button') as HTMLButtonElement | null)?.focus();
 }
 function logOff() {
-  dialog('Log Off Band Tab Studio', '🔑', 'Are you sure you want to log off?', [['Yes', () => onLibrary(() => q('.signout')?.click())], ['No', () => {}]]);
+  dialog('Log Off Tabulous', '🔑', 'Are you sure you want to log off?', [['Yes', () => onLibrary(() => q('.signout')?.click())], ['No', () => {}]]);
 }
 function shutDownDialog() {
   const box = el('div', 'w98-shutdown');
@@ -365,7 +365,7 @@ function shutDownDialog() {
   };
   radio('off', 'Shut down', true); radio('restart', 'Restart'); radio('practice', 'Restart in practice mode');
   box.append(opts);
-  dialog('Shut Down Band Tab Studio', '⏻', box, [['OK', () => {
+  dialog('Shut Down Tabulous', '⏻', box, [['OK', () => {
     const v = (box.querySelector('input:checked') as HTMLInputElement | null)?.value;
     if (v === 'off') powerOff();
     else if (v === 'restart') boot(true);
@@ -408,7 +408,7 @@ function boot(force = false) {
   const b = el('div', 'w98-boot');
   b.setAttribute('aria-hidden', 'true');
   const bios = el('pre', 'w98-bios');
-  const lines = ['Band Tab BIOS v4.98', 'Copyright (C) 1998, The Band', '', 'Main Processor : Riff-II 400MHz', 'Memory Testing : 65536K OK', '', 'Detecting amps ........ 4 found', 'Detecting pedals ...... OK', 'Tuning strings ........ Drop D', '', 'Starting Band Tab Studio...'];
+  const lines = ['Tabulous BIOS v4.98', 'Copyright (C) 1998, The Band', '', 'Main Processor : Riff-II 400MHz', 'Memory Testing : 65536K OK', '', 'Detecting amps ........ 4 found', 'Detecting pedals ...... OK', 'Tuning strings ........ Drop D', '', 'Starting Tabulous...'];
   b.append(bios);
   document.body.append(b);
   const remove = () => { b.classList.add('out'); later(() => b.remove(), 300); };
@@ -417,7 +417,7 @@ function boot(force = false) {
   later(() => {
     bios.remove();
     const splash = el('div', 'w98-splash');
-    splash.innerHTML = `<div class="w98-splash-logo">${FLAG_SVG}<div><small>Band Tab</small><b>Studio<sup>98</sup></b></div></div><div class="w98-splash-bar"></div>`;
+    splash.innerHTML = `<div class="w98-splash-logo">${FLAG_SVG}<div><b>Tabulous<sup>98</sup></b></div></div><div class="w98-splash-bar"></div>`;
     b.append(splash);
   }, 60 * lines.length + 250);
   later(remove, 60 * lines.length + 1700);

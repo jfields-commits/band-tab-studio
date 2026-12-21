@@ -77,27 +77,27 @@ function decorate() {
   const login = document.querySelector<HTMLElement>('#app .card');
   if (lib && !lib.querySelector(':scope > .xp-titlebar')) {
     lib.classList.add('xp-window');
-    lib.prepend(titleBar('My Songs - Band Tab Studio', '📁', {
+    lib.prepend(titleBar('My Songs - Tabulous', '📁', {
       onMin: () => minimize(lib), onMax: () => lib.classList.toggle('xp-maxed'),
-      onClose: () => xpDialog('Band Tab Studio', '🎸', 'You can\'t close the riffs. The riffs close you.', [['OK', () => {}], ['Rock harder', () => picky('That\'s the spirit. 🤘')]]),
+      onClose: () => xpDialog('Tabulous', '🎸', 'You can\'t close the riffs. The riffs close you.', [['OK', () => {}], ['Rock harder', () => picky('That\'s the spirit. 🤘')]]),
     }));
     lib.insertBefore(addressBar(), lib.children[1]);
   }
   if (ed && !ed.querySelector(':scope > .xp-titlebar')) {
     ed.classList.add('xp-window');
     const name = () => (document.querySelector('.title-input') as HTMLInputElement | null)?.value || 'Untitled';
-    const bar = titleBar(name() + ' - Band Tab Studio', '🎸', {
+    const bar = titleBar(name() + ' - Tabulous', '🎸', {
       onMin: () => minimize(ed), onMax: () => ed.classList.toggle('xp-maxed'),
       onClose: () => (document.querySelector('.back-btn') as HTMLElement | null)?.click(),
     });
     ed.prepend(bar, menuBar());
-    const sync = () => { const t = bar.querySelector('.xp-ttext'); if (t) t.textContent = name() + ' - Band Tab Studio'; renderTasks(); };
+    const sync = () => { const t = bar.querySelector('.xp-ttext'); if (t) t.textContent = name() + ' - Tabulous'; renderTasks(); };
     document.querySelector('.title-input')?.addEventListener('change', sync);
     setTimeout(sync, 300);
   }
   if (login && !login.closest('.xp-window') && !login.querySelector('.xp-titlebar') && !lib && !ed) {
     login.classList.add('xp-window', 'xp-login');
-    login.prepend(titleBar('Log On to Band Tab Studio', '🔑', { min: false, max: false, onClose: () => xpDialog('Log On', '🔑', 'Nice try. Type the band passcode.') }));
+    login.prepend(titleBar('Log On to Tabulous', '🔑', { min: false, max: false, onClose: () => xpDialog('Log On', '🔑', 'Nice try. Type the band passcode.') }));
   }
   renderTasks();
 }
@@ -120,7 +120,7 @@ function menuBar() {
     ['Edit', [['Undo', () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, bubbles: true }))], ['Toggle edit mode', () => document.querySelector<HTMLButtonElement>('.edit-toggle')?.click()]]],
     ['Play', [['Play / pause', () => (document.querySelector('.transport .play') as HTMLElement | null)?.click()], ['Metronome', () => corner('Metronome')], ['Count in', () => corner('Count in')], ['High-quality sound', () => corner('High-quality')]]],
     ['Tools', [['Audio → tab', () => clickText('.drawer-tabs button', 'Audio')], ['Versions', () => clickText('.dock-actions button', 'Versions')], ['Instrument settings', () => (document.querySelector('.track.active .track-head .mini') as HTMLElement | null)?.click() ?? corner('⚙')]]],
-    ['Help', [['Keyboard shortcuts', () => clickText('.drawer-tabs button', 'Shortcuts')], ['Ask Picky', () => picky(nextTip())], ['About Band Tab Studio', about]]],
+    ['Help', [['Keyboard shortcuts', () => clickText('.drawer-tabs button', 'Shortcuts')], ['Ask Picky', () => picky(nextTip())], ['About Tabulous', about]]],
   ];
   let open: HTMLElement | null = null;
   const closeAll = () => { open?.remove(); open = null; bar.querySelectorAll('.xp-menu.on').forEach((m) => m.classList.remove('on')); };
@@ -146,7 +146,7 @@ function menuBar() {
 }
 
 function about() {
-  xpDialog('About Band Tab Studio', '🎸', 'Band Tab Studio\nMillennium Riff Edition\nVersion 2001.12 (Build 0420)\n\nThis product is licensed to:\nThe Band\n\nPhysical memory available to riffs: 640K (should be enough for anybody)');
+  xpDialog('About Tabulous', '🎸', 'Tabulous\nMillennium Riff Edition\nVersion 2001.12 (Build 0420)\n\nThis product is licensed to:\nThe Band\n\nPhysical memory available to riffs: 640K (should be enough for anybody)');
 }
 
 const minimized = new Set<HTMLElement>();
@@ -185,7 +185,7 @@ function renderTasks() {
   if (!tasks) return;
   tasks.innerHTML = '';
   for (const w of document.querySelectorAll<HTMLElement>('.library.xp-window, .editor.xp-window')) {
-    const name = w.querySelector('.xp-ttext')?.textContent ?? 'Band Tab Studio';
+    const name = w.querySelector('.xp-ttext')?.textContent ?? 'Tabulous';
     const b = el('button', 'xp-task' + (w.classList.contains('xp-minimized') ? '' : ' on'));
     b.append(el('span', '', w.classList.contains('editor') ? '🎸 ' : '📁 '), el('span', 'xp-task-name', name));
     b.addEventListener('click', () => (w.classList.contains('xp-minimized') ? restore(w) : minimize(w)));
@@ -226,7 +226,7 @@ function toggleStart() {
   }
   const foot = el('div', 'xp-sm-foot');
   const logoff = el('button', 'xp-sm-off', '🔑 Log Off');
-  logoff.addEventListener('click', () => { closeStart(); xpDialog('Log Off Band Tab Studio', '🔑', 'Are you sure you want to log off?', [['Log Off', () => onLibrary(() => (document.querySelector('.signout') as HTMLElement | null)?.click())], ['Cancel', () => {}]]); });
+  logoff.addEventListener('click', () => { closeStart(); xpDialog('Log Off Tabulous', '🔑', 'Are you sure you want to log off?', [['Log Off', () => onLibrary(() => (document.querySelector('.signout') as HTMLElement | null)?.click())], ['Cancel', () => {}]]); });
   const off = el('button', 'xp-sm-power', '⏻ Turn Off Computer');
   off.addEventListener('click', () => { closeStart(); shutdown(); });
   foot.append(logoff, off);
@@ -255,7 +255,7 @@ function buildIcons() {
     icons!.append(b);
   };
   icon('📁', 'My Songs', () => onLibrary(() => {}));
-  icon('🎸', 'Band Tab Studio', () => onLibrary(() => {}));
+  icon('🎸', 'Tabulous', () => onLibrary(() => {}));
   icon('💬', 'Bug or idea', () => onLibrary(() => (document.querySelector('.feedback-btn') as HTMLElement | null)?.click()));
   icon('🗑️', 'Recycle Bin', () => xpDialog('Recycle Bin', '🗑️', 'The Recycle Bin is empty.\n\nNobody throws away a riff.'));
   icon('📀', 'Burned mix CD', () => applyTheme('burn'));
@@ -316,7 +316,7 @@ function picky(text: string) {
 function boot(done?: () => void) {
   const b = el('div', 'xp-boot');
   const logo = el('div', 'xp-boot-logo');
-  logo.append(el('span', 'xp-boot-mark', '🎸'), el('span', 'xp-boot-name', 'Band Tab Studio'), el('span', 'xp-boot-ed', 'Millennium Riff Edition'));
+  logo.append(el('span', 'xp-boot-mark', '🎸'), el('span', 'xp-boot-name', 'Tabulous'), el('span', 'xp-boot-ed', 'Millennium Riff Edition'));
   const bar = el('div', 'xp-boot-bar'); bar.append(el('div', 'xp-boot-blocks'));
   b.append(logo, bar, el('div', 'xp-boot-copy', 'Copyright © 2001 The Band. No rights reserved.'));
   document.body.append(b);

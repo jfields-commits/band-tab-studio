@@ -1,4 +1,4 @@
-Band Tab Studio: "Render HQ audio" sample credits
+Tabulous: "Render HQ audio" sample credits
 ==================================================
 
 Guitar recordings (public/hq/samples/guitar-dist, public/hq/samples/guitar-clean)

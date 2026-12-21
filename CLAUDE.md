@@ -1,4 +1,4 @@
-# Band Tab Studio: notes for Claude
+# Tabulous: notes for Claude
 
 A private, Songsterr-like tab editor for Joe's band (original songs only). Vite + TypeScript, no framework.
 Live at https://band-tab-studio.netlify.app (Netlify site id `cacfaf0b-fb61-43f2-9a2d-4c30954f554b`).

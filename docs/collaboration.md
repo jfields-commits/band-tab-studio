@@ -1,6 +1,6 @@
 # Simultaneous edits: how conflicts resolve
 
-Band Tab Studio stores each song as a Yjs document. Every edit is a small update that each device merges,
+Tabulous stores each song as a Yjs document. Every edit is a small update that each device merges,
 so two people can edit at once. These are the rules for when they touch the same thing
 (tests: `tests/collab.test.ts`).
 
