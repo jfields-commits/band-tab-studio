@@ -1,4 +1,5 @@
 import './style.css';
+import './score-reader.css';
 import { setToken } from './auth-fetch';
 import { applyTheme, themePicker } from './themes';
 import * as Y from 'yjs';

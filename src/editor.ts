@@ -1,5 +1,6 @@
 import './selection.css';
 import { buildDock } from './dock';
+import { setScoreReaderLayout, renderReaderTracks } from './score-reader';
 import { Recording } from './recording';
 import * as alphaTab from '@coderline/alphatab';
 import { SongStore, SongSnap } from './store';
@@ -64,6 +65,7 @@ export class Editor {
   private statusEl!: HTMLSpanElement;
   private peersEl!: HTMLDivElement;
   private trackList!: HTMLDivElement;
+  private readerTracks!: HTMLElement;
   private drawer!: HTMLDivElement;
   private drawerTab = '';
   private titleInput!: HTMLInputElement;
@@ -93,6 +95,7 @@ export class Editor {
     this.palette = new Palette(this.host(), () => { this.palette.hide(); this.drawOverlay(); });
     this.talk = new Talk(this.store, userName);
     this.root = this.buildUI();
+    setScoreReaderLayout(this.root, currentTheme().id === 'score-reader');
     this.versions = new Versions({
       songId,
       snap: () => this.store.snap(),
@@ -211,6 +214,7 @@ export class Editor {
   }
 
   private onTheme = (e: CustomEvent<Theme>) => {
+    setScoreReaderLayout(this.root, e.detail.id === 'score-reader');
     const c = e.detail.score;
     const r: any = this.api.settings.display.resources;
     const C = alphaTab.model.Color;
@@ -2059,6 +2063,7 @@ export class Editor {
     zoom.addEventListener('change', () => { (this.api.settings.display as any).scale = +zoom.value; this.api.updateSettings(); this.api.render(); });
 
     this.trackList = h('div', { class: 'tracks' });
+    this.readerTracks = h('nav', { class: 'reader-tracks', 'aria-label': 'Score tracks', hidden: true });
     this.drawer = h('div', { class: 'drawer hidden' });
 
     // tone lives in each instrument's ⚙ settings; export, tempo and notes in the corner menu
@@ -2074,6 +2079,7 @@ export class Editor {
         this.peersEl,
         tabBtns,
       ),
+      this.readerTracks,
       h('div', { class: 'transport' },
         this.playBtn, stop, this.posEl, (this.busyEl = h('span', { class: 'busy' })),
         palBtn, (this.theoryChip = h('button', { class: 'theory-chip', title: 'Chords and key', onclick: () => this.openDrawer('theory') }, '🎼')),
@@ -2249,6 +2255,7 @@ export class Editor {
   }
 
   private renderTrackControls(tracks: SongSnap['tracks']) {
+    renderReaderTracks(this.readerTracks, tracks, this.track, (i) => this.selectTrack(i));
     this.trackList.innerHTML = '';
     this.trackList.append(h('div', { class: 'side-title' }, 'Tracks'));
     tracks.forEach((t, i) => {

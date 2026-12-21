@@ -20,6 +20,7 @@ export const THEMES: Theme[] = [
   { id: 'macos9', label: 'Experimental · Platinum desktop', score: { main: '#000000', secondary: '#4a4a4a', staff: '#9a9aa8', bar: '#3a3aa8' } },
   { id: 'rig', label: 'Experimental · Amp rig', score: { main: '#15120d', secondary: '#5e5545', staff: '#a39a86', bar: '#5c1f14' } },
   { id: 'console', label: 'Experimental · Console dashboard', score: { main: '#0d1020', secondary: '#4a5070', staff: '#a3a9c6', bar: '#3a5cff' } },
+  { id: 'score-reader', label: 'Experimental · Score Reader', score: { main: '#222b2d', secondary: '#586467', staff: '#909b9b', bar: '#606e70' } },
 ];
 const KEY = 'bts-theme';
 export function currentTheme(): Theme {
