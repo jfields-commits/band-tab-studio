@@ -6,10 +6,10 @@
 // 4. Shape: power chord on the two lowest strings; a strong 9th above adds the third note (accent).
 //    Two-note chugs are palm-muted, three-note accents ring out.
 import type { V2Event } from './audio2tab';
+import { SR as SR_, FPS as FPS_, HOP as HOP_, fft, fluxPeaks, trackSlots, analyzeHit, attackList, gridFit, settleRoots, ATTACK_LAG } from './guitab/riffcore';
+import { fingerNotes, type PitchedNote } from './guitab/fingering';
 
-const SR = 22050;
-const HOP = 256;
-const FPS = SR / HOP;
+const SR = SR_, HOP = HOP_, FPS = FPS_;
 
 export interface Riff3Result { events: V2Event[]; bpm: number; origin: number; attacks: number[] }
 
@@ -29,28 +29,10 @@ const TUNE_BY_LOW: Record<number, { name: string; strings: number[] }> = {
  * The riff's lowest note, from the AI pitch frames at each attack: the lowest strongly-sounding pitch,
  * taken at a low percentile so one stray low blip doesn't count. Returns a MIDI note.
  */
-export function lowestRiffNote(mono: Float32Array, frames: number[][], fixedBpm?: number): number | null {
-  const flux = spectralFlux(mono);
-  const { bpm, origin } = riffTempo(flux, fixedBpm);
-  const { slots, hit } = gridAttacks(flux, bpm, origin);
-  const lows: number[] = [];
-  for (let i = 0; i < slots.length; i++) {
-    if (!hit[i]) continue;
-    const i0 = Math.floor((slots[i] + 0.05) * FPS);
-    const seg = new Float32Array(88);
-    for (let f = i0; f < Math.min(frames.length, i0 + 16); f++) for (let k = 0; k < 88; k++) seg[k] = Math.max(seg[k], frames[f][k]);
-    for (let k = 0; k < 28 - 21; k++) seg[k] = 0;
-    let mx = 0; for (const v of seg) mx = Math.max(mx, v);
-    if (mx < 0.1) continue;
-    // best power-chord root (root + fifth + octave), which ignores phantom sub-octave blips
-    const a = (m: number) => (m <= 63 && m >= 21 ? seg[m - 21] / mx : 0);
-    let best = 28, bestScore = -Infinity;
-    for (let r = 28; r <= 63; r++) {
-      const sc = Math.log(a(r) + 0.05) + 0.5 * Math.log(a(r + 7) + 0.05) + 0.3 * Math.log(a(r + 12) + 0.05);
-      if (sc > bestScore) { bestScore = sc; best = r; }
-    }
-    lows.push(best);
-  }
+export function lowestRiffNote(mono: Float32Array, frames: number[][], fixedBpm?: number, onsets?: number[][]): number | null {
+  const tuning = [64, 59, 55, 50, 45, 28]; // anything down to E1 may be in there
+  const r = transcribeRiff3(mono, frames, tuning, 0, { fixedBpm, onsets, repeats: false, shapes: false });
+  const lows = r.events.map((e) => Math.min(...e.notes.map((n) => tuning[n.s - 1] + n.f)));
   if (lows.length < 4) return null;
   lows.sort((a, b) => a - b);
   return lows[Math.floor(lows.length * 0.1)];
@@ -92,28 +74,6 @@ export function spectralFlux(x: Float32Array): Float32Array {
   return out;
 }
 
-function fft(re: Float32Array, im: Float32Array) {
-  const n = re.length;
-  for (let i = 1, j = 0; i < n; i++) {
-    let bit = n >> 1;
-    for (; j & bit; bit >>= 1) j ^= bit;
-    j ^= bit;
-    if (i < j) { [re[i], re[j]] = [re[j], re[i]]; [im[i], im[j]] = [im[j], im[i]]; }
-  }
-  for (let len = 2; len <= n; len <<= 1) {
-    const ang = (-2 * Math.PI) / len, wr = Math.cos(ang), wi = Math.sin(ang);
-    for (let i = 0; i < n; i += len) {
-      let cr = 1, ci = 0;
-      for (let k = 0; k < len / 2; k++) {
-        const a = i + k, b = a + len / 2;
-        const tr = re[b] * cr - im[b] * ci, ti = re[b] * ci + im[b] * cr;
-        re[b] = re[a] - tr; im[b] = im[a] - ti; re[a] += tr; im[a] += ti;
-        const t = cr * wr - ci * wi; ci = cr * wi + ci * wr; cr = t;
-      }
-    }
-  }
-}
-
 const maxNear = (a: Float32Array, i: number, r: number) => { let m = 0; for (let k = Math.max(0, i - r); k <= Math.min(a.length - 1, i + r); k++) m = Math.max(m, a[k]); return m; };
 const median = (w: number[]) => { const s = [...w].sort((a, b) => a - b), n = s.length; return n % 2 ? s[(n - 1) / 2] : (s[n / 2 - 1] + s[n / 2]) / 2; };
 
@@ -150,6 +110,16 @@ function gridAttacks(flux: Float32Array, bpm: number, origin: number, thr = 1.0)
   return { slots, hit };
 }
 
+/** The few tempos whose 16th grid fits the attacks best (local maxima of the grid score, 70-200 BPM) */
+export function tempoCandidates(flux: Float32Array, n = 6): number[] {
+  const sc: { b: number; s: number }[] = [];
+  for (let b = 70; b <= 200; b += 0.5) sc.push({ b, s: gridScore(flux, b).score });
+  const peaks = sc.filter((x, i) => i > 0 && i < sc.length - 1 && x.s >= sc[i - 1].s && x.s > sc[i + 1].s).sort((a, c) => c.s - a.s);
+  const out: number[] = [];
+  for (const p of peaks) { if (out.every((q) => Math.abs(q - p.b) / q > 0.03)) out.push(p.b); if (out.length >= n) break; }
+  return out;
+}
+
 /** Tempo + first grid line. fixedBpm skips the search but still finds where the beats sit. */
 export function riffTempo(flux: Float32Array, fixedBpm?: number): { bpm: number; origin: number } {
   if (fixedBpm) {
@@ -182,79 +152,80 @@ export function riffTempo(flux: Float32Array, fixedBpm?: number): { bpm: number;
 }
 
 /**
- * frames: Basic Pitch note activations, one row of 88 values (MIDI 21..108) per hop of 256 at 22,050 Hz.
+ * frames: Basic Pitch note activations, one row of 88 values (MIDI 21..108) per hop of 256 at 22,050 Hz (kept for callers;
+ * the notes come from harmonic analysis of the audio itself, which also sees the low strings of a distorted drop tuning).
  * tuning: open-string MIDI notes, highest string first (string 1 = tuning[0]).
  */
-export function transcribeRiff3(mono: Float32Array, frames: number[][], tuning: number[], capo: number, o: { fixedBpm?: number; ninth?: number; thr?: number; repeats?: boolean; octave?: number } = {}): Riff3Result {
-  const flux = spectralFlux(mono);
-  const { bpm, origin } = riffTempo(flux, o.fixedBpm);
-  const { slots, hit } = gridAttacks(flux, bpm, origin, o.thr ?? 1.0);
-  const attacks = slots.filter((_, i) => hit[i]);
+export interface Riff3Opts { /** how strongly roots are pulled toward the notes the riff keeps returning to */ settle?: number; /** false = single notes only (roots), for quick passes */ shapes?: boolean; /** Basic Pitch onset activations (frames x 88): the soft attacks the flux misses */ onsets?: number[][]; peaky?: number; bpThr?: number; fixedBpm?: number; repeats?: boolean; rel?: number; power?: number; pmKeep?: number }
+export function transcribeRiff3(mono: Float32Array, frames: number[][], tuning: number[], capo: number, o: Riff3Opts = {}): Riff3Result {
+    const flux = spectralFlux(mono);
+  const peaks = fluxPeaks(flux);
+  const bpCurve = o.onsets ? Float32Array.from(o.onsets, (r) => { let m = 0; for (const v of r) if (v > m) m = v; return m; }) : undefined;
+  const tOpts = { rel: o.rel, peaky: o.peaky, bpThr: o.bpThr, flux, bp: bpCurve };
+  const dur = mono.length / SR;
+  const first = riffTempo(flux, o.fixedBpm);
+  let { bpm: bpm0, origin: origin0 } = first;
+  if (!o.fixedBpm) {
+    // the grid search can lock onto a related tempo; the right one explains the attacks AND repeats bar after bar
+    const attacks = attackList(peaks, flux, bpCurve);
+    const cands = new Set<number>([first.bpm, ...tempoCandidates(flux)]);
+    for (const b of [...cands]) for (const k of [0.5, 2]) if (b * k >= 70 && b * k <= 200) cands.add(b * k);
+    let best = { score: -1, bpm: first.bpm, origin: first.origin };
+    for (const b of cands) {
+      const g = riffTempo(flux, b);
+      const tr0 = trackSlots(peaks, dur, g.bpm, g.origin, tOpts);
+      const f = gridFit(tr0, attacks);
+      // the search's own pick wins ties; very fast or slow readings are rarer than the half or double that fits as well
+      const prior = (b === first.bpm ? 1.35 : 1) * (b > 175 || b < 80 ? 0.86 : 1);
+      const score = Math.sqrt(f.tight) * (0.4 + f.repeat) * prior * (f.hits > 6 ? 1 : 0.3);
+      if (score > best.score) best = { score, bpm: g.bpm, origin: g.origin };
+    }
+    bpm0 = best.bpm; origin0 = best.origin;
+  }
+  const tr = trackSlots(peaks, dur, bpm0, origin0, tOpts);
+  const { bpm, origin } = tr;
+  const step = 60 / bpm / 4;
   const nStr = tuning.length;
   const low = tuning[nStr - 1] + capo;
-  const R: number[] = [];
-  for (let p = low; p <= low + 26; p++) R.push(p);
-  const act = (t: number, lag: number, w: number) => {
-    const i0 = Math.max(0, Math.floor((t + lag) * FPS));
-    const seg = new Float32Array(88);
-    for (let i = i0; i < Math.min(frames.length, i0 + w); i++) for (let k = 0; k < 88; k++) seg[k] = Math.max(seg[k], frames[i][k]);
-    for (let k = 0; k < Math.max(0, low - 21); k++) seg[k] = 0; // nothing sounds below the lowest string
-    return seg;
+  const hi = Math.min(tuning[0] + capo + 24, low + 30);
+  const ks: number[] = [];
+  tr.hit.forEach((h, k) => { if (h) ks.push(k); });
+  const infos = ks.map((k, i) => {
+    const t = tr.peak[k]!.t + ATTACK_LAG;
+    const until = i + 1 < ks.length ? tr.peak[ks[i + 1]]!.t + ATTACK_LAG : t + 0.25;
+    return analyzeHit(mono, t, until, low, hi);
+  });
+  const roots = settleRoots(infos, o.settle ?? 1);
+  // a power chord adds the fifth: the note model hears it as its own note, and the spectrum has partials no single note has
+  const bp5 = (t: number, root: number) => {
+    if (!frames.length || root + 7 > 108) return 0.5;
+    const i0 = Math.floor((t + 0.03) * FPS);
+    let mx = 1e-6, v = 0;
+    for (let i = i0; i < i0 + 7 && i < frames.length; i++) { for (let k = 0; k < 88; k++) if (frames[i][k] > mx) mx = frames[i][k]; v = Math.max(v, frames[i][root + 7 - 21] ?? 0); }
+    return v / mx;
   };
-  const at = (seg: Float32Array, midi: number) => (midi - 21 >= 0 && midi - 21 < 88 ? seg[midi - 21] : 0);
-  // emission scores per attack: root + fifth + octave of a power chord
-  const E = attacks.map((t) => {
-    const seg = act(t, 0.05, 24);
-    let mx = 1e-9; for (const v of seg) mx = Math.max(mx, v);
-    // the 5th and octave only count inside the riff range, which keeps high false roots unlikely
-    const top = R[R.length - 1];
-    const a = (p: number) => (p <= top ? at(seg, p) / mx : 0);
-    // a strong note an octave below means this candidate is probably an overtone of that lower root
-    const oct = o.octave ?? 0;
-    const below = (r: number) => (r - 12 >= low ? at(seg, r - 12) / mx : 0);
-    return R.map((r) => Math.log(a(r) + 0.05) + 0.5 * Math.log(a(r + 7) + 0.05) + 0.3 * Math.log(a(r + 12) + 0.05) - oct * below(r));
-  });
-  // smooth the roots across the riff (changing note costs a little)
-  const stay = 2.0;
-  const m = R.length;
-  let S = E.length ? E[0].slice() : [];
-  const back: Int16Array[] = [];
-  for (let i = 1; i < E.length; i++) {
-    let bestPrev = 0;
-    for (let j = 1; j < m; j++) if (S[j] > S[bestPrev]) bestPrev = j;
-    const bp = new Int16Array(m), next = new Array(m);
-    for (let j = 0; j < m; j++) {
-      const switchScore = S[bestPrev] - stay;
-      if (S[j] >= switchScore) { next[j] = S[j] + E[i][j]; bp[j] = j; } else { next[j] = switchScore + E[i][j]; bp[j] = bestPrev; }
+  const powerThr = o.power ?? 1.5;
+  const groups: PitchedNote[][] = infos.map((h, i) => {
+    const t = ks[i] * step;
+    const root = roots[i];
+    const pitches = [root];
+    if (o.shapes !== false) {
+      const att = tr.peak[ks[i]]!.t + ATTACK_LAG;
+      if (bp5(att, root) + 1.5 * h.fifth > powerThr && root + 7 <= hi) pitches.push(root + 7);
     }
-    back.push(bp); S = next;
-  }
-  const path: number[] = [];
-  if (E.length) {
-    let j = 0; for (let k = 1; k < m; k++) if (S[k] > S[j]) j = k;
-    path.unshift(j);
-    for (let i = back.length - 1; i >= 0; i--) { j = back[i][j]; path.unshift(j); }
-  }
-  const s6 = nStr, s5 = nStr - 1, s4 = nStr - 2;
-  const open = (s: number) => tuning[s - 1] + capo;
-  const ninth = o.ninth ?? 1.5;
-  const events: V2Event[] = attacks.map((t, i) => {
-    const r = R[path[i]];
-    const seg = act(t, 0.05, 16);
-    const sus = at(seg, r + 14) / Math.max(at(seg, r), 1e-3) > ninth;
-    const notes: { s: number; f: number }[] = [];
-    const add = (s: number, p: number) => { const f = p - open(s); if (s >= 1 && f >= 0 && f <= 24) notes.push({ s, f }); };
-    add(s6, r); add(s5, r + 7);
-    if (sus && nStr >= 3) add(s4, r + 14);
-    if (!notes.length) add(s5, r);
-    // never hand back a shape a hand can't hold: keep chords within a 4-fret span
-    const fr = notes.filter((n) => n.f > 0).map((n) => n.f);
-    if (fr.length && Math.max(...fr) - Math.min(...fr) > 4) notes.splice(1);
-    const end = attacks[i + 1] ?? t + 60 / bpm / 4;
-    return { start: t, end, notes, pm: notes.length <= 2, score: 1 };
+    return pitches.map((pitch, j) => ({ onset: t, offset: t + step, pitch, score: 1 - j * 0.1 }));
   });
+  const fingered = fingerNotes(groups, { tuning, capo, useModel: false }).groups;
+  const pmKeep = o.pmKeep ?? 0.68;
+  const events: V2Event[] = [];
+  fingered.forEach((g, i) => {
+    if (!g.length) return;
+    const t = origin + ks[i] * step;
+    events.push({ start: t, end: t + step, notes: g.map((n) => ({ s: n.s, f: n.f })), pm: infos[i].hfKeep < pmKeep, score: 1 });
+  });
+  for (let i = 0; i < events.length; i++) events[i].end = events[i + 1]?.start ?? events[i].start + step;
   const cleaned = o.repeats === false ? events : fixByRepeats(events, bpm, origin);
-  return { events: cleaned, bpm, origin, attacks };
+  return { events: cleaned, bpm, origin, attacks: events.map((e) => e.start) };
 }
 
 /**
