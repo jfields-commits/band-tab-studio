@@ -1,5 +1,5 @@
 import { exclusive } from './renderlock';
-import { guideEvents, PlaybackGuide } from './guide';
+import { guideEvents } from './guide';
 // Studio tone engine.
 // Guitar and bass are rendered from the tab as clean "DI" takes (with human picking
 // dynamics, and a second take for double-tracking), then played through real amp
@@ -8,11 +8,11 @@ import { guideEvents, PlaybackGuide } from './guide';
 import * as alphaTab from '@coderline/alphatab';
 import { NamEngine, NamNode, IrNode, fetchModel, fetchIr } from 'neural-amp-modeler-wasm';
 import type { ToneData, TrackKind, Fx } from './model';
-import { renderDrums, KITS } from './drums';
-import { getCached, putCached, hashKey } from './audiocache';
+import { renderDrums, prefetchKit, KITS } from './drums';
+import { getCached, putCached, hashKey, warmCache } from './audiocache';
 import { buildTightener, schedulePlayPm, isSampledAmp, dbToLin, PLAY_PM, PLAY_PM_CLEAN, type PlayVoicing, type PlayPmEvent } from './playchain';
-import { renderPlayTakes } from './hq/takes';
-import { trackEvents, type NoteEvent } from './hq/events';
+import { renderPlayTakes, prefetchPlayBank, warmWorkers, headEvents } from './hq/takes';
+import { trackEvents, generateMidi, type NoteEvent, type SongMidi } from './hq/events';
 import { connectPicks, pmOnsets } from './hq/schedule';
 
 export interface AmpDef {
@@ -203,6 +203,13 @@ export const GENRES: GenrePreset[] = [
 ];
 
 const SOUND_FILES = ['p024', 'p026', 'p027', 'p028', 'p029', 'p030', 'p033', 'p034', 'p035'];
+/** The sound-bank files a General MIDI program can sound from (null: load them all) */
+export function soundFileNames(program: number): string[] | null {
+  const name = (n: number) => 'p' + String(n).padStart(3, '0');
+  const want = program >= 24 && program <= 31 ? [24, 25, 26, 27, 28, 29, 30, 31] : program >= 32 && program <= 39 ? [program] : null;
+  const files = want?.map(name).filter((f) => SOUND_FILES.includes(f));
+  return files?.length ? files : null;
+}
 export const DIV: Record<string, number> = { '4': 1, '8': 0.5, '8d': 0.75, '16': 0.25, '4d': 1.5 };
 
 interface TrackVoice {
@@ -219,9 +226,21 @@ interface TrackVoice {
   /** where the DI came from: the recorded samples (heavy chain, tight palm mutes) or the GM soundfont */
   dsrc: PlaySource; play: PlayVoicing | null;
   probeIn: AnalyserNode; probeOut: AnalyserNode; bypassed: boolean; postIn: AudioNode; ampOut: AudioNode;
-  buf: AudioBuffer | null; bsrc: AudioBufferSourceNode | null;
+  buf: AudioBuffer | null; bsrc: AudioBufferSourceNode | null; fade: GainNode | null;
+  /** seconds up to which `buf` is exactly what the whole song renders to (Infinity once the whole song is there) */
+  validEnd: number;
 }
+/** What plays on the audio clock: a track voice or the click */
+interface ClockSource { buf: AudioBuffer | null; bsrc: AudioBufferSourceNode | null; fade: GainNode | null; validEnd: number }
 
+/** Timing marks for cold-start measurement (localhost only): window.__btsMarks = [[label, ms since page start], ...] */
+export function mark(label: string) {
+  try {
+    if (location.hostname !== 'localhost') return;
+    const g = globalThis as any;
+    (g.__btsMarks ??= []).push([label, Math.round(performance.now())]);
+  } catch { /* ignore */ }
+}
 export type PlaySource = 'samples' | 'gm';
 export const PLAY_SRC_KEY = 'bts-play-src';
 /** A/B and test switch: localStorage['bts-play-src'] = 'gm' plays the old General MIDI synth through the chain */
@@ -247,12 +266,46 @@ export async function sampledOrFallback<T>(samples: () => Promise<T>, fallback: 
   try { return { value: await samples(), src: 'samples' }; } catch (e) { onFallback?.(e); return { value: await fallback(), src: 'gm' }; }
 }
 
+/** one stretch of audio for a track: a WAV, how many takes (channels) it holds and how much of the start of the song it is exact for */
+interface HeadRequest { end: number; out: { validEnd: number } }
+interface Rendered { blob: Blob; channels: number; seconds: number; validEnd: number }
+interface StageOut extends Rendered { dsrc: PlaySource }
+interface PendingItem {
+  t: { id: string; kind: TrackKind; tone: ToneData; key: string }; url: string; blob?: Blob; channels: number; seconds: number; rk: string;
+  pmEv?: { t: number; pm: boolean; n?: number; dur?: number }[] | null; dsrc?: PlaySource; validEnd: number;
+}
+interface TrackWork {
+  t: { id: string; kind: TrackKind; tone: ToneData; key: string }; ti: number; rk: string; ck: string; gk: string;
+  wantSamples: boolean; events: NoteEvent[]; tuning: number[];
+  /** a whole render found in the browser cache */
+  hit: { blob: Blob; channels: number; seconds: number } | null;
+  /** seconds from the start that the audio held so far is exact for (0 = none) */
+  have: number; settled: boolean; installed: boolean; dsrc: PlaySource;
+  pmEv: { t: number; pm: boolean; n?: number; dur?: number }[] | null;
+}
+interface MetroWork { key: string; hit: { blob: Blob; channels: number; seconds: number } | null; have: number; settled: boolean }
+const CANCELLED = new Error('superseded by a newer render');
+/** how much playing time the first stretch holds beyond the playhead */
+const HEAD_SECONDS = 8;
+/** The ends (in seconds from the song's start) of the stretches rendered one after another; the last is the whole song. */
+export function stageLadder(from: number, total: number): number[] {
+  const first = Math.max(0, from) + HEAD_SECONDS;
+  const out: number[] = [];
+  if (first < total - 10) {
+    out.push(first);
+    // a second, longer stretch gives a slow device room to render the whole song while the first one plays
+    if (first + 30 < total - 20) out.push(first + 30);
+  }
+  out.push(Infinity);
+  return out;
+}
+
 export class StudioEngine implements alphaTab.synth.IExternalMediaHandler {
   ctx: AudioContext;
   private engine: Promise<NamEngine>;
   private soundFonts: Promise<Uint8Array[]> | null = null;
   private voices = new Map<string, TrackVoice>();
-  private metro: { el: HTMLAudioElement; url: string; gain: GainNode; src: MediaElementAudioSourceNode; key: string; buf: AudioBuffer | null; bsrc: AudioBufferSourceNode | null } | null = null;
+  private metro: { el: HTMLAudioElement; url: string; gain: GainNode; src: MediaElementAudioSourceNode; key: string; buf: AudioBuffer | null; bsrc: AudioBufferSourceNode | null; fade: GainNode | null; validEnd: number } | null = null;
   /** When set, tracks play from decoded buffers on the audio clock (sample-locked, immune to page stalls) */
   private clock: { t0: number; pos: number } | null = null;
   private master: GainNode;
@@ -265,8 +318,6 @@ export class StudioEngine implements alphaTab.synth.IExternalMediaHandler {
   private _rate = 1;
   private _vol = 1;
   private durationMs = 0;
-  private guide: PlaybackGuide | null = null;
-  private guideScore: alphaTab.model.Score | null = null;
   private levels = new Map<string, number>();
   private settings: MasterSettings = { ...DEFAULT_MASTER };
   metronome = false;
@@ -281,6 +332,8 @@ export class StudioEngine implements alphaTab.synth.IExternalMediaHandler {
 
   constructor() {
     this.ctx = new AudioContext({ sampleRate: 48000, latencyHint: 'interactive' });
+    warmCache();
+    warmWorkers();
     this.engine = NamEngine.attach(this.ctx, { assetBaseUrl: '/nam/' });
     this.master = this.ctx.createGain();
     this.low = this.ctx.createBiquadFilter(); this.low.type = 'lowshelf'; this.low.frequency.value = 120;
@@ -301,29 +354,9 @@ export class StudioEngine implements alphaTab.synth.IExternalMediaHandler {
   }
 
   // ---------- IExternalMediaHandler ----------
-  /** Start a temporary guide only on a cold first load. Keep count-in and click
-   * on the normal, sample-accurate path. */
-  previewWhileLoading(api: alphaTab.AlphaTabApi, tracks: { id: string; kind: TrackKind }[]) {
-    if (this.countIn || this.metronome || this.voices.size || this.pending.length || !api.score || !this.output) return false;
-    try {
-      const timeline = guideEvents(this.guideScore ?? api.score, api.settings, tracks);
-      if (!timeline.hits.length) return false;
-      this.durationMs = timeline.duration * 1000;
-      this.pendingPos = Math.max(0, api.timePosition / 1000);
-      this.guide = new PlaybackGuide(this.ctx, this.master, timeline, this.levels, seconds => {
-        this.output?.updatePosition(seconds * 1000);
-      });
-      this.onBusy(true, 'Preview audio');
-      return true;
-    } catch (e) {
-      this.errors.push('guide: ' + e);
-      return false;
-    }
-  }
   get backingTrackDuration() { return this.durationMs; }
   get playbackRate() { return this._rate; }
   set playbackRate(v: number) {
-    if (this.guide && this._rate !== v) this.guide.start(this.guide.position, v);
     const wasClock = !!this.clock && this.playing;
     if (wasClock && v !== 1) { const p = this.stopClock(); for (const el of this.elements()) el.currentTime = p; this.playing = false; this._rate = v; void this.start(); }
     this._rate = v;
@@ -337,15 +370,17 @@ export class StudioEngine implements alphaTab.synth.IExternalMediaHandler {
   }
   seekTo(ms: number) {
     this.pendingPos = Math.max(0, ms / 1000);
-    this.guide?.start(this.pendingPos, this._rate);
     for (const el of this.elements()) el.currentTime = Math.max(0, ms / 1000);
-    if (this.clock && this.playing) this.startClock(Math.max(0, ms / 1000));
+    if (this.clock && this.playing) {
+      const at = Math.max(0, ms / 1000);
+      if (this.covers(at)) this.startClock(at);
+      else this.stall(at);
+    } else this.wantCoverage(Math.max(0, ms / 1000));
     this.output?.updatePosition(ms);
   }
   /** set by the editor: stop the transport when audio could not start, so the cursor never runs in silence */
   onStartFailed: () => void = () => {};
   play() {
-    if (this.guide) return this.guide.start(this.pendingPos, this._rate);
     this.start().catch((e) => {
       this.errors.push('start: ' + (e?.message || e));
       this.playing = false; this.stopClock();
@@ -354,11 +389,8 @@ export class StudioEngine implements alphaTab.synth.IExternalMediaHandler {
     });
   }
   pause() {
-    if (this.guide) {
-      this.pendingPos = this.guide.position;
-      this.guide.stop();
-      this.guide = null;
-    }
+    this.startEpoch++;
+    if (this.stalled) { this.stalled = false; this.onBusy(false); }
     if (this.clock) { const p = this.stopClock(); for (const el of this.elements()) el.currentTime = p; }
     this.playing = false;
     this.loopGen++;
@@ -373,12 +405,15 @@ export class StudioEngine implements alphaTab.synth.IExternalMediaHandler {
   }
 
   private starting: Promise<void> | null = null;
-  private start(): Promise<void> {
+  private start(resume = false): Promise<void> {
     // one start at a time: a second Play press while starting must not launch a second copy of every track
-    if (!this.starting) this.starting = this.startNow().finally(() => { this.starting = null; });
+    if (!this.starting) this.starting = this.startNow(resume).finally(() => { this.starting = null; });
     return this.starting;
   }
-  private async startNow() {
+  /** bumped by every pause, so a start that was waiting for audio does not begin after the player paused */
+  private startEpoch = 0;
+  private async startNow(resume: boolean) {
+    const epoch = this.startEpoch;
     if (this.ctx.state !== 'running') await this.ctx.resume();
     if ((this.ctx.state as string) !== 'running') {
       this.onNotice('Your browser blocked sound. Tap Play again.');
@@ -388,11 +423,21 @@ export class StudioEngine implements alphaTab.synth.IExternalMediaHandler {
     if (this.pending.length) { await this.buildPending(); for (const el of this.elements()) el.currentTime = this.pendingPos; }
     if (this.metroPending) this.buildMetro();
     if (this.metro && !this.metro.buf) await this.metroDecoded;
-    const els = this.elements();
+    let els = this.elements();
     if (!els.length) return;
     if (this.playing) return;
+    // the first seconds of a song are ready before the rest: wait only when the player is about to run past what is rendered
+    // (slowed-down playback uses the whole rendered songs, so it waits for them)
+    const at0 = els[0].currentTime;
+    if (this._rate !== 1) await this.waitSettled();
+    else if (!this.covers(at0)) await this.waitCovered(at0);
+    if (epoch !== this.startEpoch) return;
+    if (this.pending.length) await this.buildPending();
+    els = this.elements();
+    if (!els.length || epoch !== this.startEpoch) return;
     const lead = els[0];
-    if (this.countIn) await this.playCountIn();
+    if (this.countIn && !resume) await this.playCountIn();
+    if (epoch !== this.startEpoch) return;
     const t = lead.currentTime;
     for (const el of els) { el.currentTime = t; el.playbackRate = this._rate; (el as any).preservesPitch = true; }
     if (this.canClock()) {
@@ -400,6 +445,7 @@ export class StudioEngine implements alphaTab.synth.IExternalMediaHandler {
       for (const el of els) el.pause();
       this.playing = true;
       this.startClock(t);
+      mark('clock started (first sound)');
     } else {
       this.playing = true;
       const results = await Promise.all(els.map((el) => el.play().then(() => true).catch((e) => { this.errors.push('play: ' + e); return false; })));
@@ -407,6 +453,72 @@ export class StudioEngine implements alphaTab.synth.IExternalMediaHandler {
     }
     this.watchdog();
     this.runLoop();
+  }
+
+  // ---------- what is rendered so far ----------
+  /** True while the player is held back because the audio ahead of it is still being rendered */
+  private stalled = false;
+  /** the first second at which any voice's audio stops matching the whole song (Infinity when everything is rendered) */
+  private coveredEnd() {
+    let end = Infinity;
+    for (const v of this.voices.values()) end = Math.min(end, v.validEnd);
+    if (this.metro) end = Math.min(end, this.metro.validEnd);
+    return end;
+  }
+  private covers(t: number) { return this.coveredEnd() > t + 0.6; }
+  private covWaiters: { t: number; res: () => void; rej: (e: Error) => void }[] = [];
+  private settledWaiters: { res: () => void; rej: (e: Error) => void }[] = [];
+  /** the render that was asked for last failed after the first seconds were playable */
+  private renderError: Error | null = null;
+  /** Ask the renderer to have the audio around `t` ready soon (a seek or a loop jump past what is rendered) */
+  private wantCoverage(t: number) {
+    if (this.settled || this.covers(t)) return;
+    this.coverNeed = t;
+  }
+  private waitCovered(t: number): Promise<void> {
+    if (this.covers(t) || this.settled) return Promise.resolve();
+    if (this.renderError) return Promise.reject(this.renderError);
+    this.onBusy(true, 'Preparing audio…');
+    this.wantCoverage(t);
+    return new Promise<void>((res, rej) => this.covWaiters.push({ t, res: () => { this.onBusy(false); res(); }, rej: (e) => { this.onBusy(false); rej(e); } }));
+  }
+  /** resolves when every track (and the click) has its whole song rendered */
+  waitSettled(): Promise<void> {
+    if (this.settled) return Promise.resolve();
+    if (this.renderError) return Promise.reject(this.renderError);
+    this.onBusy(true, 'Preparing audio…');
+    return new Promise<void>((res, rej) => this.settledWaiters.push({ res: () => { this.onBusy(false); res(); }, rej: (e) => { this.onBusy(false); rej(e); } }));
+  }
+  private notifyCoverage() {
+    const left: typeof this.covWaiters = [];
+    for (const w of this.covWaiters) if (this.settled || this.covers(w.t)) w.res(); else left.push(w);
+    this.covWaiters = left;
+    if (this.settled) { for (const w of this.settledWaiters.splice(0)) w.res(); }
+  }
+  private failWaiters(e: Error) {
+    this.renderError = e;
+    for (const w of this.covWaiters.splice(0)) w.rej(e);
+    for (const w of this.settledWaiters.splice(0)) w.rej(e);
+  }
+  /** Playback reached the end of the rendered audio before the rest was ready: hold still (silently) until it is, then carry on */
+  private stall(at: number) {
+    if (this.clock) this.stopClock();
+    cancelAnimationFrame(this.raf);
+    this.loopGen++;
+    this.playing = false;
+    for (const el of this.elements()) { el.pause(); el.currentTime = at; }
+    this.stalled = true;
+    const epoch = this.startEpoch;
+    void this.waitCovered(at).then(() => {
+      if (!this.stalled || epoch !== this.startEpoch) return;
+      this.stalled = false;
+      void this.start(true).catch((e) => { this.errors.push('resume: ' + (e?.message || e)); this.onStartFailed(); });
+    }, (e) => {
+      if (!this.stalled) return;
+      this.stalled = false;
+      this.onNotice('Could not prepare the sound: ' + (e?.message || e));
+      this.onStartFailed();
+    });
   }
 
   /** Moves the cursor from whichever tracks are playing right now, so rebuilt tracks don't leave it behind */
@@ -422,6 +534,8 @@ export class StudioEngine implements alphaTab.synth.IExternalMediaHandler {
           const now = this.clockPos();
           this.output?.updatePosition(now * 1000);
           if (now * 1000 >= this.durationMs) { this.stopClock(); this.playing = false; for (const el of this.elements()) el.currentTime = now; return; }
+          // out of rendered audio (a long song on a slow device): wait for it instead of running on in silence
+          if (this.coveredEnd() - now < 0.15) { this.stall(now); return; }
           this.raf = requestAnimationFrame(tick);
           return;
         }
@@ -458,7 +572,7 @@ export class StudioEngine implements alphaTab.synth.IExternalMediaHandler {
   errors: string[] = [];
   private rewired = false;
   private masterProbe: AnalyserNode | null = null;
-  private pending: { t: { id: string; kind: TrackKind; tone: ToneData; key: string }; url: string; channels: number; seconds: number; rk: string; pmEv?: { t: number; pm: boolean; n?: number; dur?: number }[] | null; dsrc?: PlaySource }[] = [];
+  private pending: PendingItem[] = [];
   private pendingOrder: string[] = [];
 
   /** Measure what every track is doing right now */
@@ -531,7 +645,6 @@ export class StudioEngine implements alphaTab.synth.IExternalMediaHandler {
   setMix(id: string, mute: boolean, solo: boolean, anySolo: boolean, vol: number) {
     const on = anySolo ? solo : !mute;
     this.levels.set(id, on ? vol : 0);
-    this.guide?.setLevel(id, on ? vol : 0);
     this.voices.get(id)?.mix.gain.setTargetAtTime(on ? vol : 0, this.ctx.currentTime, 0.01);
   }
   /**
@@ -639,18 +752,37 @@ export class StudioEngine implements alphaTab.synth.IExternalMediaHandler {
   }
 
   // ---------- rendering ----------
+  private soundFile(f: string) {
+    let p = this.soundFileCache.get(f);
+    if (!p) { p = fetch(`/sounds/${f}.sf3`).then(async (r) => { if (!r.ok) throw new Error(`${f}: HTTP ${r.status}`); return new Uint8Array(await r.arrayBuffer()); }); p.catch(() => this.soundFileCache.delete(f)); this.soundFileCache.set(f, p); }
+    return p;
+  }
+  private soundFileCache = new Map<string, Promise<Uint8Array>>();
   private loadSoundFonts() {
-    if (!this.soundFonts) this.soundFonts = Promise.all(SOUND_FILES.map(async (f) => new Uint8Array(await (await fetch(`/sounds/${f}.sf3`)).arrayBuffer())));
+    if (!this.soundFonts) this.soundFonts = Promise.all(SOUND_FILES.map((f) => this.soundFile(f)));
     return this.soundFonts;
+  }
+  /**
+   * The sound banks a track's program can sound from: the guitar family for a guitar, only its own for a bass (the synth parses every
+   * bank it is given, which costs about a second of a first render for the nine; the sound is the same). Everything else gets them all.
+   */
+  private soundFontsFor(program: number): Promise<Uint8Array[]> {
+    const files = soundFileNames(program);
+    return files ? Promise.all(files.map((f) => this.soundFile(f))) : this.loadSoundFonts();
   }
 
   /** One take of a pitched track; seed changes the picking dynamics */
-  private renderPcm(api: alphaTab.AlphaTabApi, keep: number | 'metronome', human = 0, seed = 1, tone?: ToneData): Promise<AudioBuffer> {
-    return exclusive(() => this.renderPcmNow(api, keep, human, seed, tone));
+  private renderPcm(api: alphaTab.AlphaTabApi, keep: number | 'metronome', human = 0, seed = 1, tone?: ToneData, head?: HeadRequest, gen?: number): Promise<AudioBuffer> {
+    return exclusive(async () => {
+      // a render that a newer one has replaced does not take its turn at the synth
+      if (gen !== undefined && gen !== this.syncGen) throw CANCELLED;
+      return this.renderPcmNow(api, keep, human, seed, tone, head);
+    });
   }
-  private async renderPcmNow(api: alphaTab.AlphaTabApi, keep: number | 'metronome', human = 0, seed = 1, tone?: ToneData): Promise<AudioBuffer> {
+  private async renderPcmNow(api: alphaTab.AlphaTabApi, keep: number | 'metronome', human = 0, seed = 1, tone?: ToneData, head?: HeadRequest): Promise<AudioBuffer> {
     const score = api.score!;
-    const soundFonts = await this.loadSoundFonts();
+    const soundFonts = await (typeof keep === 'number' ? this.soundFontsFor(score.tracks[keep].playbackInfo.program) : this.loadSoundFonts());
+    mark(`gm ${keep} soundfonts ready`);
     const o = new alphaTab.synth.AudioExportOptions();
     const sr = this.sr;
     o.sampleRate = sr;
@@ -661,13 +793,13 @@ export class StudioEngine implements alphaTab.synth.IExternalMediaHandler {
     // humanize the picking, start the export (it reads the notes right away), then put the notes back.
     // No awaits in between, so takes rendered at the same time can't mix up each other's notes.
     const touched: [any, number][] = [];
-    if (typeof keep === 'number' && human > 0) {
+    const humanize = (sc: alphaTab.model.Score, record: [any, number][] | null) => {
       let s = seed * 9301 + 49297;
       const rnd = () => { s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296; };
-      for (const bar of score.tracks[keep].staves[0].bars) for (const voice of bar.voices) for (const beat of voice.beats) {
+      for (const bar of sc.tracks[keep as number].staves[0].bars) for (const voice of bar.voices) for (const beat of voice.beats) {
         const onBeat = beat.playbackStart % 960 === 0;
         for (const n of beat.notes) {
-          touched.push([n, n.dynamics]);
+          record?.push([n, n.dynamics]);
           const r = rnd();
           let d = n.dynamics;
           if (onBeat && r < 0.35 * human) d++;
@@ -676,11 +808,13 @@ export class StudioEngine implements alphaTab.synth.IExternalMediaHandler {
           n.dynamics = Math.max(2, Math.min(7, d));
         }
       }
-    }
+    };
+    if (typeof keep === 'number' && human > 0) humanize(score, touched);
     const runExport = async (): Promise<Float32Array[]> => {
       const out: Float32Array[] = [];
       let n = 0;
       const ex = await api.exportAudio(o);
+      mark(`gm ${keep} export created`);
       try {
         for (;;) {
           const c = await ex.render(10000);
@@ -692,6 +826,16 @@ export class StudioEngine implements alphaTab.synth.IExternalMediaHandler {
       return out;
     };
     let chunks: Float32Array[] = [];
+    // only the first bars of the song (a render of them is the start of the whole render): `plain` is then that shorter score
+    const J = alphaTab.model.JsonConverter;
+    let plain: any = null;
+    if (head) {
+      try {
+        const cut = this.headCut(api, J.scoreToJsObject(score), head.end);
+        if (cut) { plain = cut.plain; head.out.validEnd = cut.validEnd; } else head.out.validEnd = Infinity;
+      } catch (e) { this.errors.push('head: ' + (e as Error)?.message); head.out.validEnd = Infinity; }
+    }
+    if (head) mark(`gm ${keep} head cut ${head.out.validEnd === Infinity ? 'none' : 'ok'}`);
     // palm mutes: the synth plays them as slightly shorter open notes, so they ring like open strings.
     // Render them separately with the muted-guitar sound and mix that in, so chugs actually chug.
     const track = typeof keep === 'number' ? score.tracks[keep] : null;
@@ -702,8 +846,7 @@ export class StudioEngine implements alphaTab.synth.IExternalMediaHandler {
     try {
       if (track && hasPm) {
         // work on copies of the score, never the one on screen (the editor reads its notes while we render)
-        const J = alphaTab.model.JsonConverter;
-        const plain = J.scoreToJsObject(score);
+        plain ??= J.scoreToJsObject(score);
         const copyWith = (pm: boolean) => {
           const c = J.jsObjectToScore(plain, api.settings);
           const ct = c.tracks[keep as number];
@@ -730,6 +873,15 @@ export class StudioEngine implements alphaTab.synth.IExternalMediaHandler {
         const mix = new Float32Array(len);
         for (let k = 0; k < len; k++) mix[k] = (flatOpen[k] ?? 0) + style.pre.gain * (muted[k] ?? 0);
         chunks = [mix];
+      } else if (plain) {
+        const c = J.jsObjectToScore(plain, api.settings);
+        c.finish(api.settings);
+        // the copy does not carry the picking dynamics the whole-song render got on the real score: same draws, same notes
+        if (typeof keep === 'number' && human > 0) humanize(c, null);
+        const anyApi = api as any;
+        const real = anyApi._score;
+        anyApi._score = c;
+        try { chunks = await runExport(); } finally { if (anyApi._score === c) anyApi._score = real; }
       } else chunks = await runExport();
     } finally { for (const [n, d] of touched) n.dynamics = d; }
     let total = 0;
@@ -779,11 +931,12 @@ export class StudioEngine implements alphaTab.synth.IExternalMediaHandler {
   private ampCache = new Map<string, Promise<string>>();
   private irCache = new Map<string, Promise<AudioBuffer>>();
 
-  private async buildVoice(id: string, kind: TrackKind, tone: ToneData, url: string, key: string, channels: number, pmEv?: { t: number; pm: boolean; n?: number; dur?: number }[] | null, dsrc: PlaySource = 'gm'): Promise<TrackVoice> {
+  private async buildVoice(id: string, kind: TrackKind, tone: ToneData, url: string, key: string, channels: number, pmEv?: { t: number; pm: boolean; n?: number; dur?: number }[] | null, dsrc: PlaySource = 'gm', blob?: Blob, validEnd = Infinity): Promise<TrackVoice> {
     const ctx = this.ctx;
     const def = kind === 'drums' ? null : AMPS[tone.amp] ?? AMPS.clean;
     // recorded DI through the heavy chain (tightener, hotter amp, post EQ, tight palm mutes); the soundfont keeps the old voicing
     const play = kind === 'guitar' && dsrc === 'samples' && def?.play ? def.play : null;
+    mark(`voice ${id} build start`);
     const el = this.makeElement(url);
     const src = ctx.createMediaElementSource(el);
     const input = ctx.createGain();
@@ -826,15 +979,21 @@ export class StudioEngine implements alphaTab.synth.IExternalMediaHandler {
       }
       if (def?.model) {
         const engine = await this.engine;
+        mark(`voice ${id} nam engine ready`);
         const amp = await engine.createNode();
         if (!this.ampCache.has(def.model)) this.ampCache.set(def.model, fetchModel(`/amps/${def.model}`));
-        await amp.loadModel(await this.ampCache.get(def.model)!);
+        const modelData = await this.ampCache.get(def.model)!;
+        mark(`voice ${id} nam model fetched`);
+        await amp.loadModel(modelData);
+        mark(`voice ${id} nam model loaded`);
         node.connect(amp); node = amp; amps.push(amp);
       }
       if (def?.ir) {
         const ir = new IrNode(ctx);
         if (!this.irCache.has(def.ir)) this.irCache.set(def.ir, fetchIr(ctx, `/amps/${def.ir}`));
-        ir.load(await this.irCache.get(def.ir)!, { mix: kind === 'bass' && !def.model ? 0.6 : 1 });
+        const irBuf = await this.irCache.get(def.ir)!;
+        mark(`voice ${id} ir fetched`);
+        ir.load(irBuf, { mix: kind === 'bass' && !def.model ? 0.6 : 1 });
         node.connect(ir.input); node = ir.output; irs.push(ir);
       }
       // a single take sits in the middle; two takes go hard left and right
@@ -899,8 +1058,10 @@ export class StudioEngine implements alphaTab.synth.IExternalMediaHandler {
     highCut.connect(delay); delay.connect(dlp); dlp.connect(delayFb); delayFb.connect(delay); dlp.connect(delayWet); delayWet.connect(level);
     const mixG = ctx.createGain(); const send = ctx.createGain();
     level.connect(mixG); mixG.connect(this.master); mixG.connect(send); send.connect(this.roomIn);
-    const buf = await this.decodeUrl(url);
-    const v: TrackVoice = { id, kind, el, url, src, input, pre, boost, boostGain, comp, comps, amps, irs, lowCut, mid, highCut, chorusWet, chorusLfo, delay, delayFb, delayWet, level, mix: mixG, send, key, ampId: tone.amp, tone, dsrc, play, probeIn, probeOut, bypassed: false, postIn: lowCut, ampOut: post, buf, bsrc: null, pmLp, pmGain, pmEv: pmEv ?? null };
+    mark(`voice ${id} chain wired`);
+    const buf = blob ? await this.decodeBlob(blob) : await this.decodeUrl(url);
+    mark(`voice ${id} decoded`);
+    const v: TrackVoice = { id, kind, el, url, src, input, pre, boost, boostGain, comp, comps, amps, irs, lowCut, mid, highCut, chorusWet, chorusLfo, delay, delayFb, delayWet, level, mix: mixG, send, key, ampId: tone.amp, tone, dsrc, play, probeIn, probeOut, bypassed: false, postIn: lowCut, ampOut: post, buf, bsrc: null, fade: null, validEnd, pmLp, pmGain, pmEv: pmEv ?? null };
     return v;
   }
 
@@ -911,35 +1072,107 @@ export class StudioEngine implements alphaTab.synth.IExternalMediaHandler {
     URL.revokeObjectURL(v.url);
   }
 
-  /** Make sure every track has audio for the current tab. Only changed tracks are rendered again. */
+  // ---------- staged rendering ----------
+  // A song is not rendered in one go any more. The first seconds from the playhead of every changed track are rendered first
+  // (a few percent of the work), so Play can start the real tone almost at once; longer and longer stretches follow in the
+  // background and replace the short ones sample-for-sample (a render of the first N seconds is identical to the start of the
+  // whole render: same notes, same random seeds, same chain). Only whole renders are kept in the browser cache.
+
+  /** Everything the song has is rendered (nothing left to do in the background) */
+  private settled = true;
+  private syncGen = 0;
+  /** a seek or loop asked for audio around this second; -1 = nobody */
+  private coverNeed = -1;
+  private songSec = 0;
+  private runner: Promise<void> | null = null;
+  /** the click render key the running render is producing */
+  private metroTarget = '';
+
+  /** Seconds the song runs, from the same MIDI the player follows (repeats played out) */
+  private songSecondsOf(api: alphaTab.AlphaTabApi, midi?: SongMidi): number {
+    try { return guideEvents(api.score!, api.settings, [], midi?.mf).duration; } catch { return 0; }
+  }
+
+  /**
+   * The first bars of a song as a score of its own, long enough to play `end` seconds. Its audio is the same as the song's up to
+   * `validEnd`. Null when it would be the whole song.
+   */
+  private headCut(api: alphaTab.AlphaTabApi, plain: any, end: number): { plain: any; validEnd: number } | null {
+    const J = alphaTab.model.JsonConverter;
+    const masterBars: any[] = plain.get('masterbars');
+    const total = masterBars.length;
+    const whole = this.songSec;
+    if (total < 3 || !(whole > end + 2)) return null;
+    let K = Math.min(total, Math.max(2, Math.ceil((total * end) / whole) + 1));
+    for (;;) {
+      if (K >= total) return null;
+      const cut = new Map(plain);
+      cut.set('masterbars', masterBars.slice(0, K));
+      cut.set('tracks', (plain.get('tracks') as any[]).map((t) => {
+        const t2 = new Map(t);
+        t2.set('staves', (t.get('staves') as any[]).map((st) => { const s2 = new Map(st); s2.set('bars', (st.get('bars') as any[]).slice(0, K)); return s2; }));
+        return t2;
+      }));
+      const c = J.jsObjectToScore(cut, api.settings);
+      c.finish(api.settings);
+      const dur = this.songSecondsOf2(c, api.settings);
+      if (dur >= end + 1) return { plain: cut, validEnd: dur - 0.1 };
+      K = Math.min(total, Math.ceil(K * 1.5) + 1);
+    }
+  }
+  private songSecondsOf2(score: alphaTab.model.Score, settings: alphaTab.Settings): number {
+    try { return guideEvents(score, settings, []).duration; } catch { return 0; }
+  }
+
+  /** Make sure every track has audio for the current tab. Only changed tracks are rendered again, short stretch first. */
   async sync(api: alphaTab.AlphaTabApi, tracks: { id: string; kind: TrackKind; tone: ToneData; key: string }[], metroKey: string) {
     if (!api.score) return;
     const wasPlaying = this.playing;
-    const pos = this.elements()[0]?.currentTime;
+    const pos = this.clock ? this.clockPos() : this.elements()[0]?.currentTime;
     const force = playSourceOverride();
     const renderKey = (t: { kind: TrackKind; tone: ToneData; key: string }, amp = t.tone.amp, src: PlaySource = playSourceFor(t.kind, t.tone.amp, force)) => t.key + '|' + (t.kind === 'drums' ? `${t.tone.kit}|${t.tone.human}` : `${amp}|${this.isDouble(t)}|${t.tone.human}|${t.tone.pmStyle ?? 'tight'}`) + (this.hq ? '|hq' + this.takes(t) : '') + (src === 'samples' ? '|smp' : '');
-    const changed = tracks.filter((t) => { const p = this.pending.find((q) => q.t.id === t.id); const k = p ? p.rk : this.voices.get(t.id)?.key; return k !== renderKey(t); });
+    // what each track has: nothing, audio of an older version, the first seconds of this version, or all of it
+    const stateOf = (id: string, rk: string): 'none' | 'stale' | 'head' | 'full' => {
+      const p = this.pending.find((q) => q.t.id === id);
+      const v = this.voices.get(id);
+      const have = p ? { rk: p.rk, end: p.validEnd } : v ? { rk: v.key, end: v.validEnd } : null;
+      if (!have) return 'none';
+      return have.rk !== rk ? 'stale' : have.end === Infinity ? 'full' : 'head';
+    };
+    const states = tracks.map((t, ti) => ({ t, ti, st: stateOf(t.id, renderKey(t)) }));
+    const stale = states.filter((x) => x.st === 'none' || x.st === 'stale');
+    const partial = states.filter((x) => x.st === 'head');
     const metroRenderKey = `${this.sr}|${metroKey}`;
-    const metroChanged = (this.metroPending?.key ?? this.metro?.key) !== metroRenderKey;
-    if (!changed.length && !metroChanged && tracks.every((t) => this.voices.has(t.id) || this.pending.some((p) => p.t.id === t.id))) return;
-    // Export may temporarily replace api.score with a palm-muted subset.
-    this.guideScore = api.score;
+    const metroHave = this.metroPending ?? this.metro;
+    const metroChanged = metroHave?.key !== metroRenderKey && !(this.runner && this.metroTarget === metroRenderKey);
+    const metroPartial = !metroChanged && !!metroHave && metroHave.validEnd !== Infinity;
+    if (!stale.length && !metroChanged && !((partial.length || metroPartial) && !this.runner)) return;
+
+    const gen = ++this.syncGen;
+    this.metroTarget = metroRenderKey;
+    this.settled = false;
+    this.renderError = null;
     const syncT0 = performance.now();
+    mark(`sync start (${stale.length} changed, ${partial.length} unfinished)`);
+    // the song's MIDI is walked once and shared (every read of it walks the whole score)
+    let midi: SongMidi | undefined;
+    try { midi = generateMidi(api.score, api.settings); } catch { midi = undefined; }
+    const D = this.songSecondsOf(api, midi);
+    this.songSec = D;
+    let first: { res: () => void; rej: (e: Error) => void };
+    const firstDone = new Promise<void>((res, rej) => { first = { res, rej }; });
+    let firstSettled = false;
+    const finishFirst = (e?: Error) => { if (firstSettled) return; firstSettled = true; if (e) first.rej(e); else first.res(); };
     try {
       if (wasPlaying) this.pause();
       for (const [id, v] of this.voices) if (!tracks.some((t) => t.id === id)) { this.disposeVoice(v); this.voices.delete(id); }
-      let songSeconds = 0;
-      let done = 0;
-      const total = changed.length + (metroChanged ? 1 : 0);
-      const progress = () => {
-        if (!this.guide) this.onBusy(true, total > 1 ? `Preparing audio… ${done}/${total}` : 'Preparing audio…');
-      };
-      progress();
-      // Fetch amp and cabinet assets while the offline synth renders the notes.
+      this.onBusy(true, 'Preparing audio…');
+      this.pendingOrder = tracks.map((t) => t.id);
+      // Fetch amp and cabinet assets (and the soundfont) while the first stretch renders.
       // Voice construction uses these same promises rather than fetching them again.
-      for (const { kind, tone } of changed) {
-        if (kind === 'drums') continue;
-        const { model, ir } = AMPS[tone.amp] ?? AMPS.clean;
+      for (const { t } of [...stale, ...partial]) {
+        if (t.kind === 'drums') continue;
+        const { model, ir } = AMPS[t.tone.amp] ?? AMPS.clean;
         if (model && !this.ampCache.has(model)) {
           const load = fetchModel(`/amps/${model}`);
           this.ampCache.set(model, load);
@@ -951,154 +1184,331 @@ export class StudioEngine implements alphaTab.synth.IExternalMediaHandler {
           void load.catch(() => this.irCache.delete(ir));
         }
       }
-      // render every changed track at the same time (or take it from the browser cache)
-      const jobs = changed.map(async (t) => {
-        const ti = tracks.indexOf(t);
+      for (const { t, ti } of [...stale, ...partial]) {
+        if (t.kind === 'drums') prefetchKit(api, ti, t.tone.kit ?? 'punchy', midi?.mf);
+        else if (playSourceFor(t.kind, t.tone.amp, force) !== 'samples') void this.soundFontsFor(api.score.tracks[ti].playbackInfo.program).catch(() => {});
+      }
+      if (metroChanged) void this.loadSoundFonts().catch(() => { this.soundFonts = null; });
+
+      const startAt = wasPlaying ? pos ?? 0 : this.pendingPos;
+      const ladder = stageLadder(startAt, D);
+      const firstEnd = ladder[0] === Infinity ? Infinity : ladder[0];
+      // 1. what is in the browser cache already, and the notes of the sampled guitars
+      const works: TrackWork[] = await Promise.all([...stale, ...partial].map(async ({ t, ti, st }): Promise<TrackWork> => {
         const wantSamples = playSourceFor(t.kind, t.tone.amp, force) === 'samples';
-        const ck = await hashKey(RENDER_CACHE_VERSION + '|' + renderKey(t, dryAmp(t.tone.amp)));
-        let hit = await getCached(ck);
-        let blob: Blob, channels: number, seconds: number;
-        let dsrc: PlaySource = wantSamples ? 'samples' : 'gm';
+        const rk = renderKey(t);
         // the notes of a sampled guitar (also needed on a cache hit, for the palm-mute gate)
         let events: NoteEvent[] = [];
         let tuning: number[] = [];
         if (wantSamples) {
           try {
-            ({ events } = trackEvents(api.score!, api.settings, ti));
+            ({ events } = trackEvents(api.score!, api.settings, ti, midi));
             if (t.kind === 'guitar' && t.tone.amp !== 'clean' && t.tone.amp !== 'jcclean') events = connectPicks(events);
             tuning = [...api.score!.tracks[ti].staves[0].tuning];
+            // start loading the recordings of the first stretch while the cache is asked
+            if (st !== 'head') prefetchPlayBank('guitar', t.tone.amp, events.filter((e) => e.t < firstEnd));
           } catch (e) { this.errors.push('notes: ' + (e as Error)?.message); }
         }
-        if (hit) { ({ blob, channels, seconds } = hit); }
-        else if (t.kind === 'drums') {
-          const buf = await renderDrums(api, ti, t.tone.kit ?? 'punchy', t.tone.human ?? 0.5, 0);
-          blob = this.toWavBlob([buf.getChannelData(0), buf.getChannelData(1)], buf.sampleRate); channels = 2; seconds = buf.duration;
-          void putCached(ck, { blob, channels, seconds });
-        } else {
-          const n = this.takes(t), sr = this.sr;
-          // the General MIDI soundfont take(s): the fallback for guitars, and the source for bass and acoustic
-          const soundfont = async () => {
-            const human = t.tone.human ?? 0.5;
-            const takes = await Promise.all(Array.from({ length: n }, (_, k) => this.renderPcm(api, ti, human, k + 1, t.tone)));
-            const a = takes[0];
-            let b: Blob, ch: number;
-            if (n > 1) {
-              // every take lands each note a few ms differently, like separate real performances
-              const onsets = noteOnTimes(api.score!, api.settings, api.score!.tracks[ti].playbackInfo.primaryChannel);
-              // take 1: a few ms of natural looseness; take 2: its own, later and looser; HQ takes 3-4: in between
-              const loose: [number, number, number][] = [[3, 0.003, 0.003], [7, 0.012, 0.008], [11, 0.007, 0.006], [13, 0.009, 0.007]];
-              b = this.toWavBlob(takes.map((x, k) => humanizeTake(this.mono(x), sr, onsets, ti + loose[k][0], loose[k][1], loose[k][2])), sr); ch = n;
-            } else { b = this.toWavBlob([this.mono(a)], sr); ch = 1; }
-            return { blob: b, channels: ch, seconds: a.duration };
-          };
-          // the recorded DI guitar through the same worker as the HQ render: one take per guitar of a double, no GM synth in sight
-          const sampled = async () => {
-            if (!events.length) throw new Error('no notes read');
-            const end = events.reduce((m, e) => Math.max(m, e.t + e.dur), 0);
-            const t0 = performance.now();
-            const takes = await renderPlayTakes({ events, kind: 'guitar', amp: t.tone.amp, tuning, sr, seconds: end + 2, takes: n, seedBase: ti, onStatus: (m) => { if (!this.guide) this.onBusy(true, m); } });
-            console.debug(`[play] ${t.id}: ${events.length} notes x ${n} take(s) from the recordings in ${((performance.now() - t0) / 1000).toFixed(1)} s`);
-            return { blob: this.toWavBlob(takes, sr), channels: takes.length, seconds: takes[0].length / sr };
-          };
-          let r: { blob: Blob; channels: number; seconds: number };
-          if (wantSamples) {
-            const out = await sampledOrFallback(sampled, async () => {
-              // samples failed: look for a soundfont render of this exact track before playing the notes again
-              const gk = await hashKey(RENDER_CACHE_VERSION + '|gm|' + renderKey(t, dryAmp(t.tone.amp), 'gm'));
-              const old = await getCached(gk);
-              if (old) return old;
-              const made = await soundfont();
-              void putCached(gk, made);
-              return made;
-            }, (e) => { this.errors.push('samples: ' + ((e as Error)?.message ?? e)); console.warn('Guitar recordings unavailable, using the soundfont', e); });
-            r = out.value; dsrc = out.src;
-            if (dsrc === 'samples') void putCached(ck, r);
-          } else { r = await soundfont(); void putCached(ck, r); }
-          ({ blob, channels, seconds } = r);
+        const ck = await hashKey(RENDER_CACHE_VERSION + '|' + renderKey(t, dryAmp(t.tone.amp)));
+        const gk = wantSamples ? await hashKey(RENDER_CACHE_VERSION + '|gm|' + renderKey(t, dryAmp(t.tone.amp), 'gm')) : ck;
+        const hit = st === 'head' ? null : await getCached(ck);
+        mark(`${t.id} cache lookup ${hit ? 'hit' : 'miss'}`);
+        const old = this.pending.find((q) => q.t.id === t.id) ?? this.voices.get(t.id);
+        return { t, ti, rk, ck, gk, wantSamples, events, tuning, hit, have: st === 'head' ? old!.validEnd : 0, settled: false, installed: false, dsrc: wantSamples ? 'samples' : 'gm', pmEv: null };
+      }));
+      const metroWork: MetroWork | null = metroChanged || metroPartial ? {
+        key: metroRenderKey, hit: metroChanged ? await getCached(await hashKey(`metronome-v1|${metroRenderKey}`)) : null,
+        have: metroPartial ? metroHave!.validEnd : 0, settled: false,
+      } : null;
+      if (gen !== this.syncGen) throw CANCELLED;
+
+      const total = works.length;
+      const needFirst = new Set(stale.map((x) => x.t.id));
+
+      // 2. stage by stage: install what is ready, then render the next, longer stretch
+      const install = (w: TrackWork, r: StageOut) => {
+        const prior = this.pending.find((q) => q.t.id === w.t.id);
+        if (prior) URL.revokeObjectURL(prior.url);
+        this.pending = this.pending.filter((q) => q.t.id !== w.t.id);
+        w.dsrc = r.dsrc;
+        w.have = r.validEnd; w.settled = r.validEnd === Infinity; w.installed = true;
+        w.pmEv = w.t.kind !== 'guitar' ? null : r.dsrc === 'samples' && w.events.length ? pmOnsets(w.events) : (w.pmEv ?? this.pmEventsFor(api, w.ti));
+        this.pending.push({ t: w.t, url: URL.createObjectURL(r.blob), blob: r.blob, channels: r.channels, seconds: r.seconds, rk: w.rk, pmEv: w.pmEv, dsrc: r.dsrc, validEnd: r.validEnd });
+      };
+      const run = async () => {
+        let stage = 0;
+        for (;;) {
+          if (gen !== this.syncGen) throw CANCELLED;
+          // whole renders from the cache are installed as they are
+          for (const w of works) if (!w.settled && w.hit) { install(w, { ...w.hit, validEnd: Infinity, dsrc: w.dsrc }); w.hit = null; }
+          if (metroWork && !metroWork.settled && metroWork.hit) { await this.installMetro(metroWork, { ...metroWork.hit, validEnd: Infinity }); metroWork.hit = null; }
+          const todo = works.filter((w) => !w.settled);
+          if (todo.length) {
+            const have = Math.min(...todo.map((w) => w.have));
+            const need = this.coverNeed >= 0 ? this.coverNeed + 0.7 : -1;
+            let end = ladder.find((e) => e > Math.max(have, need)) ?? Infinity;
+            // somebody is waiting for audio around a second the next stretch would not reach (or would overshoot by far)
+            if (need >= 0 && need + HEAD_SECONDS < end) end = need + HEAD_SECONDS >= D - 12 ? Infinity : need + HEAD_SECONDS;
+            const prio = stage === 0 || this.covWaiters.length ? 0 : 1;
+            const results = new Map<TrackWork, StageOut>();
+            const jobs: Promise<void>[] = todo.filter((w) => w.have < end).map((w) => this.renderStage(api, w, end, prio, gen, midi?.mf).then((r) => { results.set(w, r); }));
+            // the click goes along only when it is on (it is not needed to play); otherwise it follows the tracks
+            let metroOut: StageOut | null = null;
+            if (metroWork && !metroWork.settled && metroWork.have < end && (this.metronome || this.countIn)) jobs.push(this.renderMetro(api, metroWork.key, end, gen).then((r) => { metroOut = r; }));
+            if (!jobs.length) throw new Error('the render made no progress');
+            await Promise.all(jobs);
+            if (gen !== this.syncGen) throw CANCELLED;
+            mark(`stage ${end === Infinity ? 'full' : end.toFixed(0) + 's'} rendered`);
+            for (const [w, r] of results) install(w, r);
+            if (metroOut) await this.installMetro(metroWork!, metroOut);
+            if (this.coverNeed >= 0 && this.covers(this.coverNeed)) this.coverNeed = -1;
+          }
+          stage++;
+          // short stretches are enough to play: wire them up (this is what Play waits for)
+          this.refreshDuration();
+          if (this.ctx.state === 'running') await this.buildPending();
+          if (gen !== this.syncGen) throw CANCELLED;
+          if (this.metroPending && this.ctx.state === 'running') this.buildMetro();
+          if (needFirst.size && works.every((w) => !needFirst.has(w.t.id) || w.installed)) { mark('first stage playable'); finishFirst(); }
+          this.notifyCoverage();
+          if (!works.some((w) => !w.settled) && metroWork && !metroWork.settled) {
+            // every track is whole: now the click for the whole song
+            const out = await this.renderMetro(api, metroWork.key, Infinity, gen);
+            if (gen !== this.syncGen) throw CANCELLED;
+            await this.installMetro(metroWork, out);
+            this.refreshDuration();
+            if (this.metroPending && this.ctx.state === 'running') this.buildMetro();
+            this.notifyCoverage();
+          }
+          if (works.every((w) => w.settled) && (!metroWork || metroWork.settled)) break;
+          // Play is probably being pressed right now: let it have the page for a moment before the next stretch starts
+          if (stage === 1) await new Promise<void>((r) => setTimeout(r, 350));
         }
-        console.debug(`[play] ${t.id} (${t.kind}) ready after ${((performance.now() - syncT0) / 1000).toFixed(1)} s, ${dsrc === 'samples' ? 'recorded samples' : 'soundfont/drum engine'}${hit ? ' (cached)' : ''}`);
-        done++; progress();
-        const pmEv = t.kind !== 'guitar' ? null : dsrc === 'samples' && events.length ? pmOnsets(events) : this.pmEventsFor(api, ti);
-        return { t, url: URL.createObjectURL(blob), channels, seconds, pmEv, dsrc };
-      });
-      const results = await Promise.all(jobs);
-      for (const r of results) {
-        songSeconds = Math.max(songSeconds, r.seconds);
-        // Chrome keeps audio asleep until the first click; tracks wired up before that stay silent,
-        // so keep the rendered audio ready and wire it up when Play is pressed
-        this.pending = this.pending.filter((p) => p.t.id !== r.t.id);
-        this.pending.push({ ...r, rk: renderKey(r.t) });
-      }
-      this.pendingOrder = tracks.map((t) => t.id);
-      const voicesReady = this.ctx.state === 'running' ? this.buildPending() : Promise.resolve();
-      const [voices, click] = await Promise.allSettled([
-        voicesReady,
-        metroChanged ? this.prepareMetronome(api, metroRenderKey) : Promise.resolve(null),
-      ]);
-      if (voices.status === 'rejected') throw voices.reason;
-      if (click.status === 'rejected') throw click.reason;
-      if (click.value) {
-        done++; progress();
-        if (this.metro) { this.metro.el.pause(); this.metro.src.disconnect(); URL.revokeObjectURL(this.metro.url); }
-        this.metroPending = { url: URL.createObjectURL(click.value.blob), key: metroRenderKey };
-        if (this.ctx.state === 'running') this.buildMetro();
-        songSeconds = Math.max(songSeconds, click.value.seconds);
-      }
-      const ordered = new Map<string, TrackVoice>();
-      for (const t of tracks) { const v = this.voices.get(t.id); if (v) ordered.set(t.id, v); }
-      this.voices = ordered;
-      await Promise.all(this.elements().map((el) => new Promise<void>((r) => { if (el.readyState >= 1) r(); else el.addEventListener('loadedmetadata', () => r(), { once: true }); })));
-      // Keep the guide audible through the last decode, so Play doesn't stall
-      // or launch a second decode of the same metronome at handoff.
-      if (this.guide) await this.metroDecoded;
-      this.durationMs = Math.max(songSeconds, 0, ...this.elements().map((el) => (Number.isFinite(el.duration) ? el.duration : 0))) * 1000;
-      const resumeAt = this.guide?.position ?? pos ?? this.pendingPos;
-      for (const el of this.elements()) el.currentTime = resumeAt;
-      this.pendingPos = resumeAt;
+      };
+      this.runner = run().then(() => {
+        if (gen !== this.syncGen) return;
+        this.settled = true;
+        this.refreshDuration();
+        mark('whole song rendered');
+        finishFirst();
+        this.notifyCoverage();
+      }, (e) => {
+        if (e === CANCELLED || gen !== this.syncGen) { finishFirst(); return; }
+        this.errors.push('render: ' + (e as Error)?.message);
+        finishFirst(e as Error);
+        this.failWaiters(e as Error);
+      }).finally(() => { if (gen === this.syncGen) this.runner = null; });
+      if (!needFirst.size && !total) finishFirst();
+      if (!needFirst.size) finishFirst();
+      await firstDone;
     } catch (e) {
-      if (this.guide) api.pause();
+      if (e === CANCELLED) return;
       this.errors.push('render: ' + (e as Error)?.message);
-      throw e;
-    } finally {
-      this.guideScore = null;
       this.onBusy(false);
+      throw e;
     }
-    const handoff = this.guide;
-    handoff?.stop();
-    this.guide = null;
-    if (wasPlaying || handoff) void this.start();
+    if (gen !== this.syncGen) return;
+    console.debug(`[play] first stage ready after ${((performance.now() - syncT0) / 1000).toFixed(1)} s`);
+    this.onBusy(false);
+    const resumeAt = pos ?? this.pendingPos;
+    for (const el of this.elements()) el.currentTime = resumeAt;
+    this.pendingPos = resumeAt;
+    if (wasPlaying) void this.start();
   }
 
-  private async prepareMetronome(api: alphaTab.AlphaTabApi, renderKey: string) {
+  private refreshDuration() {
+    let have = 0;
+    for (const v of this.voices.values()) have = Math.max(have, v.buf?.duration ?? 0);
+    for (const q of this.pending) have = Math.max(have, q.seconds);
+    if (this.metro) have = Math.max(have, this.metro.buf?.duration ?? 0);
+    // while only the first stretches exist, the song's own length (from its notes) stands in for the whole render
+    this.durationMs = (this.settled ? have : Math.max(have, this.songSec + 2.5)) * 1000;
+  }
+
+  /** One track, rendered for the first `end` seconds (Infinity = the whole song) */
+  private async renderStage(api: alphaTab.AlphaTabApi, w: TrackWork, end: number, priority: number, gen: number, midi?: alphaTab.midi.MidiFile): Promise<StageOut> {
+    if (gen !== this.syncGen) throw CANCELLED;
+    const { t, ti } = w;
+    const sr = this.sr;
+    const t0 = performance.now();
+    const part = end === Infinity ? 'whole song' : `first ${end.toFixed(0)} s`;
+    const done = (r: StageOut) => {
+      console.debug(`[play] ${t.id} (${t.kind}) ${part} in ${((performance.now() - t0) / 1000).toFixed(1)} s, ${r.dsrc === 'samples' ? 'recorded samples' : 'soundfont/drum engine'}`);
+      return r;
+    };
+    if (t.kind === 'drums') {
+      const out = { validEnd: Infinity };
+      const buf = await renderDrums(api, ti, t.tone.kit ?? 'punchy', t.tone.human ?? 0.5, 0, { endSec: end, out, midi });
+      mark(`${t.id} drums rendered (${part})`);
+      const blob = this.toWavBlob([buf.getChannelData(0), buf.getChannelData(1)], buf.sampleRate);
+      mark(`${t.id} drums wav encoded`);
+      const r = { blob, channels: 2, seconds: buf.duration };
+      if (out.validEnd === Infinity) void putCached(w.ck, r);
+      return done({ ...r, validEnd: out.validEnd, dsrc: 'gm' });
+    }
+    const n = this.takes(t);
+    // the General MIDI soundfont take(s): the fallback for guitars, and the source for bass and acoustic
+    const soundfont = async (): Promise<Rendered> => {
+      const human = t.tone.human ?? 0.5;
+      const head = end < Infinity ? { end, out: { validEnd: Infinity } } : undefined;
+      const takes = await Promise.all(Array.from({ length: n }, (_, k) => this.renderPcm(api, ti, human, k + 1, t.tone, head, gen)));
+      mark(`${t.id} gm synth rendered (${part})`);
+      const a = takes[0];
+      let b: Blob, ch: number;
+      if (n > 1) {
+        // every take lands each note a few ms differently, like separate real performances
+        const onsets = noteOnTimes(api.score!, api.settings, api.score!.tracks[ti].playbackInfo.primaryChannel);
+        // take 1: a few ms of natural looseness; take 2: its own, later and looser; HQ takes 3-4: in between
+        const loose: [number, number, number][] = [[3, 0.003, 0.003], [7, 0.012, 0.008], [11, 0.007, 0.006], [13, 0.009, 0.007]];
+        b = this.toWavBlob(takes.map((x, k) => humanizeTake(this.mono(x), sr, onsets, ti + loose[k][0], loose[k][1], loose[k][2])), sr); ch = n;
+      } else { b = this.toWavBlob([this.mono(a)], sr); ch = 1; }
+      mark(`${t.id} gm wav encoded`);
+      return { blob: b, channels: ch, seconds: a.duration, validEnd: head ? head.out.validEnd : Infinity };
+    };
+    // the recorded DI guitar through the workers of the HQ render: one take per guitar of a double, no GM synth in sight
+    const sampled = async (): Promise<Rendered> => {
+      const ev = w.events;
+      if (!ev.length) throw new Error('no notes read');
+      const { used, validEnd } = headEvents(ev, end);
+      if (!used.length) {
+        // nothing plays in this stretch (a long intro rest): a short silence is enough, the next stage brings the notes
+        const quiet = Array.from({ length: n }, () => new Float32Array(sr));
+        return { blob: this.toWavBlob(quiet, sr), channels: n, seconds: 1, validEnd };
+      }
+      const last = used.reduce((m, e) => Math.max(m, e.t + e.dur), 0);
+      const takes = await renderPlayTakes({ events: used, kind: 'guitar', amp: t.tone.amp, tuning: w.tuning, sr, seconds: last + 2, takes: n, seedBase: ti, priority });
+      mark(`${t.id} sampler takes done (${part})`);
+      const wav = this.toWavBlob(takes, sr);
+      mark(`${t.id} sampler wav encoded`);
+      return { blob: wav, channels: takes.length, seconds: takes[0].length / sr, validEnd };
+    };
+    if (gen !== this.syncGen) throw CANCELLED;
+    if (w.wantSamples) {
+      const out = await sampledOrFallback(sampled, async () => {
+        // samples failed: look for a soundfont render of this exact track before playing the notes again
+        const old = await getCached(w.gk);
+        if (old) return { ...old, validEnd: Infinity };
+        const made = await soundfont();
+        if (made.validEnd === Infinity) void putCached(w.gk, made);
+        return made;
+      }, (e) => { this.errors.push('samples: ' + ((e as Error)?.message ?? e)); console.warn('Guitar recordings unavailable, using the soundfont', e); });
+      if (out.src === 'gm') w.wantSamples = false; // the same voicing for every stretch of this track
+      if (out.src === 'samples' && out.value.validEnd === Infinity) void putCached(w.ck, out.value);
+      return done({ ...out.value, dsrc: out.src });
+    }
+    const r = await soundfont();
+    if (r.validEnd === Infinity) void putCached(w.ck, r);
+    return done({ ...r, dsrc: 'gm' });
+  }
+
+  private async renderMetro(api: alphaTab.AlphaTabApi, renderKey: string, end: number, gen: number): Promise<StageOut> {
     const key = await hashKey(`metronome-v1|${renderKey}`);
-    const hit = await getCached(key);
-    if (hit) return hit;
-    const buf = await this.renderPcm(api, 'metronome');
+    if (end === Infinity) {
+      const hit = await getCached(key);
+      if (hit) return { ...hit, validEnd: Infinity, dsrc: 'gm' };
+    }
+    const head = end < Infinity ? { end, out: { validEnd: Infinity } } : undefined;
+    const buf = await this.renderPcm(api, 'metronome', 0, 1, undefined, head, gen);
+    mark(`click rendered (${end === Infinity ? 'whole song' : end.toFixed(0) + ' s'})`);
     const audio = { blob: this.toWavBlob([this.mono(buf)], buf.sampleRate), channels: 1, seconds: buf.duration };
-    void putCached(key, audio);
-    return audio;
+    if (!head) void putCached(key, audio);
+    return { ...audio, validEnd: head ? head.out.validEnd : Infinity, dsrc: 'gm' };
+  }
+
+  private async installMetro(work: MetroWork, r: Rendered) {
+    work.have = r.validEnd; work.settled = r.validEnd === Infinity;
+    if (this.metroPending) URL.revokeObjectURL(this.metroPending.url);
+    this.metroPending = { url: URL.createObjectURL(r.blob), blob: r.blob, key: work.key, validEnd: r.validEnd };
+    if (this.ctx.state === 'running') this.buildMetro();
   }
 
   private pendingPos = 0;
   private metroDecoded: Promise<void> = Promise.resolve();
-  private metroPending: { url: string; key: string } | null = null;
+  private metroPending: { url: string; blob: Blob; key: string; validEnd: number } | null = null;
   private buildMetro() {
     const m = this.metroPending;
     if (!m) return;
     this.metroPending = null;
-    if (this.metro) { this.metro.el.pause(); try { this.metro.src.disconnect(); } catch { /* ignore */ } URL.revokeObjectURL(this.metro.url); }
+    if (this.metro && this.metro.key === m.key) { void this.upgradeMetro(m); return; }
+    if (this.metro) { this.metro.el.pause(); try { this.metro.src.disconnect(); } catch { /* ignore */ } this.killSource(this.metro); URL.revokeObjectURL(this.metro.url); }
     const el = this.makeElement(m.url);
     const src = this.ctx.createMediaElementSource(el);
     const gain = this.ctx.createGain();
     gain.gain.value = this.metronome ? 0.9 : 0;
     src.connect(gain); gain.connect(this.limiter);
-    this.metro = { el, url: m.url, gain, src, key: m.key, buf: null, bsrc: null };
+    this.metro = { el, url: m.url, gain, src, key: m.key, buf: null, bsrc: null, fade: null, validEnd: m.validEnd };
     const mm = this.metro;
-    this.metroDecoded = this.decodeUrl(m.url).then((b) => { mm.buf = b; });
+    this.metroDecoded = this.decodeBlob(m.blob).then((b) => { mm.buf = b; });
+  }
+  /** the click grew from its first stretch to the whole song: swap the buffer in, in step with the clock */
+  private async upgradeMetro(m: { url: string; blob: Blob; key: string; validEnd: number }) {
+    const mt = this.metro;
+    if (!mt) return;
+    const buf = await this.decodeBlob(m.blob);
+    if (!buf || this.metro !== mt) return;
+    const old = mt.url;
+    mt.url = m.url; mt.el.src = m.url; mt.el.playbackRate = this._rate;
+    URL.revokeObjectURL(old);
+    this.swapSource(mt, [mt.gain], buf, m.validEnd);
+    this.refreshDuration();
+    this.notifyCoverage();
+  }
+  /** a voice's audio grew from its first stretch to a longer one (or the whole song) with the same chain: swap the buffer in */
+  private async upgradeVoice(v: TrackVoice, r: PendingItem) {
+    const buf = r.blob ? await this.decodeBlob(r.blob) : await this.decodeUrl(r.url);
+    if (!buf) { URL.revokeObjectURL(r.url); return; }
+    const old = v.url;
+    const t = this.clock && this.playing ? this.clockPos() : v.el.currentTime;
+    v.url = r.url; v.el.src = r.url; v.el.playbackRate = this._rate; (v.el as any).preservesPitch = true;
+    try { v.el.currentTime = t; } catch { /* set again once loaded */ }
+    URL.revokeObjectURL(old);
+    v.pmEv = r.pmEv ?? v.pmEv;
+    this.swapSource(v, [v.input, v.probeIn], buf, r.validEnd);
+  }
+  /**
+   * Put a longer render in place of a shorter one. While playing on the clock the new buffer takes over a few ms from now with a
+   * short crossfade; the two are the same signal there, so nothing is heard but the audio carrying on.
+   */
+  private swapSource(h: ClockSource, dests: AudioNode[], buf: AudioBuffer, validEnd: number) {
+    h.buf = buf;
+    h.validEnd = validEnd;
+    if (!this.clock || !this.playing) return;
+    const ctx = this.ctx, XF = 0.012;
+    const when = ctx.currentTime + 0.08;
+    const at = this.clock.pos + Math.max(0, when - this.clock.t0);
+    const old = h.bsrc, oldFade = h.fade;
+    h.bsrc = null; h.fade = null;
+    if (at >= buf.duration) { if (old) this.killNodes(old, oldFade); return; }
+    const s = ctx.createBufferSource();
+    s.buffer = buf;
+    const fade = ctx.createGain();
+    fade.gain.setValueAtTime(0, when);
+    fade.gain.linearRampToValueAtTime(1, when + XF);
+    s.connect(fade);
+    for (const d of dests) fade.connect(d);
+    s.start(when, at);
+    h.bsrc = s; h.fade = fade;
+    if (old && oldFade) {
+      oldFade.gain.setValueAtTime(1, when);
+      oldFade.gain.linearRampToValueAtTime(0, when + XF);
+      try { old.stop(when + XF + 0.01); } catch { /* ignore */ }
+      setTimeout(() => this.killNodes(old, oldFade), (when - ctx.currentTime + XF + 0.2) * 1000);
+    }
+  }
+  private killNodes(s: AudioBufferSourceNode | null, fade: GainNode | null) {
+    if (s) { try { s.stop(); } catch { /* ignore */ } try { s.disconnect(); } catch { /* ignore */ } }
+    if (fade) { try { fade.disconnect(); } catch { /* ignore */ } }
+  }
+  private killSource(h: { bsrc: AudioBufferSourceNode | null; fade: GainNode | null }) {
+    this.killNodes(h.bsrc, h.fade);
+    h.bsrc = null; h.fade = null;
   }
 
   private async decodeUrl(url: string): Promise<AudioBuffer | null> {
     try { return await this.ctx.decodeAudioData(await (await fetch(url)).arrayBuffer()); } catch (e) { this.errors.push('decode: ' + (e as Error)?.message); return null; }
+  }
+  private async decodeBlob(blob: Blob): Promise<AudioBuffer | null> {
+    try { return await this.ctx.decodeAudioData(await blob.arrayBuffer()); } catch (e) { this.errors.push('decode: ' + (e as Error)?.message); return null; }
   }
 
   // ---------- clock playback ----------
@@ -1107,14 +1517,17 @@ export class StudioEngine implements alphaTab.synth.IExternalMediaHandler {
     return this._rate === 1 && vs.length > 0 && vs.every((v) => v.buf) && (!this.metro || !!this.metro.buf);
   }
   private clockPos() { return this.clock ? this.clock.pos + Math.max(0, this.ctx.currentTime - this.clock.t0) : 0; }
-  private startVoiceSource(v: { buf: AudioBuffer | null; bsrc: AudioBufferSourceNode | null }, dests: AudioNode[], when: number, at: number) {
-    if (v.bsrc) { try { v.bsrc.stop(); v.bsrc.disconnect(); } catch { /* ignore */ } v.bsrc = null; }
+  private startVoiceSource(v: ClockSource, dests: AudioNode[], when: number, at: number) {
+    this.killSource(v);
     if (!v.buf || at >= v.buf.duration) return;
     const s = this.ctx.createBufferSource();
     s.buffer = v.buf;
-    for (const d of dests) s.connect(d);
+    // every source goes through its own gain, so a longer render can take over from it with a crossfade (swapSource)
+    const fade = this.ctx.createGain();
+    s.connect(fade);
+    for (const d of dests) fade.connect(d);
     s.start(when, Math.max(0, at));
-    v.bsrc = s;
+    v.bsrc = s; v.fade = fade;
   }
   private startClock(at: number) {
     const when = this.ctx.currentTime + 0.06;
@@ -1178,9 +1591,8 @@ export class StudioEngine implements alphaTab.synth.IExternalMediaHandler {
     } catch (e) { this.errors.push('palm mute timing: ' + (e as Error)?.message); return null; }
   }
   private stopClock() {
-    const stop = (v: { bsrc: AudioBufferSourceNode | null }) => { if (v.bsrc) { try { v.bsrc.stop(); v.bsrc.disconnect(); } catch { /* ignore */ } v.bsrc = null; } };
-    for (const v of this.voices.values()) stop(v);
-    if (this.metro) stop(this.metro);
+    for (const v of this.voices.values()) this.killSource(v);
+    if (this.metro) this.killSource(this.metro);
     const p = this.clockPos();
     this.clock = null;
     this.resetPm();
@@ -1196,8 +1608,15 @@ export class StudioEngine implements alphaTab.synth.IExternalMediaHandler {
   }
   private async buildPendingNow() {
     const list = this.pending.splice(0);
-    for (const r of list) {
-      const v = await this.buildVoice(r.t.id, r.t.kind, r.t.tone, r.url, r.rk, r.channels, r.pmEv, r.dsrc);
+    // a track that already plays its first stretch with this very chain just gets the longer audio; the others are wired up (all at once)
+    const built = await Promise.all(list.map(async (r) => {
+      const old = this.voices.get(r.t.id);
+      if (old && old.key === r.rk && old.dsrc === (r.dsrc ?? 'gm') && !old.bypassed) { await this.upgradeVoice(old, r); return null; }
+      return this.buildVoice(r.t.id, r.t.kind, r.t.tone, r.url, r.rk, r.channels, r.pmEv, r.dsrc, r.blob, r.validEnd);
+    }));
+    for (let i = 0; i < list.length; i++) {
+      const r = list[i], v = built[i];
+      if (!v) continue;
       const old = this.voices.get(r.t.id);
       if (this.clock && this.playing) {
         const when = this.ctx.currentTime + 0.03;
@@ -1214,25 +1633,26 @@ export class StudioEngine implements alphaTab.synth.IExternalMediaHandler {
       v.mix.gain.value = this.levels.get(r.t.id) ?? 1;
       if (old) {
         v.mix.gain.value = old.mix.gain.value;
-        if (old.bsrc) { try { old.bsrc.stop(); old.bsrc.disconnect(); } catch { /* ignore */ } old.bsrc = null; }
+        this.killSource(old);
         this.disposeVoice(old);
       }
       this.setTrackTone(r.t.id, r.t.tone);
     }
     const ordered = new Map<string, TrackVoice>();
     for (const id of this.pendingOrder) { const v = this.voices.get(id); if (v) ordered.set(id, v); }
-    for (const [id, v] of this.voices) if (!ordered.has(id)) { if (v.bsrc) { try { v.bsrc.stop(); } catch { /* ignore */ } } v.el.pause(); }
+    for (const [id, v] of this.voices) if (!ordered.has(id)) { this.killSource(v); v.el.pause(); }
     // tracks that were removed from the song stop playing
     for (const [id] of this.voices) if (!ordered.has(id)) this.voices.delete(id);
     this.voices = ordered;
     await Promise.all(this.elements().map((el) => new Promise<void>((res) => { if (el.readyState >= 1) res(); else el.addEventListener('loadedmetadata', () => res(), { once: true }); })));
-    this.durationMs = Math.max(0, ...this.elements().map((el) => (Number.isFinite(el.duration) ? el.duration : 0)), ...[...this.voices.values()].map((v) => v.buf?.duration ?? 0)) * 1000;
+    this.refreshDuration();
+    this.notifyCoverage();
   }
 
 
   /** Rebuild every track's audio wiring (used if a track stays silent) */
   private async rewireAll() {
-    for (const v of this.voices.values()) this.pending.push({ t: { id: v.id, kind: v.kind, tone: v.tone, key: '' }, url: v.url, channels: v.kind === 'drums' ? 2 : Math.max(1, v.amps.length, v.irs.length), seconds: 0, rk: v.key, pmEv: v.pmEv, dsrc: v.dsrc });
+    for (const v of this.voices.values()) this.pending.push({ t: { id: v.id, kind: v.kind, tone: v.tone, key: '' }, url: v.url, channels: v.kind === 'drums' ? 2 : Math.max(1, v.amps.length, v.irs.length), seconds: 0, rk: v.key, pmEv: v.pmEv, dsrc: v.dsrc, validEnd: v.validEnd });
     for (const v of this.voices.values()) { v.el.pause(); try { v.src.disconnect(); v.mix.disconnect(); } catch { /* ignore */ } }
     this.voices = new Map();
     await this.buildPending();
@@ -1249,5 +1669,5 @@ export class StudioEngine implements alphaTab.synth.IExternalMediaHandler {
     return t.tone.double ?? AMPS[t.tone.amp]?.double ?? false;
   }
 
-  get isPlaying() { return this.playing || !!this.guide; }
+  get isPlaying() { return this.playing; }
 }

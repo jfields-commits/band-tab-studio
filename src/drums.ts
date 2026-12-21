@@ -55,6 +55,72 @@ const SR = 44100;
 interface Shot { buf: AudioBuffer; vel: number }
 const shotCache = new Map<string, Promise<Map<number, Shot[]>>>();
 
+// The kit's one-shots are the same every time (same sound file, same strengths). They are recorded once, offline, with the
+// recorder below and shipped as static files (public/kits/shots/<file>-<preset>/, 16-bit, lossless-trimmed), so a first Play
+// does not have to run the synth over 88 s of drum hits. If the files cannot be loaded, the kit is recorded the old way.
+const pieceKeyFor = (key: number) => PIECES.find((x) => x.key === key || x.also.includes(key))?.key ?? 38;
+interface ShotIndex { sampleRate: number; pieces: { key: number; layers: { vel: number; length: number; stored: number }[] }[] }
+const assetDir = (kit: KitDef) => `/kits/shots/${kit.file}-${kit.preset}`;
+const shotIndexes = new Map<string, Promise<ShotIndex>>();
+const shotPieces = new Map<string, Promise<Shot[]>>();
+function loadShotIndex(kit: KitDef) {
+  const dir = assetDir(kit);
+  let p = shotIndexes.get(dir);
+  if (!p) {
+    p = fetch(`${dir}/index.json`).then((r) => { if (!r.ok) throw new Error(`${dir}: HTTP ${r.status}`); return r.json() as Promise<ShotIndex>; });
+    p.catch(() => shotIndexes.delete(dir));
+    shotIndexes.set(dir, p);
+  }
+  return p;
+}
+function loadShotPiece(kit: KitDef, index: ShotIndex, key: number) {
+  const dir = assetDir(kit), id = `${dir}/${key}`;
+  let p = shotPieces.get(id);
+  if (!p) {
+    p = (async () => {
+      const meta = index.pieces.find((x) => x.key === key);
+      if (!meta || index.sampleRate !== SR) throw new Error(`no recorded shots for ${key}`);
+      const r = await fetch(`${id}.bin`);
+      if (!r.ok) throw new Error(`${id}: HTTP ${r.status}`);
+      const q = new Int16Array(await r.arrayBuffer());
+      let off = 0;
+      return meta.layers.map((l) => {
+        const buf = new AudioBuffer({ numberOfChannels: 2, length: l.length, sampleRate: SR });
+        const L = buf.getChannelData(0), R = buf.getChannelData(1);
+        for (let i = 0; i < l.stored; i++) { L[i] = q[off + i] / 32767; R[i] = q[off + l.stored + i] / 32767; }
+        off += 2 * l.stored;
+        return { buf, vel: l.vel };
+      });
+    })();
+    p.catch(() => shotPieces.delete(id));
+    shotPieces.set(id, p);
+  }
+  return p;
+}
+/** The one-shots a part needs (every piece the hits touch, plus the snare for anything unknown), from the shipped files or recorded */
+async function kitShots(api: alphaTab.AlphaTabApi, kitId: string, kit: KitDef, keys: Iterable<number>): Promise<Map<number, Shot[]>> {
+  if (!shotCache.has(kitId) || (globalThis as any).__recordKit) {
+    try {
+      if ((globalThis as any).__recordKit) throw new Error('recording forced');
+      const index = await loadShotIndex(kit);
+      const need = new Set<number>([38]);
+      for (const k of keys) need.add(pieceKeyFor(k));
+      const out = new Map<number, Shot[]>();
+      await Promise.all([...need].map(async (pk) => {
+        const list = await loadShotPiece(kit, index, pk);
+        const piece = PIECES.find((x) => x.key === pk)!;
+        out.set(pk, list);
+        for (const k of piece.also) out.set(k, list);
+      }));
+      return out;
+    } catch (e) {
+      if (!(globalThis as any).__recordKit) console.warn('Drum one-shots unavailable, recording the kit instead', e);
+    }
+    if (!shotCache.has(kitId)) shotCache.set(kitId, recordKit(api, kit));
+  }
+  return shotCache.get(kitId)!;
+}
+
 function shotsTex() {
   const bars: string[] = [];
   for (const p of PIECES) for (const l of LAYERS) bars.push(`"${p.art}".4 { dy ${l.dy} } r.4 r.4 r.4`);
@@ -62,7 +128,7 @@ function shotsTex() {
 }
 
 /** Render each piece of a kit, at each strength, to separate one-shot buffers */
-async function recordKit(api: alphaTab.AlphaTabApi, kit: KitDef): Promise<Map<number, Shot[]>> {
+export async function recordKit(api: alphaTab.AlphaTabApi, kit: KitDef): Promise<Map<number, Shot[]>> {
   const imp = new alphaTab.importer.AlphaTexImporter();
   imp.initFromString(shotsTex(), api.settings);
   const score = imp.readScore();
@@ -140,9 +206,11 @@ function roomImpulse(ctx: BaseAudioContext, seconds: number) {
   for (let ch = 0; ch < 2; ch++) {
     const d = buf.getChannelData(ch);
     let lp = 0;
+    // the same room every render, so the first seconds of a song sound the same whether they were rendered alone or with the rest
+    const rnd = seeded(0x51ed27 + ch * 7919 + Math.round(seconds * 1000));
     for (let i = 0; i < len; i++) {
       const t = i / ctx.sampleRate;
-      const n = Math.random() * 2 - 1;
+      const n = rnd() * 2 - 1;
       lp += (n - lp) * (0.25 + 0.5 * Math.exp(-t * 6)); // gets darker over time
       d[i] = lp * Math.exp((-6.9 * t) / seconds) * (t < 0.004 ? t / 0.004 : 1);
     }
@@ -158,11 +226,13 @@ function gauss(r: () => number) { return Math.sqrt(-2 * Math.log(r() + 1e-9)) * 
 export interface DrumHit { time: number; key: number; vel: number; beatPos: number }
 
 /** Drum hits of a track, with repeats played out, from the same MIDI alphaTab plays */
-export function drumHits(api: alphaTab.AlphaTabApi, trackIndex: number): { hits: DrumHit[]; duration: number } {
+export function drumHits(api: alphaTab.AlphaTabApi, trackIndex: number, shared?: alphaTab.midi.MidiFile): { hits: DrumHit[]; duration: number } {
   const score = api.score!;
-  const mf = new alphaTab.midi.MidiFile();
-  const gen = new alphaTab.midi.MidiFileGenerator(score, api.settings, new alphaTab.midi.AlphaSynthMidiFileHandler(mf));
-  gen.generate();
+  let mf = shared;
+  if (!mf) {
+    mf = new alphaTab.midi.MidiFile();
+    new alphaTab.midi.MidiFileGenerator(score, api.settings, new alphaTab.midi.AlphaSynthMidiFileHandler(mf)).generate();
+  }
   const ch = score.tracks[trackIndex].playbackInfo.primaryChannel;
   const events = [...mf.events].sort((a, b) => a.tick - b.tick);
   const div = mf.division || 960;
@@ -181,18 +251,34 @@ export function drumHits(api: alphaTab.AlphaTabApi, trackIndex: number): { hits:
   return { hits, duration: time + 2.5 };
 }
 
-/** Render a drum part with a kit into a stereo buffer */
-export async function renderDrums(api: alphaTab.AlphaTabApi, trackIndex: number, kitId: string, human: number, totalSeconds: number): Promise<AudioBuffer> {
+/** Start fetching the kit pieces a part plays (the render that follows finds them ready) */
+export function prefetchKit(api: alphaTab.AlphaTabApi, trackIndex: number, kitId: string, midi?: alphaTab.midi.MidiFile) {
+  try {
+    const kit = KITS[kitId] ?? KITS.punchy;
+    const keys = new Set(drumHits(api, trackIndex, midi).hits.map((h) => h.key));
+    void kitShots(api, kitId, kit, keys).catch(() => {});
+  } catch { /* the render will report it */ }
+}
+
+/** The part of a render that is exactly what the whole song would give: `validEnd` is when the first left-out hit can start to sound */
+export interface DrumWindow { endSec?: number; out?: { validEnd: number }; /** the song's MIDI, when the caller has generated it already */ midi?: alphaTab.midi.MidiFile }
+
+/** Render a drum part with a kit into a stereo buffer. With `win.endSec`, only the hits that start before it (the rest of the song is skipped). */
+export async function renderDrums(api: alphaTab.AlphaTabApi, trackIndex: number, kitId: string, human: number, totalSeconds: number, win?: DrumWindow): Promise<AudioBuffer> {
   const kit = KITS[kitId] ?? KITS.punchy;
-  if (!shotCache.has(kitId)) shotCache.set(kitId, recordKit(api, kit));
-  const shots = await shotCache.get(kitId)!;
-  const { hits, duration } = drumHits(api, trackIndex);
+  const { hits: allHits, duration } = drumHits(api, trackIndex, win?.midi);
+  const endSec = win?.endSec ?? Infinity;
+  const hits = endSec < Infinity ? allHits.filter((h) => h.time < endSec) : allHits;
+  if (win?.out) win.out.validEnd = hits.length < allHits.length ? allHits[hits.length].time - 0.1 : Infinity;
+  mark('drums hits read');
+  const shots = await kitShots(api, kitId, kit, hits.map((h) => h.key));
+  mark('drums shots ready');
   if (location.hostname === 'localhost') {
     const peaks: Record<number, number[]> = {};
     for (const [k, list] of shots) peaks[k] = list.map((sh: any) => { const d = (sh.buf ?? sh).getChannelData(0); let m = 0; for (let i = 0; i < d.length; i += 10) m = Math.max(m, Math.abs(d[i]) || 0); return +m.toFixed(3); });
     (window as any).__drumShots = shots; (window as any).__drumDebug = { hits: hits.length, firstHits: hits.slice(0, 5), keys: [...new Set(hits.map((h) => h.key))], shotKeys: [...shots.keys()], peaks };
   }
-  const len = Math.ceil(Math.max(duration, totalSeconds) * SR);
+  const len = Math.ceil((endSec < Infinity ? Math.min(duration, endSec + 4) : Math.max(duration, totalSeconds)) * SR);
   const ctx = new OfflineAudioContext(2, Math.max(len, SR), SR);
   // channels of the drum mix
   const buses: Record<Bus, { in: GainNode; room: GainNode }> = {} as any;
@@ -228,7 +314,8 @@ export async function renderDrums(api: alphaTab.AlphaTabApi, trackIndex: number,
   drumBus.connect(glue); glue.connect(shaper); drumBus.connect(smash); smash.connect(smashGain); smashGain.connect(shaper);
   shaper.connect(out); out.connect(ctx.destination);
 
-  const r = seeded(hits.length * 7919 + Math.round(totalSeconds * 13));
+  // seeded by the whole part, so the humanising of the first hits is the same in a short render as in the full one
+  const r = seeded(allHits.length * 7919 + Math.round(totalSeconds * 13));
   let hatIdx = 0;
   for (const hit of hits) {
     const list = shots.get(hit.key) ?? shots.get(38)!;
@@ -274,7 +361,9 @@ export async function renderDrums(api: alphaTab.AlphaTabApi, trackIndex: number,
     src.start(t);
   }
   void hatIdx;
+  mark('drums graph built');
   return ctx.startRendering();
 }
+const mark = (label: string) => { try { if (location.hostname === 'localhost') ((globalThis as any).__btsMarks ??= []).push([label, Math.round(performance.now())]); } catch { /* ignore */ } };
 
 if (typeof location !== 'undefined' && location.hostname === 'localhost') (globalThis as any).__renderDrums = renderDrums;

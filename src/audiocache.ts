@@ -10,6 +10,8 @@ function db() {
   });
   return dbp;
 }
+/** Open the database now, so the first lookup does not pay for it */
+export function warmCache() { void db().catch(() => {}); }
 export async function hashKey(s: string) {
   const d = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s));
   return [...new Uint8Array(d)].slice(0, 16).map((b) => b.toString(16).padStart(2, '0')).join('');

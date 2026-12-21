@@ -21,7 +21,7 @@ import {
   BeatData, NoteData, MasterBarData, DRUM_PIECES, DURATIONS, TUNINGS, AMP_PRESETS, tuningGroup, tuningName,
   midiToName, nameToMidi, clone, emptyBarBeats, TrackKind, ToneData, barTiming, beatsText, restsToFill, beatLength,
 } from './model';
-import { StudioEngine, AMPS, MasterSettings, GENRES } from './studio';
+import { StudioEngine, AMPS, MasterSettings, GENRES, mark as markPerf } from './studio';
 import { KITS } from './drums';
 import { unlockAudio, watchAudioContext } from './audiounlock';
 import { keypadOpen, saveKeypadOpen } from './keypadpref';
@@ -185,7 +185,7 @@ export class Editor {
     this.studio = new StudioEngine();
     try { this.studio.hq = localStorage.getItem('bts-hq') === 'on'; } catch { /* ignore */ }
     if (location.hostname === 'localhost') (window as any).__studio = this.studio;
-    this.studio.onBusy = (busy, msg) => { if (this.busyEl) { this.busyEl.textContent = busy ? (msg ?? 'Working…') : ''; this.busyEl.classList.toggle('on', busy && msg !== 'Preview audio'); } };
+    this.studio.onBusy = (busy, msg) => { if (this.busyEl) { this.busyEl.textContent = busy ? (msg ?? 'Working…') : ''; this.busyEl.classList.toggle('on', busy); } };
     this.studio.onNotice = (m) => toast(m, 6000);
     this.studio.onStartFailed = () => { try { if (this.api.playerState === alphaTab.synth.PlayerState.Playing) this.api.stop(); } catch { /* ignore */ } this.updateTransport(); };
     // iOS only allows audio to start inside a tap: unlock on every kind of gesture, synchronously
@@ -207,7 +207,7 @@ export class Editor {
     });
     this.api.error.on((e) => console.warn('alphaTab', e));
 
-    this.api.scoreLoaded.on(() => { this.studioDirty = true; this.scheduleStudio(0); this.applyMixer(); if (this.loopOn) this.applyLoop(); });
+    this.api.scoreLoaded.on(() => { markPerf('scoreLoaded'); this.studioDirty = true; this.scheduleStudio(0); this.applyMixer(); if (this.loopOn) this.applyLoop(); });
   }
 
   private onTheme = (e: CustomEvent<Theme>) => {
@@ -1246,6 +1246,7 @@ export class Editor {
 
   // ======================= playback =======================
   async togglePlay() {
+    markPerf('play pressed');
     if (!this.playerReady) return toast('Loading… try again in a second');
     const playing = this.api.playerState === alphaTab.synth.PlayerState.Playing;
     if (!playing && !this.recording) {
@@ -1256,10 +1257,7 @@ export class Editor {
       }
       if (this.studio?.ctx.state !== 'running') return toast('Could not start audio. Click the page and try Play again.');
       if (this.studioDirty) { clearTimeout(this.studioTimer); this.studioReady = this.studioReady.then(() => this.syncStudio()); }
-      if (this.studioDirty && this.studio?.previewWhileLoading(this.api, this.currentSong().tracks)) {
-        this.api.playPause();
-        return;
-      }
+      // resolves when the first seconds of every track are rendered (the rest follows in the background); no stand-in sound meanwhile
       await this.studioReady;
       if (this.studioDirty) return; // syncStudio already showed the preparation error
     }
@@ -2529,6 +2527,7 @@ export class Editor {
       btn.textContent = 'Getting the audio ready…';
       if (this.studioDirty) { clearTimeout(this.studioTimer); this.studioReady = this.studioReady.then(() => this.syncStudio()); }
       await this.studioReady;
+      await this.studio.waitSettled(); // the recording plays the whole song once, so all of it must be rendered
       const fmt = (t: number) => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}`;
       const blob = await this.studio.recordMix((sec, total) => { btn.textContent = `Recording the mix… ${fmt(sec)} / ${fmt(total)} (plays silently once)`; });
       const a = h('a', { href: URL.createObjectURL(blob), download: (this.store.snap().title || 'song').replace(/[^\w\- ]+/g, '') + '.wav' });
