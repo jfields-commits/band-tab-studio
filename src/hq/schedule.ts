@@ -142,3 +142,15 @@ export function scheduleTake(events: NoteEvent[], o: Pick<TakeOpts, 'seed' | 'lo
 
 /** Level of the DI: root-mean-square of a loud reference riff, matched to the soundfont DI that the NAM gain staging was set against */
 export const DI_RMS_REF = 0.085;
+
+/** onsets with palm-mute flags, for the palm-mute filter automation after the cab */
+export function pmOnsets(events: NoteEvent[]): { t: number; pm: boolean; n: number; dur: number }[] {
+  const groups = new Map<number, { t: number; all: boolean; n: number; dur: number }>();
+  for (const e of events) {
+    const g = groups.get(e.chord);
+    if (!g) groups.set(e.chord, { t: e.t, all: !!e.pm, n: 1, dur: e.dur });
+    else { g.t = Math.min(g.t, e.t); g.all = g.all && !!e.pm; g.n++; g.dur = Math.max(g.dur, e.dur); }
+  }
+  return [...groups.values()].sort((a, b) => a.t - b.t).map((g) => ({ t: g.t, pm: g.all, n: g.n, dur: g.dur }));
+}
+

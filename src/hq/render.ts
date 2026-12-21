@@ -16,10 +16,11 @@ import { renderDrums } from '../drums';
 import { exclusive } from '../renderlock';
 import { renderStem, HQ_SR, type PmEvent } from './chain';
 import { trackEvents, type NoteEvent } from './events';
-import { loadBank, browserIO, bankPayload, renderSampleTake, setFor, type SampleBank, type SampleSetId, type SampleTakeOpts } from './sampler';
+import { loadBank, browserIO, setFor, type SampleSetId } from './sampler';
 import { masterBus, type MasterReport } from './loudness';
 import { presetById, dbToGain } from './presets';
 import type { WorkerReply, WorkerRequest } from './synth.worker';
+import { sampleTake, tick } from './takes';
 
 export type HqSource = 'samples' | 'sf';
 export const HQ_SRC_KEY = 'bts-hq-src';
@@ -56,34 +57,6 @@ const TAIL_SECONDS = 3;
 const LOOSE = { single: { base: 0, spread: 0.001 }, double: [{ base: 0.003, spread: 0.003 }, { base: 0.012, spread: 0.008 }] };
 
 const aborted = (signal?: AbortSignal) => { if (signal?.aborted) throw new DOMException('Render cancelled', 'AbortError'); };
-const tick = () => new Promise<void>((r) => setTimeout(r, 0));
-
-function runWorker<T extends WorkerReply>(msg: WorkerRequest, transfer: Transferable[], pick: (r: WorkerReply) => T | null): Promise<T> {
-  return new Promise((resolve, reject) => {
-    const w = new Worker(new URL('./synth.worker.ts', import.meta.url), { type: 'module' });
-    w.onmessage = (e: MessageEvent<WorkerReply>) => {
-      const r = e.data;
-      if (r.type === 'error') { w.terminate(); reject(new Error(r.message)); return; }
-      const got = pick(r);
-      if (got) { w.terminate(); resolve(got); }
-    };
-    w.onerror = (e) => { w.terminate(); reject(new Error(e.message || 'The render worker failed')); };
-    w.postMessage(msg, transfer);
-  });
-}
-
-/** One take from samples, off the main thread when workers are available (the loaded PCM is copied to the worker) */
-async function sampleTake(events: NoteEvent[], bank: SampleBank, opts: SampleTakeOpts): Promise<Float32Array> {
-  if (typeof Worker === 'undefined') { await tick(); return renderSampleTake(events, bank, opts); }
-  try {
-    const r = await runWorker({ type: 'take', id: 1, events, bank: bankPayload(bank), opts }, [], (x) => (x.type === 'done' ? x : null));
-    return r.pcm;
-  } catch (e) {
-    console.warn('HQ worker failed, rendering on the page instead', e);
-    await tick();
-    return renderSampleTake(events, bank, opts);
-  }
-}
 
 /** The master bus runs in a Worker (the buffers are handed over, not copied) and comes back as new arrays */
 async function masterInWorker(L: Float32Array, R: Float32Array, sr: number): Promise<{ L: Float32Array; R: Float32Array; report: MasterReport }> {
@@ -128,16 +101,8 @@ async function soundfontTrack(api: alphaTab.AlphaTabApi, score: alphaTab.model.S
   });
 }
 
-/** onsets with palm-mute flags, for the palm-mute filter automation after the cab */
-export function pmEventsOf(events: NoteEvent[]): PmEvent[] {
-  const groups = new Map<number, { t: number; all: boolean; n: number }>();
-  for (const e of events) {
-    const g = groups.get(e.chord);
-    if (!g) groups.set(e.chord, { t: e.t, all: !!e.pm, n: 1 });
-    else { g.t = Math.min(g.t, e.t); g.all = g.all && !!e.pm; g.n++; }
-  }
-  return [...groups.values()].sort((a, b) => a.t - b.t).map((g) => ({ t: g.t, pm: g.all, n: g.n }));
-}
+import { pmOnsets } from './schedule';
+export const pmEventsOf = pmOnsets;
 
 export const isDoubleTracked = (t: Pick<TrackSnap, 'kind' | 'tone'>) => t.kind === 'guitar' && (t.tone.double ?? AMPS[t.tone.amp]?.double ?? false);
 

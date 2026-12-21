@@ -1,0 +1,123 @@
+// The "heavy" part of the playback amp chain, for guitars played from the real recorded DI (hq/sampler.ts):
+//   DI -> input high-pass -> trim -> [tightener: Tube-Screamer-style low cut, mid hump and soft clip] -> NAM amp -> cab
+//      -> palm-mute low-pass + gain (gate) -> post EQ -> makeup
+// Pure Web Audio nodes and plain data, no alphaTab, so the live engine (studio.ts), the offline tuning lab and the tests share it.
+
+export type EqBand = [BiquadFilterType, number, number, number];
+
+/** A Tube-Screamer-style pedal in front of the amp: low drive, high level; it cuts the flub and pushes the 700 Hz mids */
+export interface TightenerDef {
+  /** high-pass before the pedal, Hz (the amp's low end stays tight) */
+  hp: number;
+  /** low shelf (Hz, dB): less low-end mush into the first gain stage */
+  low: [number, number];
+  /** mid hump: [Hz, dB, Q] */
+  hump: [number, number, number];
+  /** gain into the soft clipper, dB (0 = the clipper is off) */
+  driveDb: number;
+  /** clipper hardness (tanh slope): 1 = gentle, 4 = hard */
+  clip: number;
+  /** level out of the pedal, dB */
+  outDb: number;
+  /** the pedal's own top end, Hz */
+  lp: number;
+}
+
+export interface PlayVoicing {
+  /** high-pass at the very input of the chain, Hz */
+  inHp: number;
+  /** DI level calibration into the amp, dB (added to the preset's gain and the tone's gain) */
+  trimDb: number;
+  ts?: TightenerDef;
+  /** EQ after the cab and the Songsterr-matched voice, [type, Hz, dB, Q] */
+  post: EqBand[];
+  /** level compensation so a heavier tone does not jump out of the mix, dB (measured, see the notes in studio.ts) */
+  makeupDb: number;
+}
+
+export const dbToLin = (db: number) => Math.pow(10, db / 20);
+
+/** tanh soft clip, normalised so +-1 in gives +-1 out */
+export function softClipCurve(k: number, n = 2049): Float32Array<ArrayBuffer> {
+  const c = new Float32Array(n);
+  const norm = Math.tanh(k);
+  for (let i = 0; i < n; i++) { const x = (i / (n - 1)) * 2 - 1; c[i] = Math.tanh(k * x) / norm; }
+  return c;
+}
+
+export interface Chunk { input: AudioNode; output: AudioNode }
+
+/** The pedal as nodes: hp -> low shelf -> hump -> [gain -> clip -> gain] -> low-pass -> level */
+export function buildTightener(ctx: BaseAudioContext, d: TightenerDef): Chunk {
+  const hp = ctx.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = d.hp; hp.Q.value = 0.7;
+  const low = ctx.createBiquadFilter(); low.type = 'lowshelf'; low.frequency.value = d.low[0]; low.gain.value = d.low[1];
+  const hump = ctx.createBiquadFilter(); hump.type = 'peaking'; hump.frequency.value = d.hump[0]; hump.gain.value = d.hump[1]; hump.Q.value = d.hump[2];
+  hp.connect(low); low.connect(hump);
+  let tail: AudioNode = hump;
+  if (d.driveDb > 0) {
+    const pre = ctx.createGain(); pre.gain.value = dbToLin(d.driveDb);
+    const shape = ctx.createWaveShaper(); shape.curve = softClipCurve(d.clip); shape.oversample = '4x';
+    const back = ctx.createGain(); back.gain.value = dbToLin(-d.driveDb);
+    tail.connect(pre); pre.connect(shape); shape.connect(back); tail = back;
+  }
+  const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = d.lp; lp.Q.value = 0.7;
+  const out = ctx.createGain(); out.gain.value = dbToLin(d.outDb);
+  tail.connect(lp); lp.connect(out);
+  return { input: hp, output: out };
+}
+
+/** Where a track is heard through the recorded DI: electric amp presets. (The JC-120 clean stays on the soundfont: the recorded guitar through its capture has no top end left.) */
+export const PLAY_SAMPLED_AMPS = ['clean', 'crunch', 'highgain', 'tightRhythm', 'scoopedRhythm', 'midLead'];
+export const isSampledAmp = (amp: string) => PLAY_SAMPLED_AMPS.includes(amp);
+
+// ---------- palm mutes: darken, lift, ease off, and stop dead ----------
+export interface PlayPmEvent { t: number; pm: boolean; n?: number; /** sounding length of the chord, s */ dur?: number }
+
+/**
+ * Joe's rules stay: palm mutes are darker (the low-pass closes fast after the pick) and fade, and sit about 1.5 dB above
+ * the other notes. On top of that the chug gets a noise-gate-like release: the level eases to `gainEnd` and, after
+ * `gateAfter` seconds (or most of a short note), drops to `gateFloor` so it stops dead instead of ringing on.
+ */
+export const PLAY_PM = {
+  liftDb: 1.5,
+  startHz: 4800, endHz: 760, tau: 0.028, lead: 0.008,
+  decayDelay: 0.02, decayTau: 0.05, gainEnd: 0.55,
+  gateAfter: 0.13, gateFrac: 0.7, gateTau: 0.012, gateFloor: 0.02,
+  /** false = no gate (clean guitars: the chug just fades) */
+  gate: true,
+};
+/** palm mutes on a clean amp: the same darkening and lift, a softer fade, no gate */
+export const PLAY_PM_CLEAN = { ...PLAY_PM, endHz: 1200, decayTau: 0.09, gainEnd: 0.72, gate: false };
+
+const rand = (i: number, salt: number) => { let x = (i * 374761393 + salt * 668265263) >>> 0; x = (x ^ (x >>> 13)) * 1274126177 >>> 0; return ((x ^ (x >>> 16)) >>> 0) / 4294967296; };
+
+/**
+ * Automate the palm-mute low-pass `f` and gain `g` for the notes in `ev`, starting `when` on the audio clock for song time `at`.
+ * (Offline renders pass when = 0, at = 0.)
+ */
+export function schedulePlayPm(f: AudioParam, g: AudioParam, ev: PlayPmEvent[] | null | undefined, when: number, at: number, P = PLAY_PM) {
+  f.cancelScheduledValues(0); g.cancelScheduledValues(0);
+  f.setValueAtTime(20000, when); g.setValueAtTime(1, when);
+  if (!ev?.length) return;
+  const lift = dbToLin(P.liftDb);
+  for (let i = 0; i < ev.length; i++) {
+    const e = ev[i];
+    const tt = when + (e.t - at) - (e.pm ? P.lead : 0);
+    if (tt < when) continue;
+    if (e.pm) {
+      f.setValueAtTime(P.startHz * (0.85 + 0.27 * rand(i, 5)), tt);
+      f.setTargetAtTime(P.endHz * (0.9 + 0.2 * rand(i, 6)), tt + 0.004, P.tau * (0.85 + 0.35 * rand(i, 7)));
+      const top = lift * (0.97 + 0.06 * rand(i, 8));
+      g.setTargetAtTime(top, tt, 0.001);
+      g.setTargetAtTime(P.gainEnd * lift, tt + P.decayDelay, P.decayTau);
+      // the gate: shut after a short chug, sooner when the note itself is short
+      if (P.gate) {
+        const len = Math.min(P.gateAfter, (e.dur ?? P.gateAfter) * P.gateFrac);
+        g.setTargetAtTime(P.gateFloor, tt + P.lead + len, P.gateTau);
+      }
+    } else {
+      f.setValueAtTime(20000, tt);
+      g.setTargetAtTime(1, tt, 0.001);
+    }
+  }
+}

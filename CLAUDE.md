@@ -8,6 +8,11 @@ Code: https://github.com/jfields-commits/band-tab-studio (branch `main`).
 - `src/editor.ts`: the editor (tab drawing via alphaTab, cursor, palette, tone studio, drawers, export).
 - `src/studio.ts`: sound engine. Each track is rendered offline by alphaTab's synth, then played through
   Web Audio on the audio clock: NAM amp models + cab IRs, pedals, palm-mute shaping, open-note decay, mixer, limiter.
+- Live playback of electric guitars (not acoustic, not the JC-120 clean) plays the same real recorded DI as the HQ render
+  (`src/hq/takes.ts` -> `src/hq/sampler.ts` in a Worker, palm mutes on the staccato layer with `pm: 'punch'`) instead of the GM synth,
+  then the heavy chain in `src/playchain.ts` (screamer-style tightener, post EQ, palm-mute gate; per-preset `play` voicing in `AMPS`).
+  The GM synth is the fallback when the recordings fail (`sampledOrFallback`) and still plays bass, drums and acoustic.
+  `localStorage['bts-play-src'] = 'gm'` forces the old GM path for A/B. Each preset's `play.makeupDb` keeps its level equal to the GM render (measured, LUFS).
 - `src/drums.ts`: drum engine (records one-shots, sequences hits with humanize, buses, room).
 - `src/audio2tab.ts` + `src/riff3.ts`: audio-to-tab transcription (Basic Pitch + riff logic).
 - `src/importers.ts`: Guitar Pro / MusicXML import. `src/themes.ts` + `src/style.css`: themes.
@@ -48,7 +53,7 @@ Code: https://github.com/jfields-commits/band-tab-studio (branch `main`).
   from the repo root (delete `dist/` first). Each production deploy costs about 15 Netlify credits:
   batch changes into one deploy per run.
 - After deploying, commit and push to `main` on GitHub.
-- Bump the audio cache key in `src/studio.ts` (`'vN|' + renderKey(t)`) whenever a change alters how tracks render.
+- Bump the audio cache key in `src/studio.ts` (`RENDER_CACHE_VERSION`, now `v14`) whenever a change alters how tracks render.
 
 ## Bug reports and ideas from the band
 - Submitted from the main menu; stored in Netlify Forms (form `band-feedback`) and in the app (`/api/feedback`).

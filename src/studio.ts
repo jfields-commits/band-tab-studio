@@ -9,6 +9,10 @@ import { NamEngine, NamNode, IrNode, fetchModel, fetchIr } from 'neural-amp-mode
 import type { ToneData, TrackKind, Fx } from './model';
 import { renderDrums, KITS } from './drums';
 import { getCached, putCached, hashKey } from './audiocache';
+import { buildTightener, schedulePlayPm, isSampledAmp, dbToLin, PLAY_PM, PLAY_PM_CLEAN, type PlayVoicing, type PlayPmEvent } from './playchain';
+import { renderPlayTakes } from './hq/takes';
+import { trackEvents, type NoteEvent } from './hq/events';
+import { pmOnsets } from './hq/schedule';
 
 export interface AmpDef {
   /** fixed EQ after the cab that voices the amp like a mic'd real cab: [type, Hz, dB, Q] */
@@ -25,6 +29,8 @@ export interface AmpDef {
   reverb: number;
   double: boolean;
   note: string;
+  /** heavier voicing used when the guitar is played from the recorded DI samples (see playchain.ts); the GM fallback ignores it */
+  play?: PlayVoicing;
 }
 
 
@@ -129,9 +135,13 @@ function shapePalmMute(x: Float32Array, sr: number, starts: number[], PM: typeof
 const concat = (parts: Float32Array[]) => { let n = 0; for (const p of parts) n += p.length; const out = new Float32Array(n); let o = 0; for (const p of parts) { out.set(p, o); o += p.length; } return out; };
 
 export const AMPS: Record<ToneData['amp'], AmpDef> = {
-  clean: { label: 'Clean (Fender Deluxe)', kinds: ['guitar'], program: 27, model: 'deluxe-a2.nam', ir: 'celestion.wav', gain: 0, reverb: 0.22, double: false, note: 'Sparkly American clean' },
+  clean: { label: 'Clean (Fender Deluxe)', kinds: ['guitar'], program: 27, model: 'deluxe-a2.nam', ir: 'celestion.wav', gain: 0, reverb: 0.22, double: false, note: 'Sparkly American clean',
+    // the recorded guitar is dark: lift the top end back to a sparkly clean (the JC-120 stays on the soundfont, whose top end it needs)
+    play: { inHp: 20, trimDb: 0, post: [['highshelf', 2500, 9, 0.7], ['peaking', 5000, 2, 0.8]], makeupDb: -1.1 } },
   jcclean: { label: 'Clean (Roland JC-120)', kinds: ['guitar'], program: 27, model: 'jc.nam', ir: 'celestion.wav', gain: 0, reverb: 0.2, double: false, note: 'Glassy, the Midwest emo twinkle amp' },
-  crunch: { label: 'Crunch (Marshall JCM800)', kinds: ['guitar'], program: 27, model: 'jcm.nam', ir: 'celestion.wav', gain: 3, hp: 70, reverb: 0.12, double: true, note: 'Emo, punk, hardcore' },
+  crunch: { label: 'Crunch (Marshall JCM800)', kinds: ['guitar'], program: 27, model: 'jcm.nam', ir: 'celestion.wav', gain: 3, hp: 70, reverb: 0.12, double: true, note: 'Emo, punk, hardcore',
+    // sampled DI: a little more push into the JCM800 and a light screamer hump, still crunchy (no clipper)
+    play: { inHp: 80, trimDb: 3, ts: { hp: 150, low: [250, -2], hump: [1000, 6, 0.9], driveDb: 0, clip: 1, outDb: 0, lp: 7500 }, post: [['highpass', 90, 0, 0.7], ['peaking', 2800, 4, 0.9], ['peaking', 5000, 2, 0.9], ['lowpass', 9500, 0, 0.7]], makeupDb: -4.3 } },
   highgain: { label: 'Distortion (EVH 5153, boosted)', kinds: ['guitar'], program: 27, model: '5153.nam', ir: 'mesa.wav', gain: 4, hp: 110, reverb: 0.06, double: true, note: 'Djent, metalcore, nu metal',
     // voiced against a real mic'd distorted guitar: tighter low mids, more 500-800 Hz punch, less fizz
     preVoice: [['peaking', 720, 4, 0.9]],
@@ -142,13 +152,18 @@ export const AMPS: Record<ToneData['amp'], AmpDef> = {
       ['peaking', 180, 12.0, 1.53], ['peaking', 450, 12.0, 0.4], ['peaking', 650, -7.2, 1.02], ['peaking', 1600, 3.2, 0.4], ['peaking', 2800, 12.0, 0.4], ['peaking', 3600, 12.0, 0.72],
       ['peaking', 85, -8.0, 1.4], ['peaking', 200, 6.2, 1.4], ['peaking', 420, -5.8, 0.85], ['peaking', 1500, -3.3, 1.4], ['peaking', 3200, -3.8, 1.16], ['peaking', 6200, -7.6, 1.4],
       ['peaking', 3000, -3, 0.6], ['peaking', 6000, -4, 1.4], ['peaking', 400, -3, 1.2], ['peaking', 2000, -1.5, 1.2],
-      ['lowshelf', 20000, (globalThis as any).__trim ?? -6, 0.7]] }, // last one: level trim so the boosts keep headroom
+      ['lowshelf', 20000, (globalThis as any).__trim ?? -6, 0.7]], // last one: level trim so the boosts keep headroom
+    // sampled DI: screamer-style tightener into the 5153, then tight lows, a chug bump and less fizz
+    play: { inHp: 90, trimDb: 0, ts: { hp: 130, low: [300, -5], hump: [760, 9, 0.9], driveDb: 20, clip: 3, outDb: 4, lp: 7000 }, post: [['highpass', 100, 0, 0.7], ['peaking', 120, 2.5, 1.2], ['peaking', 3800, -1, 1.0], ['lowpass', 9000, 0, 0.7]], makeupDb: -2.2 } },
   tightRhythm: { label: 'Tight rhythm (EVH 5153)', kinds: ['guitar'], program: 27, model: '5153.nam', ir: 'mesa.wav', gain: 4, hp: 115, reverb: 0.04, double: true, note: 'Focused low end for fast palm-muted riffs',
-    preVoice: [['peaking', 850, 3, 0.9]], voice: [['peaking', 300, -3, 0.9], ['peaking', 1700, 2, 1], ['lowpass', 6300, 0, 0.7]] },
+    preVoice: [['peaking', 850, 3, 0.9]], voice: [['peaking', 300, -3, 0.9], ['peaking', 1700, 2, 1], ['lowpass', 6300, 0, 0.7]],
+    play: { inHp: 100, trimDb: 0, ts: { hp: 140, low: [320, -5], hump: [850, 8, 0.9], driveDb: 20, clip: 3, outDb: 4, lp: 7000 }, post: [['highpass', 105, 0, 0.7], ['peaking', 120, 2, 1.2], ['peaking', 3800, -1, 1.0], ['lowpass', 9000, 0, 0.7]], makeupDb: -2.3 } },
   scoopedRhythm: { label: 'Scooped rhythm (EVH 5153)', kinds: ['guitar'], program: 27, model: '5153.nam', ir: 'mesa.wav', gain: 3, hp: 85, reverb: 0.06, double: true, note: 'Heavy low end with a wider mid scoop',
-    voice: [['peaking', 135, 2, 0.8], ['peaking', 720, -5, 0.9], ['peaking', 2350, 2, 0.9], ['lowpass', 6800, 0, 0.7]] },
+    voice: [['peaking', 135, 2, 0.8], ['peaking', 720, -5, 0.9], ['peaking', 2350, 2, 0.9], ['lowpass', 6800, 0, 0.7]],
+    play: { inHp: 80, trimDb: 0, ts: { hp: 120, low: [260, -3], hump: [800, 6, 0.9], driveDb: 20, clip: 3, outDb: 4, lp: 8000 }, post: [['highpass', 90, 0, 0.7], ['peaking', 120, 2, 1.2], ['peaking', 2400, 5, 0.9], ['lowpass', 9000, 0, 0.7]], makeupDb: -5.2 } },
   midLead: { label: 'Mid-forward lead (Marshall JCM800)', kinds: ['guitar'], program: 27, model: 'jcm.nam', ir: 'celestion.wav', gain: 6, hp: 85, reverb: 0.14, double: true, note: 'Saturated mids for leads and harmonies',
-    voice: [['peaking', 260, -2, 0.8], ['peaking', 1100, 3, 0.9], ['peaking', 2400, 2, 1.2], ['lowpass', 7100, 0, 0.7]] },
+    voice: [['peaking', 260, -2, 0.8], ['peaking', 1100, 3, 0.9], ['peaking', 2400, 2, 1.2], ['lowpass', 7100, 0, 0.7]],
+    play: { inHp: 80, trimDb: 3, ts: { hp: 150, low: [250, -2], hump: [1300, 6, 0.9], driveDb: 0, clip: 1, outDb: 0, lp: 8000 }, post: [['highpass', 90, 0, 0.7], ['peaking', 2800, 3.5, 0.9], ['peaking', 5000, 1.5, 0.9], ['lowpass', 9000, 0, 0.7]], makeupDb: -4.2 } },
   acoustic: { label: 'Acoustic', kinds: ['guitar'], program: 25, gain: 0, reverb: 0.2, double: false, note: 'Steel-string acoustic' },
   bassclean: { label: 'Bass DI + Ampeg 8x10', kinds: ['bass'], program: 33, ir: 'ampeg.wav', gain: 0, reverb: 0, double: false, note: 'Round clean bass' },
   bassdrive: { label: 'Bass driven (Ampeg)', kinds: ['bass'], program: 34, model: 'ampeg.nam', ir: 'ampeg.wav', gain: -6, hp: 35, reverb: 0, double: false, note: 'Gritty picked bass' },
@@ -198,10 +213,37 @@ interface TrackVoice {
   chorusWet: GainNode; chorusLfo: OscillatorNode;
   delay: DelayNode; delayFb: GainNode; delayWet: GainNode;
   level: GainNode; mix: GainNode; send: GainNode;
-  pmLp: BiquadFilterNode | null; pmGain: GainNode | null; pmEv: { t: number; pm: boolean; n?: number }[] | null;
+  pmLp: BiquadFilterNode | null; pmGain: GainNode | null; pmEv: { t: number; pm: boolean; n?: number; dur?: number }[] | null;
   key: string; ampId: string; tone: ToneData;
+  /** where the DI came from: the recorded samples (heavy chain, tight palm mutes) or the GM soundfont */
+  dsrc: PlaySource; play: PlayVoicing | null;
   probeIn: AnalyserNode; probeOut: AnalyserNode; bypassed: boolean; postIn: AudioNode; ampOut: AudioNode;
   buf: AudioBuffer | null; bsrc: AudioBufferSourceNode | null;
+}
+
+export type PlaySource = 'samples' | 'gm';
+export const PLAY_SRC_KEY = 'bts-play-src';
+/** A/B and test switch: localStorage['bts-play-src'] = 'gm' plays the old General MIDI synth through the chain */
+export function playSourceOverride(): 'auto' | 'gm' {
+  try { if (localStorage.getItem(PLAY_SRC_KEY) === 'gm') return 'gm'; } catch { /* ignore */ }
+  return 'auto';
+}
+/** Which source plays a track: recorded DI samples for electric guitars, the soundfont for everything else */
+export function playSourceFor(kind: TrackKind, amp: ToneData['amp'], force: 'auto' | 'gm' = 'auto'): PlaySource {
+  return kind === 'guitar' && force !== 'gm' && isSampledAmp(amp) ? 'samples' : 'gm';
+}
+/** pre-amp gain in dB: the preset's, the tone's, and for sampled DI the calibration trim */
+export function preGainDb(tone: ToneData, def: AmpDef | null | undefined, src: PlaySource): number {
+  return (tone.gain ?? 0) + (def?.gain ?? 0) + (src === 'samples' ? def?.play?.trimDb ?? 0 : 0);
+}
+/** The audio cache key of the live renders. Bump it whenever a change alters how tracks render. */
+export const RENDER_CACHE_VERSION = 'v14';
+/**
+ * Try the recorded samples first and fall back to the soundfont when they cannot be loaded or play nothing.
+ * `onFallback` hears why (for the error log).
+ */
+export async function sampledOrFallback<T>(samples: () => Promise<T>, fallback: () => Promise<T>, onFallback?: (e: unknown) => void): Promise<{ value: T; src: PlaySource }> {
+  try { return { value: await samples(), src: 'samples' }; } catch (e) { onFallback?.(e); return { value: await fallback(), src: 'gm' }; }
 }
 
 export class StudioEngine implements alphaTab.synth.IExternalMediaHandler {
@@ -384,7 +426,7 @@ export class StudioEngine implements alphaTab.synth.IExternalMediaHandler {
   errors: string[] = [];
   private rewired = false;
   private masterProbe: AnalyserNode | null = null;
-  private pending: { t: { id: string; kind: TrackKind; tone: ToneData; key: string }; url: string; channels: number; seconds: number; rk: string; pmEv?: { t: number; pm: boolean; n?: number }[] | null }[] = [];
+  private pending: { t: { id: string; kind: TrackKind; tone: ToneData; key: string }; url: string; channels: number; seconds: number; rk: string; pmEv?: { t: number; pm: boolean; n?: number; dur?: number }[] | null; dsrc?: PlaySource }[] = [];
   private pendingOrder: string[] = [];
 
   /** Measure what every track is doing right now */
@@ -542,7 +584,7 @@ export class StudioEngine implements alphaTab.synth.IExternalMediaHandler {
     const fx: Fx = tone.fx ?? {};
     const drums = v.kind === 'drums';
     const def = drums ? null : AMPS[tone.amp];
-    v.pre.gain.setTargetAtTime(Math.pow(10, ((tone.gain ?? 0) + (def?.gain ?? 0)) / 20), t, 0.02);
+    v.pre.gain.setTargetAtTime(dbToLin(preGainDb(tone, def, v.dsrc)), t, 0.02);
     v.level.gain.setTargetAtTime(Math.pow(10, (tone.level ?? 0) / 20), t, 0.02);
     v.send.gain.setTargetAtTime(drums ? 0.05 : (fx.reverb ?? def?.reverb ?? 0.1), t, 0.02);
     // pedals
@@ -705,13 +747,15 @@ export class StudioEngine implements alphaTab.synth.IExternalMediaHandler {
   private ampCache = new Map<string, Promise<string>>();
   private irCache = new Map<string, Promise<AudioBuffer>>();
 
-  private async buildVoice(id: string, kind: TrackKind, tone: ToneData, url: string, key: string, channels: number, pmEv?: { t: number; pm: boolean; n?: number }[] | null): Promise<TrackVoice> {
+  private async buildVoice(id: string, kind: TrackKind, tone: ToneData, url: string, key: string, channels: number, pmEv?: { t: number; pm: boolean; n?: number; dur?: number }[] | null, dsrc: PlaySource = 'gm'): Promise<TrackVoice> {
     const ctx = this.ctx;
     const def = kind === 'drums' ? null : AMPS[tone.amp] ?? AMPS.clean;
+    // recorded DI through the heavy chain (tightener, hotter amp, post EQ, tight palm mutes); the soundfont keeps the old voicing
+    const play = kind === 'guitar' && dsrc === 'samples' && def?.play ? def.play : null;
     const el = this.makeElement(url);
     const src = ctx.createMediaElementSource(el);
     const input = ctx.createGain();
-    const hp = ctx.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = def?.hp ?? 20; hp.Q.value = 0.7;
+    const hp = ctx.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = play?.inHp ?? def?.hp ?? 20; hp.Q.value = 0.7;
     const comp = ctx.createDynamicsCompressor(); comp.threshold.value = 0; comp.ratio.value = 1; comp.attack.value = 0.005; comp.release.value = 0.12;
     const boost = ctx.createBiquadFilter(); boost.type = 'peaking'; boost.frequency.value = 720; boost.Q.value = 0.9; boost.gain.value = 0;
     const boostGain = ctx.createGain();
@@ -743,7 +787,8 @@ export class StudioEngine implements alphaTab.synth.IExternalMediaHandler {
       const srcCh = takes > 1 ? c : 0;
       let node: AudioNode = ctx.createGain();
       split.connect(node, srcCh);
-      for (const [type, f, gain, q] of def?.preVoice ?? []) {
+      if (play?.ts) { const ts = buildTightener(ctx, play.ts); node.connect(ts.input); node = ts.output; }
+      else for (const [type, f, gain, q] of def?.preVoice ?? []) {
         const bq = ctx.createBiquadFilter(); bq.type = type; bq.frequency.value = f; bq.gain.value = gain; bq.Q.value = q;
         node.connect(bq); node = bq;
       }
@@ -786,6 +831,15 @@ export class StudioEngine implements alphaTab.synth.IExternalMediaHandler {
         post.connect(bq); post = bq;
       }
     }
+    if (play) {
+      // the heavy voicing's own EQ (tight lows, chug bump, less fizz), then a makeup gain so the guitar sits where it did
+      for (const [type, f, gain, q] of play.post) {
+        const bq = ctx.createBiquadFilter(); bq.type = type; bq.frequency.value = f; bq.gain.value = gain; bq.Q.value = q;
+        post.connect(bq); post = bq;
+      }
+      const mk = ctx.createGain(); mk.gain.value = dbToLin(play.makeupDb);
+      post.connect(mk); post = mk;
+    }
     const probeOut = ctx.createAnalyser(); probeOut.fftSize = 1024;
     post.connect(probeOut);
     const lowCut = ctx.createBiquadFilter(); lowCut.type = 'highpass'; lowCut.frequency.value = 70;
@@ -814,7 +868,7 @@ export class StudioEngine implements alphaTab.synth.IExternalMediaHandler {
     const mixG = ctx.createGain(); const send = ctx.createGain();
     level.connect(mixG); mixG.connect(this.master); mixG.connect(send); send.connect(this.roomIn);
     const buf = await this.decodeUrl(url);
-    const v: TrackVoice = { id, kind, el, url, src, input, pre, boost, boostGain, comp, comps, amps, irs, lowCut, mid, highCut, chorusWet, chorusLfo, delay, delayFb, delayWet, level, mix: mixG, send, key, ampId: tone.amp, tone, probeIn, probeOut, bypassed: false, postIn: lowCut, ampOut: post, buf, bsrc: null, pmLp, pmGain, pmEv: pmEv ?? null };
+    const v: TrackVoice = { id, kind, el, url, src, input, pre, boost, boostGain, comp, comps, amps, irs, lowCut, mid, highCut, chorusWet, chorusLfo, delay, delayFb, delayWet, level, mix: mixG, send, key, ampId: tone.amp, tone, dsrc, play, probeIn, probeOut, bypassed: false, postIn: lowCut, ampOut: post, buf, bsrc: null, pmLp, pmGain, pmEv: pmEv ?? null };
     return v;
   }
 
@@ -830,12 +884,14 @@ export class StudioEngine implements alphaTab.synth.IExternalMediaHandler {
     if (!api.score) return;
     const wasPlaying = this.playing;
     const pos = this.elements()[0]?.currentTime ?? 0;
-    const renderKey = (t: { kind: TrackKind; tone: ToneData; key: string }, amp = t.tone.amp) => t.key + '|' + (t.kind === 'drums' ? `${t.tone.kit}|${t.tone.human}` : `${amp}|${this.isDouble(t)}|${t.tone.human}|${t.tone.pmStyle ?? 'tight'}`) + (this.hq ? '|hq' + this.takes(t) : '');
+    const force = playSourceOverride();
+    const renderKey = (t: { kind: TrackKind; tone: ToneData; key: string }, amp = t.tone.amp, src: PlaySource = playSourceFor(t.kind, t.tone.amp, force)) => t.key + '|' + (t.kind === 'drums' ? `${t.tone.kit}|${t.tone.human}` : `${amp}|${this.isDouble(t)}|${t.tone.human}|${t.tone.pmStyle ?? 'tight'}`) + (this.hq ? '|hq' + this.takes(t) : '') + (src === 'samples' ? '|smp' : '');
     const changed = tracks.filter((t) => { const p = this.pending.find((q) => q.t.id === t.id); const k = p ? p.rk : this.voices.get(t.id)?.key; return k !== renderKey(t); });
     const metroRenderKey = `${this.sr}|${metroKey}`;
     const metroChanged = (this.metroPending?.key ?? this.metro?.key) !== metroRenderKey;
     if (!changed.length && !metroChanged && tracks.every((t) => this.voices.has(t.id) || this.pending.some((p) => p.t.id === t.id))) return;
     this.onBusy(true, 'Rendering studio tone…');
+    const syncT0 = performance.now();
     try {
       if (wasPlaying) this.pause();
       for (const [id, v] of this.voices) if (!tracks.some((t) => t.id === id)) { this.disposeVoice(v); this.voices.delete(id); }
@@ -863,33 +919,71 @@ export class StudioEngine implements alphaTab.synth.IExternalMediaHandler {
       // render every changed track at the same time (or take it from the browser cache)
       const jobs = changed.map(async (t) => {
         const ti = tracks.indexOf(t);
-        const ck = await hashKey('v13|' + renderKey(t, dryAmp(t.tone.amp)));
-        const hit = await getCached(ck);
+        const wantSamples = playSourceFor(t.kind, t.tone.amp, force) === 'samples';
+        const ck = await hashKey(RENDER_CACHE_VERSION + '|' + renderKey(t, dryAmp(t.tone.amp)));
+        let hit = await getCached(ck);
         let blob: Blob, channels: number, seconds: number;
+        let dsrc: PlaySource = wantSamples ? 'samples' : 'gm';
+        // the notes of a sampled guitar (also needed on a cache hit, for the palm-mute gate)
+        let events: NoteEvent[] = [];
+        let tuning: number[] = [];
+        if (wantSamples) {
+          try {
+            ({ events } = trackEvents(api.score!, api.settings, ti));
+            tuning = [...api.score!.tracks[ti].staves[0].tuning];
+          } catch (e) { this.errors.push('notes: ' + (e as Error)?.message); }
+        }
         if (hit) { ({ blob, channels, seconds } = hit); }
         else if (t.kind === 'drums') {
           const buf = await renderDrums(api, ti, t.tone.kit ?? 'punchy', t.tone.human ?? 0.5, 0);
           blob = this.toWavBlob([buf.getChannelData(0), buf.getChannelData(1)], buf.sampleRate); channels = 2; seconds = buf.duration;
           void putCached(ck, { blob, channels, seconds });
         } else {
-          const human = t.tone.human ?? 0.5;
           const n = this.takes(t), sr = this.sr;
-          const takes = await Promise.all(Array.from({ length: n }, (_, k) => this.renderPcm(api, ti, human, k + 1, t.tone)));
-          const a = takes[0];
-          seconds = a.duration;
-          if (n > 1) {
-            // every take lands each note a few ms differently, like separate real performances
-            const onsets = noteOnTimes(api.score!, api.settings, api.score!.tracks[ti].playbackInfo.primaryChannel);
-            // take 1: a few ms of natural looseness; take 2: its own, later and looser; HQ takes 3-4: in between
-            const loose: [number, number, number][] = [[3, 0.003, 0.003], [7, 0.012, 0.008], [11, 0.007, 0.006], [13, 0.009, 0.007]];
-            blob = this.toWavBlob(takes.map((b, k) => humanizeTake(this.mono(b), sr, onsets, ti + loose[k][0], loose[k][1], loose[k][2])), sr); channels = n;
-          }
-          else { blob = this.toWavBlob([this.mono(a)], sr); channels = 1; }
-          void putCached(ck, { blob, channels, seconds });
+          // the General MIDI soundfont take(s): the fallback for guitars, and the source for bass and acoustic
+          const soundfont = async () => {
+            const human = t.tone.human ?? 0.5;
+            const takes = await Promise.all(Array.from({ length: n }, (_, k) => this.renderPcm(api, ti, human, k + 1, t.tone)));
+            const a = takes[0];
+            let b: Blob, ch: number;
+            if (n > 1) {
+              // every take lands each note a few ms differently, like separate real performances
+              const onsets = noteOnTimes(api.score!, api.settings, api.score!.tracks[ti].playbackInfo.primaryChannel);
+              // take 1: a few ms of natural looseness; take 2: its own, later and looser; HQ takes 3-4: in between
+              const loose: [number, number, number][] = [[3, 0.003, 0.003], [7, 0.012, 0.008], [11, 0.007, 0.006], [13, 0.009, 0.007]];
+              b = this.toWavBlob(takes.map((x, k) => humanizeTake(this.mono(x), sr, onsets, ti + loose[k][0], loose[k][1], loose[k][2])), sr); ch = n;
+            } else { b = this.toWavBlob([this.mono(a)], sr); ch = 1; }
+            return { blob: b, channels: ch, seconds: a.duration };
+          };
+          // the recorded DI guitar through the same worker as the HQ render: one take per guitar of a double, no GM synth in sight
+          const sampled = async () => {
+            if (!events.length) throw new Error('no notes read');
+            const end = events.reduce((m, e) => Math.max(m, e.t + e.dur), 0);
+            const t0 = performance.now();
+            const takes = await renderPlayTakes({ events, kind: 'guitar', amp: t.tone.amp, tuning, sr, seconds: end + 2, takes: n, seedBase: ti, onStatus: (m) => this.onBusy(true, m) });
+            console.debug(`[play] ${t.id}: ${events.length} notes x ${n} take(s) from the recordings in ${((performance.now() - t0) / 1000).toFixed(1)} s`);
+            return { blob: this.toWavBlob(takes, sr), channels: takes.length, seconds: takes[0].length / sr };
+          };
+          let r: { blob: Blob; channels: number; seconds: number };
+          if (wantSamples) {
+            const out = await sampledOrFallback(sampled, async () => {
+              // samples failed: look for a soundfont render of this exact track before playing the notes again
+              const gk = await hashKey(RENDER_CACHE_VERSION + '|gm|' + renderKey(t, dryAmp(t.tone.amp), 'gm'));
+              const old = await getCached(gk);
+              if (old) return old;
+              const made = await soundfont();
+              void putCached(gk, made);
+              return made;
+            }, (e) => { this.errors.push('samples: ' + ((e as Error)?.message ?? e)); console.warn('Guitar recordings unavailable, using the soundfont', e); });
+            r = out.value; dsrc = out.src;
+            if (dsrc === 'samples') void putCached(ck, r);
+          } else { r = await soundfont(); void putCached(ck, r); }
+          ({ blob, channels, seconds } = r);
         }
+        console.debug(`[play] ${t.id} (${t.kind}) ready after ${((performance.now() - syncT0) / 1000).toFixed(1)} s, ${dsrc === 'samples' ? 'recorded samples' : 'soundfont/drum engine'}${hit ? ' (cached)' : ''}`);
         done++; progress();
-        const pmEv = t.kind === 'guitar' ? this.pmEventsFor(api, ti) : null;
-        return { t, url: URL.createObjectURL(blob), channels, seconds, pmEv };
+        const pmEv = t.kind !== 'guitar' ? null : dsrc === 'samples' && events.length ? pmOnsets(events) : this.pmEventsFor(api, ti);
+        return { t, url: URL.createObjectURL(blob), channels, seconds, pmEv, dsrc };
       });
       const results = await Promise.all(jobs);
       for (const r of results) {
@@ -985,6 +1079,8 @@ export class StudioEngine implements alphaTab.synth.IExternalMediaHandler {
   /** Darken and ease off each palm-muted note after the amp, like a real chug; open notes ring bright */
   private schedulePm(v: TrackVoice, when: number, at: number) {
     if (!v.pmLp || !v.pmGain) return;
+    // recorded DI: the sampler already plays palm mutes on its staccato layer; this darkens, lifts and gates them
+    if (v.dsrc === 'samples') { schedulePlayPm(v.pmLp.frequency, v.pmGain.gain, v.pmEv as PlayPmEvent[] | null, when, at, v.play ? PLAY_PM : PLAY_PM_CLEAN); return; }
     const f = v.pmLp.frequency, g = v.pmGain.gain;
     f.cancelScheduledValues(0); g.cancelScheduledValues(0);
     f.setValueAtTime(20000, when); g.setValueAtTime(1, when);
@@ -1055,7 +1151,7 @@ export class StudioEngine implements alphaTab.synth.IExternalMediaHandler {
   private async buildPendingNow() {
     const list = this.pending.splice(0);
     for (const r of list) {
-      const v = await this.buildVoice(r.t.id, r.t.kind, r.t.tone, r.url, r.rk, r.channels, r.pmEv);
+      const v = await this.buildVoice(r.t.id, r.t.kind, r.t.tone, r.url, r.rk, r.channels, r.pmEv, r.dsrc);
       const old = this.voices.get(r.t.id);
       if (this.clock && this.playing) {
         const when = this.ctx.currentTime + 0.03;
@@ -1089,7 +1185,7 @@ export class StudioEngine implements alphaTab.synth.IExternalMediaHandler {
 
   /** Rebuild every track's audio wiring (used if a track stays silent) */
   private async rewireAll() {
-    for (const v of this.voices.values()) this.pending.push({ t: { id: v.id, kind: v.kind, tone: v.tone, key: '' }, url: v.url, channels: v.kind === 'drums' ? 2 : Math.max(1, v.amps.length, v.irs.length), seconds: 0, rk: v.key, pmEv: v.pmEv });
+    for (const v of this.voices.values()) this.pending.push({ t: { id: v.id, kind: v.kind, tone: v.tone, key: '' }, url: v.url, channels: v.kind === 'drums' ? 2 : Math.max(1, v.amps.length, v.irs.length), seconds: 0, rk: v.key, pmEv: v.pmEv, dsrc: v.dsrc });
     for (const v of this.voices.values()) { v.el.pause(); try { v.src.disconnect(); v.mix.disconnect(); } catch { /* ignore */ } }
     this.voices = new Map();
     await this.buildPending();

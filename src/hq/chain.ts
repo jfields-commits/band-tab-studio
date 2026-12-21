@@ -19,7 +19,7 @@ export const HQ_PM = {
   gainEnd: 0.7,
 };
 
-export interface PmEvent { t: number; pm: boolean; n: number }
+export interface PmEvent { t: number; pm: boolean; n: number; /** sounding length, s */ dur?: number }
 
 export interface StemInput {
   kind: TrackKind;

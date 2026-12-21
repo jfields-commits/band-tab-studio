@@ -273,10 +273,17 @@ export function bankFromPayload(p: BankPayload): SampleBank {
 export interface SampleTakeOpts extends Pick<TakeOpts, 'sr' | 'seed' | 'tuning' | 'loose' | 'length'> {
   /** 0 for the first take, 1 for the second of a double-tracked part: they start on different round robins */
   takeIndex?: number;
+  /**
+   * Palm-mute treatment. default: the HQ render (a closing low-pass and a fast fade). 'punch': live playback into the heavy
+   * amp chain: a brighter pick that closes faster, a quicker fade and a hard stop after ~150 ms, so chugs stop dead
+   */
+  pm?: 'default' | 'punch';
 }
 
 /** palm-mute low-pass (Hz): starts open and closes over a few tens of ms; the note also fades fast */
 const PM = { lpStart: 2600, lpEnd: 420, lpTau: 0.06, ampTau: 0.17 };
+/** palm mutes for live playback: pick attack intact, low-mid thump, no tail */
+export const PM_PUNCH = { lpStart: 3600, lpEnd: 340, lpTau: 0.04, ampTau: 0.095, hold: 0.15 };
 const DEAD = { lpStart: 1100, lpEnd: 260, lpTau: 0.02, ampTau: 0.035, gain: 0.7 };
 /** longest a note can be before release noise is added when it is lifted off */
 export const RELEASE_MIN_DUR = 0.3;
@@ -355,14 +362,15 @@ export function renderSampleTake(events: NoteEvent[], bank: SampleBank, o: Sampl
     const kRate = bank.manifest.sampleRate / sr;
     let rate = Math.pow(2, baseSemis / 12) * kRate;
     let gain = bank.level * plan.trim * (ev.dead ? DEAD.gain : 1) * (legatoSoft ? 1.1 : art === 'hammer' ? 0.9 : 1);
-    const pmTau = PM.ampTau * (0.85 + 0.3 * r());
+    const pmx = ev.pm && o.pm === 'punch' ? PM_PUNCH : PM;
+    const pmTau = pmx.ampTau * (0.85 + 0.3 * r());
     const dampSec = nextLegato.has(sc) ? Math.max(sc.damp, 0.04) : sc.damp;
     const total = Math.min(out.length - start, Math.round((Math.min(sc.stop - sc.start, 12) + dampSec) * sr));
-    const dampStart = (sc.stop - sc.start) * sr, dampLen = Math.max(8, dampSec * sr);
+    const dampStart = Math.min((sc.stop - sc.start) * sr, pmx === PM_PUNCH ? PM_PUNCH.hold * sr : Infinity), dampLen = Math.max(8, dampSec * sr);
     const fadeIn = Math.round((legatoSoft || art === 'hammer' ? 0.012 : 0.0015) * sr);
     let pos = legatoSoft ? LEGATO_OFFSET * bank.manifest.sampleRate : 0;
     const lpOn = ev.pm || ev.dead;
-    const lp = ev.dead ? DEAD : PM;
+    const lp = ev.dead ? DEAD : pmx;
     let y = 0, a = 1;
 
     for (let i = 0; i < total; i++) {
