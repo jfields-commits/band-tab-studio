@@ -1,8 +1,11 @@
 Tabulous Preview for Windows 10/11
 
 Extract all files, then open Install Tabulous.cmd. This creates a desktop
-shortcut and starts the preview. If prompted, install Node.js 24 or newer
-with npm, then reopen the shortcut. Windows curl and tar are required.
+shortcut and starts the preview. The launcher checks for Node.js 24 or newer
+with npm and prepares a private, checksum-verified Node.js copy if needed.
+Windows curl and tar are required. No system PATH changes are made.
+To update the launcher, close the old console and run Install Tabulous.cmd
+from the newly extracted folder. This preserves the local song folder.
 
 The first build needs internet. Leave the console open while testing.
 Open http://127.0.0.1:18888 if your default browser doesn't open.
