@@ -159,7 +159,7 @@ export const AMPS: Record<ToneData['amp'], AmpDef> = {
     // (-30 dB at Drop D's 73 Hz, -28 dB at 7 kHz). The sampled path skips it: the amp + cab already sound like an amp,
     // so the post EQ only keeps the low end tight (low D stays), adds chug depth near 100 Hz, trims mud and opens the top.
     play: { inHp: 90, trimDb: 0, ts: { hp: 130, low: [300, -5], hump: [760, 9, 0.9], driveDb: 20, clip: 3, outDb: 4, lp: 7000 },
-      post: [['highpass', 70, 0, 0.7], ['peaking', 100, 2.5, 1.1], ['peaking', 420, -2, 1.1], ['peaking', 1100, 2.5, 1.2], ['highshelf', 4500, 3, 0.7], ['lowpass', 11000, 0, 0.7]], makeupDb: 3.8 } },
+      post: [['highpass', 70, 0, 0.7], ['peaking', 100, 2.5, 1.1], ['peaking', 420, -2, 1.1], ['peaking', 1100, 2.5, 1.2], ['highshelf', 4500, 3, 0.7], ['lowpass', 11000, 0, 0.7]], makeupDb: -0.7 } },
   tightRhythm: { label: 'Tight rhythm (EVH 5153)', kinds: ['guitar'], program: 27, model: '5153.nam', ir: 'mesa.wav', gain: 4, hp: 115, reverb: 0.04, double: true, note: 'Focused low end for fast palm-muted riffs',
     preVoice: [['peaking', 850, 3, 0.9]], voice: [['peaking', 300, -3, 0.9], ['peaking', 1700, 2, 1], ['lowpass', 6300, 0, 0.7]],
     play: { inHp: 100, trimDb: 0, ts: { hp: 140, low: [320, -5], hump: [850, 8, 0.9], driveDb: 20, clip: 3, outDb: 4, lp: 7000 }, post: [['highpass', 80, 0, 0.7], ['peaking', 110, 2, 1.1], ['peaking', 300, -3, 0.9], ['peaking', 1700, 2, 1], ['highshelf', 4500, 2, 0.7], ['lowpass', 10500, 0, 0.7]], makeupDb: 3.8 } },
@@ -263,7 +263,7 @@ export function preGainDb(tone: ToneData, def: AmpDef | null | undefined, src: P
   return (tone.gain ?? 0) + (def?.gain ?? 0) + (src === 'samples' ? def?.play?.trimDb ?? 0 : 0);
 }
 /** The audio cache key of the live renders. Bump it whenever a change alters how tracks render. */
-export const RENDER_CACHE_VERSION = 'v16';
+export const RENDER_CACHE_VERSION = 'v17';
 /**
  * Try the recorded samples first and fall back to the soundfont when they cannot be loaded or play nothing.
  * `onFallback` hears why (for the error log).

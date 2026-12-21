@@ -1,0 +1,13 @@
+Guitar-TECHS: An Electric Guitar Dataset Covering Techniques, Musical Excerpts,
+Chords and Scales Using a Diverse Array of Hardware (2025).
+Hegel Emmanuel Pedroza Villalobos, Termeh Taheri, Wallace Abreu,
+Ryan Corey and Iran R. Roman.
+https://doi.org/10.5281/zenodo.14963133
+https://guitar-techs.github.io/
+Creative Commons Attribution 4.0 International
+https://creativecommons.org/licenses/by/4.0/
+
+Band Tab Studio adapted the player 1 and 2 direct-input single notes and palm
+mutes: split by string/fret, high-pass filtered, trimmed, level matched,
+pitch analyzed, encoded to mono MP3 and grouped by fret range. No endorsement
+is implied. These credits cover the techs1 recordings, not other assets.

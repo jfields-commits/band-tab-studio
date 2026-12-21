@@ -1,7 +1,7 @@
 // Orchestration of an HQ render: song snapshot -> per-track stems -> mix -> master -> stereo PCM at 48 kHz.
 //
 // Sources per track:
-//   distorted guitar          real DI recordings, "black" guitar (sampler.ts, in a Worker)  -> NAM amp + cab IR
+//   distorted guitar          Guitar-TECHS DI recordings (sampler.ts, in a Worker)  -> NAM amp + cab IR
 //   clean guitar              real DI recordings, "green" guitar (sampler.ts)               -> NAM amp + cab IR
 //   bass                      real DI recordings, "darkblack" bass (sampler.ts)             -> NAM amp + cab IR
 //   drums                     the existing drum engine (drums.ts)
@@ -16,7 +16,7 @@ import { renderDrums } from '../drums';
 import { exclusive } from '../renderlock';
 import { renderStem, HQ_SR, type PmEvent } from './chain';
 import { trackEvents, type NoteEvent } from './events';
-import { loadBank, browserIO, setFor, type SampleSetId } from './sampler';
+import { loadInstrument, browserIO, setFor, type SampleSetId } from './sampler';
 import { masterBus, type MasterReport } from './loudness';
 import { presetById, dbToGain } from './presets';
 import type { WorkerReply, WorkerRequest } from './synth.worker';
@@ -193,7 +193,7 @@ export async function renderSongHq(
       let takes: Float32Array[];
       if (src === 'samples') {
         const set: SampleSetId = setFor(t.kind === 'bass' ? 'bass' : 'guitar', t.tone.amp);
-        const bank = await loadBank(set, events, browserIO(new OfflineAudioContext(1, 1, HQ_SR)));
+        const bank = await loadInstrument(set, events, browserIO(new OfflineAudioContext(1, 1, HQ_SR)));
         stepText('playing the recordings');
         takes = [];
         for (let k = 0; k < nTakes; k++) {

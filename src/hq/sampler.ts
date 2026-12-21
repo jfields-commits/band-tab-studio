@@ -1,6 +1,7 @@
 // Sampler for "Render HQ audio": real recorded DI guitar and bass, played from the tab, then into the amp + cab chain.
 //
-// Libraries (CC0, Karoryfer Lecolds), cut down by scripts/prepare-hq-samples.mjs into public/hq/samples/<set>/:
+// Distorted playback prefers real string-specific sustains and palm mutes from Guitar-TECHS.
+// See public/hq/samples/guitar-dist/techs1/CREDITS.txt. Fallback libraries (CC0, Karoryfer Lecolds), cut down by scripts/prepare-hq-samples.mjs into public/hq/samples/<set>/:
 //   guitar-dist   "black" guitar (Hofner Club): sustain p/mf/f, staccato, release noise     -> distorted tones
 //   guitar-clean  "green" guitar (Gretsch):     sustain p/mf/f, staccato, release noise, hammer-ons -> clean tones
 //   bass          "darkblack" bass:             sustain p/mf/f, staccato, release noise
@@ -22,12 +23,13 @@
 import { scheduleTake, techniqueCurve, rng, DI_RMS_REF, type NoteEvent, type TakeOpts, type Scheduled } from './schedule';
 
 export type SampleSetId = 'guitar-dist' | 'guitar-clean' | 'bass';
-export type Articulation = 'sustain' | 'stac' | 'release' | 'hammer';
+export type Articulation = 'palm' | 'sustain' | 'stac' | 'release' | 'hammer';
 export type Dynamic = 'p' | 'mf' | 'f';
 
 export interface SampleEntry {
   note: string;
   keycenter: number;
+  string?: number; // 1 = high E, 6 = low E
   /** measured tuning of the recording against its key, cents */
   tune?: number;
   articulation: Articulation;
@@ -77,13 +79,20 @@ interface ArtIndex { keys: number[]; byKey: Map<number, Map<Dynamic | '', Sample
 export class SampleBank {
   readonly manifest: Manifest;
   readonly data: SampleData;
+  private strings = new Map<number, SampleBank>();
   private idx = new Map<Articulation, ArtIndex>();
   /** DI level factor: mf layer -> MF_LEVEL */
   readonly level: number;
 
-  constructor(manifest: Manifest, data: SampleData = new Map()) {
+  constructor(manifest: Manifest, data: SampleData = new Map(), split = true) {
     this.manifest = manifest;
     this.data = data;
+    if (split && manifest.samples.some(e => e.string)) {
+      for (let i = 1; i <= 6; i++) {
+        const samples = manifest.samples.filter(e => e.string === i);
+        if (samples.length) this.strings.set(i, new SampleBank({ ...manifest, samples }, data, false));
+      }
+    }
     for (const e of manifest.samples) {
       let a = this.idx.get(e.articulation);
       if (!a) this.idx.set(e.articulation, (a = { keys: [], byKey: new Map() }));
@@ -99,6 +108,11 @@ export class SampleBank {
       for (const k of a.byKey.values()) for (const l of k.values()) l.sort((x, y) => x.rr - y.rr);
     }
     this.level = MF_LEVEL[manifest.set] / Math.max(1e-6, manifest.mfRms);
+  }
+
+  forString(string: number) {
+    // Extra low strings use the lowest recorded string, then transpose to the tab pitch.
+    return this.strings.get(Math.min(6, string)) ?? this;
   }
 
   has(art: Articulation) { return this.idx.has(art); }
@@ -168,7 +182,9 @@ export const playedVel = (ev: NoteEvent, humanize = 1) => Math.max(0.05, Math.mi
 /** Which articulation, key and layers play a note */
 export function planNote(bank: SampleBank, ev: NoteEvent, vel: number, ctx: PlanCtx = {}): NotePlan | null {
   let art: Articulation = 'sustain';
-  if (ev.dead || (ev.pm && !ev.connectedPick) || ev.stacc) art = 'stac';
+  bank = bank.forString(ev.string);
+  if ((ev.pm || ev.dead) && bank.has('palm')) art = 'palm';
+  else if (ev.dead || (ev.pm && !ev.connectedPick) || ev.stacc) art = 'stac';
   else if (ev.legato && bank.has('hammer') && ctx.prevPitch !== undefined && ev.pitch > ctx.prevPitch) art = 'hammer';
   if (!bank.has(art)) art = 'sustain';
   const key = bank.keyFor(art, ev.pitch);
@@ -179,11 +195,14 @@ export function planNote(bank: SampleBank, ev: NoteEvent, vel: number, ctx: Plan
 }
 
 /** every sample entry that rendering these events can touch (all round robins of the chosen layers), to load only those */
-export function requiredEntries(bank: SampleBank, events: NoteEvent[]): SampleEntry[] {
+export function requiredEntries(source: SampleBank, events: NoteEvent[]): SampleEntry[] {
   const need = new Map<string, SampleEntry>();
-  const add = (art: Articulation, key: number, dyn: Dynamic | null) => { for (const e of bank.rrList(art, key, dyn)) need.set(e.file, e); };
   const prevOnString = new Map<number, number>();
   for (const ev of [...events].sort((a, b) => a.t - b.t)) {
+    const bank = source.forString(ev.string);
+    const add = (art: Articulation, key: number, dyn: Dynamic | null) => {
+      for (const e of bank.rrList(art, key, dyn)) need.set(e.file, e);
+    };
     const prev = prevOnString.get(ev.string);
     prevOnString.set(ev.string, ev.pitch);
     // all velocities that could occur: the note's own, with the humanize range
@@ -217,14 +236,38 @@ export const loadManifest = (set: SampleSetId, io: SampleIO, base = ''): Promise
   return p;
 };
 
+// Each pack holds nearby frets. Share concurrent downloads between prefetched
+// and foreground notes, then decode only the individual MP3s used by the tab.
+const packs = new Map<string, Promise<ArrayBuffer>>();
+async function fetchBytes(url: string) {
+  const r = await fetch(url);
+  if (!r.ok) throw new Error(url + ': HTTP ' + r.status);
+  return r.arrayBuffer();
+}
+export async function sampleBytes(url: string) {
+  const [path, range] = url.split('#');
+  if (!range) return fetchBytes(path);
+  const [offset, size] = range.split(':').map(Number);
+  let pending = packs.get(path);
+  if (!pending) {
+    pending = fetchBytes(path);
+    packs.set(path, pending);
+    pending.catch(() => packs.delete(path));
+  }
+  const data = await pending;
+  if (!(offset >= 0 && size > 0 && offset + size <= data.byteLength)) {
+    packs.delete(path);
+    throw new Error('Incomplete guitar sample pack: ' + path);
+  }
+  return data.slice(offset, offset + size);
+}
+
 /** Browser IO: fetch + decodeAudioData (MP3 decodes in every browser), first channel kept */
 export function browserIO(ctx: BaseAudioContext): SampleIO {
   return {
     async json(url) { const r = await fetch(url); if (!r.ok) throw new Error(`${url}: HTTP ${r.status}`); return r.json(); },
     async pcm(url) {
-      const r = await fetch(url);
-      if (!r.ok) throw new Error(`${url}: HTTP ${r.status}`);
-      const buf = await ctx.decodeAudioData(await r.arrayBuffer());
+      const buf = await ctx.decodeAudioData(await sampleBytes(url));
       return trimLead(buf.getChannelData(0).slice());
     },
   };
@@ -232,7 +275,31 @@ export function browserIO(ctx: BaseAudioContext): SampleIO {
 
 /** Load the manifest and just the files these events need (decoded files are kept for the next render). */
 export async function loadBank(set: SampleSetId, events: NoteEvent[], io: SampleIO, base = '', onFile?: (done: number, total: number) => void): Promise<SampleBank> {
-  const manifest = await loadManifest(set, io, base);
+  return decodeBank(set, events, io, base, await loadManifest(set, io, base), onFile);
+}
+
+export async function loadInstrument(set: SampleSetId, events: NoteEvent[], io: SampleIO) {
+  if (set === 'guitar-dist') {
+    try {
+      const url = sampleUrl(set, 'techs1/manifest.json');
+      let pending = manifests.get(url);
+      if (!pending) {
+        pending = io.json(url) as Promise<Manifest>;
+        manifests.set(url, pending);
+        pending.catch(() => manifests.delete(url));
+      }
+      const manifest = await pending;
+      if (manifest.set !== set || !manifest.samples.length) throw new Error('Invalid DI bank');
+      return await decodeBank(set, events, io, '', manifest);
+    } catch (error) {
+      console.warn('Guitar-TECHS unavailable, using the original guitar', error);
+    }
+  }
+  return loadBank(set, events, io);
+}
+
+async function decodeBank(set: SampleSetId, events: NoteEvent[], io: SampleIO, base: string, manifest: Manifest,
+  onFile?: (done: number, total: number) => void) {
   const bank = new SampleBank(manifest);
   const need = requiredEntries(bank, events);
   let done = 0;
@@ -313,7 +380,7 @@ export function nextRr(list: SampleEntry[], last: number | undefined, takeIndex:
 export interface PlayedNote { index: number; art: Articulation; key: number; file: string; rr: number; layers: string[] }
 
 /** Render one take of a part from samples as mono PCM. `log` receives what played (for tests and diagnostics). */
-export function renderSampleTake(events: NoteEvent[], bank: SampleBank, o: SampleTakeOpts, log?: PlayedNote[]): Float32Array {
+export function renderSampleTake(events: NoteEvent[], source: SampleBank, o: SampleTakeOpts, log?: PlayedNote[]): Float32Array {
   const out = new Float32Array(Math.max(1, o.length));
   const sched = scheduleTake(events, o);
   const take = o.takeIndex ?? 0;
@@ -333,6 +400,7 @@ export function renderSampleTake(events: NoteEvent[], bank: SampleBank, o: Sampl
   const order = [...sched].sort((a, b) => a.start - b.start);
   for (const sc of order) {
     const ev = sc.ev;
+    const bank = source.forString(ev.string);
     const r = rng(Math.imul(o.seed + 3, 2654435761) ^ Math.imul(sc.index + 1, 40503));
     const start = Math.round(sc.start * sr);
     if (start >= out.length) continue;
@@ -343,7 +411,7 @@ export function renderSampleTake(events: NoteEvent[], bank: SampleBank, o: Sampl
     if (!plan) continue;
     const art = plan.art;
     // round robin (one per note; every layer takes the same number so crossfaded layers stay in step)
-    const rkey = `${art}|${plan.key}`;
+    const rkey = `${art}|${plan.key}|${bank === source ? 0 : ev.string}`;
     const first = bank.rrList(art, plan.key, plan.layers[0].dyn);
     if (!first.length) continue;
     const pick = nextRr(first, lastRr.get(rkey), take, r);
@@ -365,18 +433,21 @@ export function renderSampleTake(events: NoteEvent[], bank: SampleBank, o: Sampl
     const curve = techniqueCurve(ev);
     const moving = !!(ev.bend?.length || ev.vib || ev.slideIn || ev.slideOut);
     const detune = (r() * 2 - 1) * 0.012;
-    const baseSemis = ev.pitch - plan.key - bank.tuneOf(art, plan.key) / 100 + detune;
+    const baseSemis = ev.pitch - plan.key - (pick.tune ?? bank.tuneOf(art, plan.key)) / 100 + detune;
     const kRate = bank.manifest.sampleRate / sr;
     let rate = Math.pow(2, baseSemis / 12) * kRate;
     let gain = bank.level * plan.trim * (ev.dead ? DEAD.gain : 1) * (legatoSoft ? 1.1 : art === 'hammer' ? 0.9 : 1);
-    const pmx = ev.pm && ev.connectedPick ? PM_RUN : ev.pm && o.pm === 'punch' ? PM_PUNCH : PM;
+    // Match the recorded DIs to the existing amp input, preserving the natural mute transient.
+    if (pick.string) gain *= art === 'palm' ? 0.30 : 0.50;
+    const pmx = art === 'palm' ? PM : ev.pm && ev.connectedPick ? PM_RUN : ev.pm && o.pm === 'punch' ? PM_PUNCH : PM;
     const pmTau = pmx.ampTau * (0.85 + 0.3 * r());
     const dampSec = nextLegato.has(sc) ? Math.max(sc.damp, 0.04) : ev.connectedPick ? Math.max(sc.damp, 0.032) : sc.damp;
     const total = skip ? 0 : Math.min(out.length - start, Math.round((Math.min(sc.stop - sc.start, 12) + dampSec) * sr));
     const dampStart = Math.min((sc.stop - sc.start) * sr, pmx === PM_PUNCH ? PM_PUNCH.hold * sr : Infinity), dampLen = Math.max(8, dampSec * sr);
     const fadeIn = Math.round((legatoSoft || art === 'hammer' ? 0.012 : ev.connectedPick ? 0.004 : 0.0015) * sr);
     let pos = legatoSoft ? LEGATO_OFFSET * bank.manifest.sampleRate : 0;
-    const lpOn = ev.pm || ev.dead;
+    // A recorded mute already contains the pick, hand damping and natural decay.
+    const lpOn = ev.dead || (ev.pm && art !== 'palm');
     const lp = ev.dead ? DEAD : pmx;
     let y = 0, a = 1;
 

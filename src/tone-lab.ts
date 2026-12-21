@@ -4,7 +4,7 @@
 import { NamEngine, IrNode, fetchModel, fetchIr } from 'neural-amp-modeler-wasm';
 import { AMPS } from './studio';
 import { buildTightener, dbToLin, schedulePlayPm, PLAY_PM, type PlayVoicing, type EqBand } from './playchain';
-import { loadBank, browserIO, renderSampleTake } from './hq/sampler';
+import { loadInstrument, loadBank, browserIO, renderSampleTake } from './hq/sampler';
 import { connectPicks, pmOnsets, type NoteEvent } from './hq/schedule';
 import { integratedLufs } from './hq/loudness';
 import { SAMPLE_DECODE_RATE } from './hq/takes';
@@ -54,6 +54,7 @@ export interface LabCfg {
   toneGain?: number; boost?: number; lowCut?: number; highCut?: number;
   pm?: Partial<typeof PLAY_PM>;
   riff: keyof typeof RIFFS;
+  legacy?: boolean;
   takes?: number;
 }
 
@@ -64,7 +65,7 @@ export async function renderLab(cfg: LabCfg) {
   const play: PlayVoicing = { ...def.play!, ...(cfg.play ?? {}) };
   const { events: raw, seconds } = riffEvents(RIFFS[cfg.riff]);
   const events = connectPicks(raw);
-  const bank = await loadBank('guitar-dist', events, browserIO(new OfflineAudioContext(1, 1, SAMPLE_DECODE_RATE)));
+  const bank = await (cfg.legacy ? loadBank : loadInstrument)('guitar-dist', events, browserIO(new OfflineAudioContext(1, 1, SAMPLE_DECODE_RATE)));
   const length = Math.ceil(seconds * SR);
   const nT = cfg.takes ?? 1;
   const takes = Array.from({ length: nT }, (_, k) => renderSampleTake(events, bank, { sr: SR, tuning: DROP_D, length, takeIndex: k, seed: 1013 + k * 7919, loose: { base: 0.003 + k * 0.009, spread: 0.003 + k * 0.005 }, pm: 'punch' }));
@@ -100,7 +101,7 @@ export async function renderLab(cfg: LabCfg) {
   const eq = (bands: EqBand[]) => { for (const [type, f, gain, q] of bands) { const bq = ctx.createBiquadFilter(); bq.type = type; bq.frequency.value = f; bq.gain.value = gain; bq.Q.value = q; post.connect(bq); post = bq; } };
   if (cfg.gmVoice) eq((def.voice ?? []) as EqBand[]); // the live sampled path skips the GM-era voice EQ
   eq(play.post);
-  const mk = ctx.createGain(); mk.gain.value = dbToLin(play.makeupDb); post.connect(mk); post = mk;
+  const mk = ctx.createGain(); mk.gain.value = dbToLin(play.makeupDb + (cfg.legacy && cfg.amp === 'highgain' ? 4.5 : 0)); post.connect(mk); post = mk;
   eq([['highpass', cfg.lowCut ?? 70, 0, 0.7], ['lowpass', cfg.highCut ?? 10000, 0, 0.6]]);
   post.connect(ctx.destination);
   const out = await ctx.startRendering();

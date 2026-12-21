@@ -1,6 +1,6 @@
 // Sampler takes off the main thread, shared by "Render HQ audio" (render.ts) and live playback (studio.ts).
 // One take = one pass of the tab through the real recorded DI guitar (sampler.ts), run in its own Worker.
-import { loadBank, browserIO, bankPayload, renderSampleTake, setFor, type SampleBank, type SampleSetId, type SampleTakeOpts } from './sampler';
+import { loadInstrument, browserIO, bankPayload, renderSampleTake, setFor, type SampleBank, type SampleSetId, type SampleTakeOpts } from './sampler';
 import type { NoteEvent } from './schedule';
 import type { TakeBank, WorkerReply, WorkerRequest } from './synth.worker';
 
@@ -152,7 +152,7 @@ export interface PlayTakesDeps {
 /** The recordings are decoded at their own rate (48 kHz, the manifest's sampleRate); the sampler resamples to `sr` while it plays */
 export const SAMPLE_DECODE_RATE = 48000;
 export const browserDeps = (_sr: number): PlayTakesDeps => ({
-  load: (set, events) => loadBank(set, events, browserIO(new OfflineAudioContext(1, 1, SAMPLE_DECODE_RATE))),
+  load: (set, events) => loadInstrument(set, events, browserIO(new OfflineAudioContext(1, 1, SAMPLE_DECODE_RATE))),
   take: sampleTake,
 });
 

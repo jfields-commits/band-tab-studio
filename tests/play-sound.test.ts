@@ -91,8 +91,8 @@ describe('which source plays', () => {
 });
 
 describe('audio cache key', () => {
-  it('is bumped to v16: staged renders and the seeded drum room changed the cached tracks', () => {
-    expect(RENDER_CACHE_VERSION).toBe('v16');
+  it('is bumped to v17: Guitar-TECHS replaces the distorted DI', () => {
+    expect(RENDER_CACHE_VERSION).toBe('v17');
     const src = readFileSync('src/studio.ts', 'utf8');
     expect(src).not.toContain("'v13|'");
     expect(src).toContain("RENDER_CACHE_VERSION + '|'");
