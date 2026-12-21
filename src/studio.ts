@@ -13,7 +13,7 @@ import { getCached, putCached, hashKey } from './audiocache';
 import { buildTightener, schedulePlayPm, isSampledAmp, dbToLin, PLAY_PM, PLAY_PM_CLEAN, type PlayVoicing, type PlayPmEvent } from './playchain';
 import { renderPlayTakes } from './hq/takes';
 import { trackEvents, type NoteEvent } from './hq/events';
-import { pmOnsets } from './hq/schedule';
+import { connectPicks, pmOnsets } from './hq/schedule';
 
 export interface AmpDef {
   /** fixed EQ after the cab that voices the amp like a mic'd real cab: [type, Hz, dB, Q] */
@@ -238,7 +238,7 @@ export function preGainDb(tone: ToneData, def: AmpDef | null | undefined, src: P
   return (tone.gain ?? 0) + (def?.gain ?? 0) + (src === 'samples' ? def?.play?.trimDb ?? 0 : 0);
 }
 /** The audio cache key of the live renders. Bump it whenever a change alters how tracks render. */
-export const RENDER_CACHE_VERSION = 'v14';
+export const RENDER_CACHE_VERSION = 'v15';
 /**
  * Try the recorded samples first and fall back to the soundfont when they cannot be loaded or play nothing.
  * `onFallback` hears why (for the error log).
@@ -965,6 +965,7 @@ export class StudioEngine implements alphaTab.synth.IExternalMediaHandler {
         if (wantSamples) {
           try {
             ({ events } = trackEvents(api.score!, api.settings, ti));
+            if (t.kind === 'guitar' && t.tone.amp !== 'clean' && t.tone.amp !== 'jcclean') events = connectPicks(events);
             tuning = [...api.score!.tracks[ti].staves[0].tuning];
           } catch (e) { this.errors.push('notes: ' + (e as Error)?.message); }
         }

@@ -168,7 +168,7 @@ export const playedVel = (ev: NoteEvent, humanize = 1) => Math.max(0.05, Math.mi
 /** Which articulation, key and layers play a note */
 export function planNote(bank: SampleBank, ev: NoteEvent, vel: number, ctx: PlanCtx = {}): NotePlan | null {
   let art: Articulation = 'sustain';
-  if (ev.dead || ev.pm || ev.stacc) art = 'stac';
+  if (ev.dead || (ev.pm && !ev.connectedPick) || ev.stacc) art = 'stac';
   else if (ev.legato && bank.has('hammer') && ctx.prevPitch !== undefined && ev.pitch > ctx.prevPitch) art = 'hammer';
   if (!bank.has(art)) art = 'sustain';
   const key = bank.keyFor(art, ev.pitch);
@@ -284,6 +284,9 @@ export interface SampleTakeOpts extends Pick<TakeOpts, 'sr' | 'seed' | 'tuning' 
 const PM = { lpStart: 2600, lpEnd: 420, lpTau: 0.06, ampTau: 0.17 };
 /** palm mutes for live playback: pick attack intact, low-mid thump, no tail */
 export const PM_PUNCH = { lpStart: 3600, lpEnd: 340, lpTau: 0.04, ampTau: 0.095, hold: 0.15 };
+// The hand still darkens a muted run, but the sustained sample carries
+// through to the next pick instead of hitting the isolated chug cutoff.
+const PM_RUN = { lpStart: 2900, lpEnd: 650, lpTau: 0.063, ampTau: 0.215 };
 const DEAD = { lpStart: 1100, lpEnd: 260, lpTau: 0.02, ampTau: 0.035, gain: 0.7 };
 /** longest a note can be before release noise is added when it is lifted off */
 export const RELEASE_MIN_DUR = 0.3;
@@ -362,12 +365,12 @@ export function renderSampleTake(events: NoteEvent[], bank: SampleBank, o: Sampl
     const kRate = bank.manifest.sampleRate / sr;
     let rate = Math.pow(2, baseSemis / 12) * kRate;
     let gain = bank.level * plan.trim * (ev.dead ? DEAD.gain : 1) * (legatoSoft ? 1.1 : art === 'hammer' ? 0.9 : 1);
-    const pmx = ev.pm && o.pm === 'punch' ? PM_PUNCH : PM;
+    const pmx = ev.pm && ev.connectedPick ? PM_RUN : ev.pm && o.pm === 'punch' ? PM_PUNCH : PM;
     const pmTau = pmx.ampTau * (0.85 + 0.3 * r());
-    const dampSec = nextLegato.has(sc) ? Math.max(sc.damp, 0.04) : sc.damp;
+    const dampSec = nextLegato.has(sc) ? Math.max(sc.damp, 0.04) : ev.connectedPick ? Math.max(sc.damp, 0.032) : sc.damp;
     const total = Math.min(out.length - start, Math.round((Math.min(sc.stop - sc.start, 12) + dampSec) * sr));
     const dampStart = Math.min((sc.stop - sc.start) * sr, pmx === PM_PUNCH ? PM_PUNCH.hold * sr : Infinity), dampLen = Math.max(8, dampSec * sr);
-    const fadeIn = Math.round((legatoSoft || art === 'hammer' ? 0.012 : 0.0015) * sr);
+    const fadeIn = Math.round((legatoSoft || art === 'hammer' ? 0.012 : ev.connectedPick ? 0.004 : 0.0015) * sr);
     let pos = legatoSoft ? LEGATO_OFFSET * bank.manifest.sampleRate : 0;
     const lpOn = ev.pm || ev.dead;
     const lp = ev.dead ? DEAD : pmx;
@@ -398,7 +401,7 @@ export function renderSampleTake(events: NoteEvent[], bank: SampleBank, o: Sampl
     }
 
     // release noise: the recorded string noise when a long, open note is lifted off (not on palm mutes, dead notes or legato)
-    if (plan.releaseKey !== null && !ev.pm && !ev.dead && !ev.ghost && ev.dur >= RELEASE_MIN_DUR && !nextLegato.has(sc) && Number.isFinite(sc.stop)) {
+    if (plan.releaseKey !== null && !ev.connectedPick && !ev.pm && !ev.dead && !ev.ghost && ev.dur >= RELEASE_MIN_DUR && !nextLegato.has(sc) && Number.isFinite(sc.stop)) {
       const list = bank.rrList('release', plan.releaseKey, null);
       const rk = `release|${plan.releaseKey}`;
       const e = nextRr(list, lastRr.get(rk), take, r);

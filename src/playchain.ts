@@ -71,7 +71,7 @@ export const PLAY_SAMPLED_AMPS = ['clean', 'crunch', 'highgain', 'tightRhythm', 
 export const isSampledAmp = (amp: string) => PLAY_SAMPLED_AMPS.includes(amp);
 
 // ---------- palm mutes: darken, lift, ease off, and stop dead ----------
-export interface PlayPmEvent { t: number; pm: boolean; n?: number; /** sounding length of the chord, s */ dur?: number }
+export interface PlayPmEvent { connectedPick?: boolean; t: number; pm: boolean; n?: number; /** sounding length of the chord, s */ dur?: number }
 
 /**
  * Joe's rules stay: palm mutes are darker (the low-pass closes fast after the pick) and fade, and sit about 1.5 dB above
@@ -102,16 +102,16 @@ export function schedulePlayPm(f: AudioParam, g: AudioParam, ev: PlayPmEvent[] |
   const lift = dbToLin(P.liftDb);
   for (let i = 0; i < ev.length; i++) {
     const e = ev[i];
-    const tt = when + (e.t - at) - (e.pm ? P.lead : 0);
-    if (tt < when) continue;
+    if (e.t < at) continue;
+    const tt = Math.max(when, when + (e.t - at) - (e.pm ? P.lead : 0));
     if (e.pm) {
       f.setValueAtTime(P.startHz * (0.85 + 0.27 * rand(i, 5)), tt);
       f.setTargetAtTime(P.endHz * (0.9 + 0.2 * rand(i, 6)), tt + 0.004, P.tau * (0.85 + 0.35 * rand(i, 7)));
       const top = lift * (0.97 + 0.06 * rand(i, 8));
-      g.setTargetAtTime(top, tt, 0.001);
-      g.setTargetAtTime(P.gainEnd * lift, tt + P.decayDelay, P.decayTau);
+      g.setTargetAtTime(top, tt, e.connectedPick ? 0.004 : 0.001);
+      g.setTargetAtTime((e.connectedPick ? 0.78 : P.gainEnd) * lift, tt + P.decayDelay, e.connectedPick ? 0.085 : P.decayTau);
       // the gate: shut after a short chug, sooner when the note itself is short
-      if (P.gate) {
+      if (P.gate && !e.connectedPick) {
         const len = Math.min(P.gateAfter, (e.dur ?? P.gateAfter) * P.gateFrac);
         g.setTargetAtTime(P.gateFloor, tt + P.lead + len, P.gateTau);
       }

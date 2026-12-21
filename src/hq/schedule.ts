@@ -15,6 +15,8 @@ export interface NoteEvent {
   /** 0..1 */
   vel: number;
   pm?: boolean;
+  /** Playback only: a picked single note directly followed by another note. */
+  connectedPick?: boolean;
   dead?: boolean;
   ghost?: boolean;
   acc?: boolean;
@@ -144,13 +146,28 @@ export function scheduleTake(events: NoteEvent[], o: Pick<TakeOpts, 'seed' | 'lo
 export const DI_RMS_REF = 0.085;
 
 /** onsets with palm-mute flags, for the palm-mute filter automation after the cab */
-export function pmOnsets(events: NoteEvent[]): { t: number; pm: boolean; n: number; dur: number }[] {
-  const groups = new Map<number, { t: number; all: boolean; n: number; dur: number }>();
+export function pmOnsets(events: NoteEvent[]): { t: number; pm: boolean; n: number; dur: number; connectedPick?: boolean }[] {
+  const groups = new Map<number, { t: number; all: boolean; n: number; dur: number; connectedPick?: boolean }>();
   for (const e of events) {
     const g = groups.get(e.chord);
-    if (!g) groups.set(e.chord, { t: e.t, all: !!e.pm, n: 1, dur: e.dur });
+    if (!g) groups.set(e.chord, { t: e.t, all: !!e.pm, n: 1, dur: e.dur, connectedPick: e.connectedPick });
     else { g.t = Math.min(g.t, e.t); g.all = g.all && !!e.pm; g.n++; g.dur = Math.max(g.dur, e.dur); }
   }
-  return [...groups.values()].sort((a, b) => a.t - b.t).map((g) => ({ t: g.t, pm: g.all, n: g.n, dur: g.dur }));
+  return [...groups.values()].sort((a, b) => a.t - b.t).map((g) => ({ t: g.t, pm: g.all, n: g.n, dur: g.dur, ...(g.connectedPick ? { connectedPick: true } : {}) }));
 }
 
+
+/** Keep the body of successive picked notes. Compare score times, before
+ * humanization, so the two takes agree about rests and articulations. */
+export function connectPicks(events: NoteEvent[]): NoteEvent[] {
+  const ordered = [...events].sort((a, b) => a.t - b.t);
+  return ordered.map((e, i) => {
+    const next = ordered[i + 1];
+    if (!next || e.dead || e.stacc || e.letRing || e.legato || e.acc || e.ghost ||
+        ordered[i - 1]?.chord === e.chord || next.chord === e.chord ||
+        ordered[i - 1]?.t === e.t || next.t === e.t) return e;
+    const gap = next.t - e.t;
+    if (gap > 0.320001 || Math.abs(gap - e.dur) > 0.003) return e;
+    return { ...e, connectedPick: true };
+  });
+}

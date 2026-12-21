@@ -5,7 +5,7 @@ import { AMPS, GENRES, playSourceFor, preGainDb, sampledOrFallback, RENDER_CACHE
 import { schedulePlayPm, PLAY_PM, PLAY_PM_CLEAN, dbToLin, isSampledAmp, softClipCurve, type PlayPmEvent } from '../src/playchain';
 import { renderPlayTakes, PLAY_LOOSE, SAMPLE_DECODE_RATE, type PlayTakesDeps } from '../src/hq/takes';
 import { SampleBank, renderSampleTake, PM_PUNCH, type Manifest, type SampleEntry, type Dynamic, type PlayedNote } from '../src/hq/sampler';
-import { pmOnsets, type NoteEvent } from '../src/hq/schedule';
+import { connectPicks, pmOnsets, type NoteEvent } from '../src/hq/schedule';
 
 const HEAVY = ['highgain', 'tightRhythm', 'scoopedRhythm'] as const;
 const CRUNCHY = ['crunch', 'midLead'] as const;
@@ -89,8 +89,8 @@ describe('which source plays', () => {
 });
 
 describe('audio cache key', () => {
-  it('is bumped to v14 because the rendered tracks changed', () => {
-    expect(RENDER_CACHE_VERSION).toBe('v14');
+  it('is bumped to v15 because the rendered tracks changed', () => {
+    expect(RENDER_CACHE_VERSION).toBe('v15');
     const src = readFileSync('src/studio.ts', 'utf8');
     expect(src).not.toContain("'v13|'");
     expect(src).toContain("RENDER_CACHE_VERSION + '|'");
@@ -125,6 +125,21 @@ const rms = (x: Float32Array, a: number, b: number) => { let s = 0; for (let i =
 const base = { sr: SR, seed: 1, tuning: [64, 59, 55, 50, 45, 38], loose: { base: 0, spread: 0 }, length: SR * 2 };
 
 describe('palm mutes in the playback sampler', () => {
+  it('keeps the muted body up to the next pick and leaves the rest silent', () => {
+    const notes = connectPicks([note(38, 0.1, { pm: true }), note(40, 0.3, { pm: true })]);
+    const log: PlayedNote[] = [];
+    const out = renderSampleTake(notes, fakeBank(), { ...base, pm: 'punch' }, log);
+    expect(log.map(n => n.art)).toEqual(['sustain', 'stac']);
+    expect(rms(out, 0.28, 0.298)).toBeGreaterThan(0.001);
+    expect(rms(out, 0.52, 0.7)).toBeLessThan(1e-4);
+  });
+  it('respects written gaps, chords, dead notes and staccato', () => {
+    const a = note(38, 0), b = note(40, 0.2);
+    for (const change of [{ dur: 0.15 }, { stacc: true }, { dead: true }]) {
+      expect(connectPicks([{ ...a, ...change }, b])[0].connectedPick).toBeFalsy();
+    }
+    expect(connectPicks([a, { ...a, string: 5 }, b]).some(e => e.connectedPick)).toBe(false);
+  });
   it('use the staccato layer, then stop dead: nothing rings on after ~150 ms', () => {
     const log: PlayedNote[] = [];
     const out = renderSampleTake([note(38, 0.1, { pm: true, dur: 0.5 })], fakeBank(), { ...base, pm: 'punch' }, log);
@@ -191,6 +206,13 @@ describe('palm-mute gate and lift on the audio clock', () => {
     // the open note puts everything back: bright, full level, no gate
     expect(f.calls.some((c) => c[0] === 'set' && c[1] === 20000 && c[2] === 2)).toBe(true);
     expect(g.calls.some((c) => c[0] === 'target' && c[1] === 1 && c[2] === 2)).toBe(true);
+  });
+  it('keeps the gate open between muted picks including at playback start', () => {
+    const g = param(), f = param();
+    const run = connectPicks([note(38, 0, { pm: true }), note(40, 0.2, { pm: true })]);
+    schedulePlayPm(f.p, g.p, pmOnsets(run), 0, 0);
+    expect(g.calls.filter(c => c[1] === PLAY_PM.gateFloor)).toHaveLength(1);
+    expect(g.calls.some(c => c[2] === 0 && c[1] > 1)).toBe(true);
   });
   it('clean guitars get the same darkening but no gate', () => {
     const g = param();
