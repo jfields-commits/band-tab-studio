@@ -14,7 +14,7 @@ afterEach(() => {
 it('registers and persists Score Reader as an experimental theme, without replacing Night', () => {
   expect(THEMES[0].id).toBe('night');
   applyTheme('score-reader');
-  expect(currentTheme().label).toBe('Experimental � Score Reader');
+  expect(currentTheme().label).toBe('Experimental · Score Reader');
   expect(document.documentElement.dataset.theme).toBe('score-reader');
   expect(currentTheme().score.main).toBe('#222b2d');
   applyTheme('night');

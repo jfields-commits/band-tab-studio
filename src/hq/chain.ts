@@ -6,7 +6,7 @@
 import { NamEngine, IrNode, fetchModel, fetchIr } from 'neural-amp-modeler-wasm';
 import type { ToneData, TrackKind } from '../model';
 import { AMPS, DEFAULT_MASTER, DIV, pmStyleOf, noteRand } from '../studio';
-import { buildTightener } from '../playchain';
+import { buildTightener, schedulePlayPm } from '../playchain';
 
 export const HQ_SR = 48000;
 
@@ -134,7 +134,8 @@ export async function renderStem(inp: StemInput, onProgress: (frac: number) => v
     const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 20000; lp.Q.value = 0.5;
     const pg = ctx.createGain(); pg.gain.value = 1;
     post.connect(lp); lp.connect(pg); post = pg;
-    schedulePm(lp.frequency, pg.gain, inp.pm ?? []);
+    if (play?.ts) schedulePlayPm(lp.frequency, pg.gain, inp.pm, 0, 0);
+    else schedulePm(lp.frequency, pg.gain, inp.pm ?? []);
   }
   if (play) {
     for (const [type, f, gain, q] of play.post) {

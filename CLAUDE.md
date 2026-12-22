@@ -41,6 +41,20 @@ Code: https://github.com/jfields-commits/band-tab-studio (branch `main`).
 - Presence must be reliable: a goodbye can't be undone by a late heartbeat (seq), away after 60 s idle (`netlify/lib/presence.ts`).
 - Never fetch from songsterr.com (their policy forbids automated access). Import works from Guitar Pro files.
 
+## Supervisor and subagents (every change)
+Joe wants to save usage without losing quality. For every change request, the main session acts as supervisor:
+first decide in a line whether to hand work to a cheaper subagent in `.claude/agents/`, then do it.
+- `quick-edit` (Haiku): exact, mechanical changes — text, CSS, renames, a one-line fix, a test case.
+- `feature-dev` (Sonnet): normal scoped changes in one or two modules, with tests.
+- `code-explorer` (Haiku, read-only): find where something lives before planning.
+- `checker` (Haiku): typecheck, tests, build; reports only failures.
+- Keep in the main session: planning, trade-off decisions (sync conflicts, audio clock, data formats), questions for Joe,
+  reviewing each subagent's diff, commits and pushes. Hard diagnosis that a subagent failed once also comes back here.
+- Brief subagents with: goal, allowed files, acceptance checks, stop condition. Keep briefs short; don't paste whole files.
+- Skip delegation for changes so small that writing the brief costs more than doing it.
+- Always review the subagent's diff (`git diff`) before committing. Quality bar is the same as doing it yourself.
+- Spec Kit is only for big new features or when Joe asks for it; plain change requests skip it.
+
 ## Testing
 - `npx tsc --noEmit -p .`, `npm test` (Vitest, `tests/`) and `npm run build` must pass.
 - How simultaneous edits resolve, and the known limits: `docs/collaboration.md`.

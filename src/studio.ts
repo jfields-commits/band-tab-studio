@@ -96,8 +96,8 @@ export const PM_STYLES = {
   dark: { pre: { tauF: 0.02, fLow: 300, fHigh: 3500, tauA: 0.12, floor: 0.1, gain: 1, rise: 0.005 },
           post: { start: 5200, end: 550, tau: 0.03, gainEnd: 0.45, gainDelay: 0.025, gainTau: 0.08, lead: 0.01, boost: (globalThis as any).__pmBoost ?? 0.8, single: (globalThis as any).__pmSingle ?? 1.7 } },
 };
-/** open notes ease off like a real ringing chord (Songsterr's drop about 5 dB in the first 80 ms) */
-const OPEN = { end: 0.56, delay: 0.04, tau: 0.025, ...((globalThis as any).__open ?? {}) };
+/** Keep the soundfont fallback ringing after the pick. Recorded notes use their own decay. */
+const OPEN = { end: 0.82, delay: 0.075, tau: 0.10, ...((globalThis as any).__open ?? {}) };
 // the band always wants the darker chug
 export const pmStyleOf = (_tone?: ToneData) => PM_STYLES.dark;
 /** repeatable 0..1 random per note, so each pick differs a little but renders the same every time */
@@ -158,8 +158,8 @@ export const AMPS: Record<ToneData['amp'], AmpDef> = {
     // The `voice` EQ above was fitted to the GM synth; on the recorded DI it stacked into a 140 Hz-4.5 kHz band-pass
     // (-30 dB at Drop D's 73 Hz, -28 dB at 7 kHz). The sampled path skips it: the amp + cab already sound like an amp,
     // so the post EQ only keeps the low end tight (low D stays), adds chug depth near 100 Hz, trims mud and opens the top.
-    play: { inHp: 90, trimDb: 0, ts: { hp: 130, low: [300, -5], hump: [760, 9, 0.9], driveDb: 20, clip: 3, outDb: 4, lp: 7000 },
-      post: [['highpass', 70, 0, 0.7], ['peaking', 100, 2.5, 1.1], ['peaking', 420, -2, 1.1], ['peaking', 1100, 2.5, 1.2], ['highshelf', 4500, 3, 0.7], ['lowpass', 11000, 0, 0.7]], makeupDb: -0.7 } },
+    play: { inHp: 80, trimDb: 2, ts: { hp: 115, low: [300, -4], hump: [760, 9, 0.9], driveDb: 20, clip: 3, outDb: 6.5, lp: 7000 },
+      post: [['highpass', 70, 0, 0.7], ['peaking', 105, 2, 1.1], ['peaking', 420, -2, 1.1], ['peaking', 1100, 2.5, 1.2], ['highshelf', 4500, 3, 0.7], ['lowpass', 11000, 0, 0.7]], makeupDb: -0.5 } },
   tightRhythm: { label: 'Tight rhythm (EVH 5153)', kinds: ['guitar'], program: 27, model: '5153.nam', ir: 'mesa.wav', gain: 4, hp: 115, reverb: 0.04, double: true, note: 'Focused low end for fast palm-muted riffs',
     preVoice: [['peaking', 850, 3, 0.9]], voice: [['peaking', 300, -3, 0.9], ['peaking', 1700, 2, 1], ['lowpass', 6300, 0, 0.7]],
     play: { inHp: 100, trimDb: 0, ts: { hp: 140, low: [320, -5], hump: [850, 8, 0.9], driveDb: 20, clip: 3, outDb: 4, lp: 7000 }, post: [['highpass', 80, 0, 0.7], ['peaking', 110, 2, 1.1], ['peaking', 300, -3, 0.9], ['peaking', 1700, 2, 1], ['highshelf', 4500, 2, 0.7], ['lowpass', 10500, 0, 0.7]], makeupDb: 3.8 } },
@@ -263,7 +263,7 @@ export function preGainDb(tone: ToneData, def: AmpDef | null | undefined, src: P
   return (tone.gain ?? 0) + (def?.gain ?? 0) + (src === 'samples' ? def?.play?.trimDb ?? 0 : 0);
 }
 /** The audio cache key of the live renders. Bump it whenever a change alters how tracks render. */
-export const RENDER_CACHE_VERSION = 'v17';
+export const RENDER_CACHE_VERSION = 'v18';
 /**
  * Try the recorded samples first and fall back to the soundfont when they cannot be loaded or play nothing.
  * `onFallback` hears why (for the error log).
@@ -1638,8 +1638,8 @@ export class StudioEngine implements alphaTab.synth.IExternalMediaHandler {
   /** Darken and ease off each palm-muted note after the amp, like a real chug; open notes ring bright */
   private schedulePm(v: TrackVoice, when: number, at: number) {
     if (!v.pmLp || !v.pmGain) return;
-    // recorded DI: the sampler already plays palm mutes on its staccato layer; this darkens, lifts and gates them
-    if (v.dsrc === 'samples') { schedulePlayPm(v.pmLp.frequency, v.pmGain.gain, v.pmEv as PlayPmEvent[] | null, when, at, v.play ? PLAY_PM : PLAY_PM_CLEAN); return; }
+    // recorded DI: preserve the recorded mute and ease out before the next pick
+    if (v.dsrc === 'samples') { schedulePlayPm(v.pmLp.frequency, v.pmGain.gain, v.pmEv as PlayPmEvent[] | null, when, at, v.play?.ts ? PLAY_PM : PLAY_PM_CLEAN); return; }
     const f = v.pmLp.frequency, g = v.pmGain.gain;
     f.cancelScheduledValues(0); g.cancelScheduledValues(0);
     f.setValueAtTime(20000, when); g.setValueAtTime(1, when);
