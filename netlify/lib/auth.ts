@@ -9,12 +9,19 @@ export function env(name: string): string | undefined {
   return g.Netlify?.env?.get?.(name) ?? process.env[name];
 }
 
+// The private test site (tabulous-joe-preview) has no passcode: everyone who can open it is signed in as TEST_USER.
+// Tied to that one Netlify project's id, so this code is harmless on the live site even after a merge to main.
+const TEST_SITE_ID = '65f1fd6d-691c-4e7a-ad4a-0d6dacb91935';
+const TEST_USER = 'Tester';
+export const isTestSite = () => env('SITE_ID') === TEST_SITE_ID;
+const secret = () => env('SESSION_SECRET') || (isTestSite() ? 'open-test-site' : '');
+
 export function configOk() {
-  return Boolean(env('BAND_PASSCODE') && env('SESSION_SECRET'));
+  return isTestSite() || Boolean(env('BAND_PASSCODE') && env('SESSION_SECRET'));
 }
 
 async function hmac(data: string): Promise<string> {
-  const key = await crypto.subtle.importKey('raw', enc.encode(env('SESSION_SECRET') ?? ''), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  const key = await crypto.subtle.importKey('raw', enc.encode(secret()), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
   const sig = await crypto.subtle.sign('HMAC', key, enc.encode(data));
   return Buffer.from(sig).toString('base64url');
 }
@@ -41,8 +48,11 @@ export async function session(req: Request): Promise<{ name: string } | null> {
   const bearer = (req.headers.get('authorization') ?? '').replace(/^Bearer\s+/i, '').trim();
   const raw = (req.headers.get('cookie') ?? '').split(/;\s*/).find((c) => c.startsWith(COOKIE + '='));
   const tok = bearer || (raw ? raw.slice(COOKIE.length + 1) : '');
-  if (!tok) { console.log('auth: no token'); return null; }
-  return verifyToken(tok);
+  const s = tok ? await verifyToken(tok) : null;
+  if (s) return s;
+  if (isTestSite()) return { name: TEST_USER };
+  if (!tok) console.log('auth: no token');
+  return null;
 }
 
 /** Check a sign-in token directly (used where a request can't carry headers, like a leave beacon) */
