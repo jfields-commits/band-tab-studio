@@ -5,8 +5,6 @@ import type { SongSnap, TrackSnap } from './store';
 import type { BeatData, MasterBarData, NoteData, ToneData, TrackKind } from './model';
 import { DRUM_PIECES } from './model';
 
-export const IMPORT_ACCEPT = '.gp,.gpx,.gp5,.gp4,.gp3,.musicxml,.xml,.mxl';
-
 /** GM percussion key -> row in DRUM_PIECES */
 function drumRow(key: number): number {
   const by = (name: string) => DRUM_PIECES.findIndex((p) => p.name === name);

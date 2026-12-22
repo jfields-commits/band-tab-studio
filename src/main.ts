@@ -1,3 +1,4 @@
+import { importAccept } from './import-accept';
 import './style.css';
 import './score-reader.css';
 import { setToken } from './auth-fetch';
@@ -111,7 +112,7 @@ async function showLibrary() {
     sessionStorage.setItem('bts-seed-' + meta.id, template);
     location.hash = `#/song/${meta.id}`;
   };
-  const importInput = h('input', { type: 'file', accept: '.gp,.gpx,.gp5,.gp4,.gp3,.musicxml,.xml,.mxl', multiple: true, style: 'display:none' }) as HTMLInputElement;
+  const importInput = h('input', { type: 'file', accept: importAccept(), multiple: true, style: 'display:none' }) as HTMLInputElement;
   importInput.addEventListener('change', async () => {
     const files = [...(importInput.files ?? [])];
     importInput.value = '';
