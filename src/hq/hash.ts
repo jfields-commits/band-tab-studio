@@ -8,7 +8,7 @@ import type { SongSnap } from '../store';
  * Bump whenever the HQ chain, sources, presets or mastering change, so older renders show "Out of date".
  * (Live playback has its own cache key in studio.ts.)
  */
-export const HQ_ENGINE = 'hq4';
+export const HQ_ENGINE = 'hq5';
 
 /** The part of the song that decides how it sounds, as stable JSON */
 export function scoreSignature(snap: Pick<SongSnap, 'master' | 'tempo' | 'tracks'>): string {
