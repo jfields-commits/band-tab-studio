@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Guitar tone comparison · Tabulous</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#101215;color:#f6f7ef;font:16px/1.5 system-ui,sans-serif;display:grid;min-height:100svh;place-items:center}
+main{width:min(100%,580px);padding:32px 22px}
+header,footer,.meta,nav{display:flex;align-items:center;justify-content:space-between;gap:12px}
+header,footer,.meta{font:600 12px/1.6 ui-monospace,monospace;letter-spacing:.06em;text-transform:uppercase}
+header{color:#d5ff71;border-bottom:1px solid #383c40;padding-bottom:18px}
+h1{font-size:clamp(32px,7vw,46px);letter-spacing:-.05em;line-height:1.1;margin:32px 0 12px}
+p,.meta,footer{color:#bfc5c9}
+p{margin:12px 0 24px}
+section{background:#1b1f23;border:1px solid #383c40;border-radius:18px;padding:18px}
+nav{margin:16px 0 22px}
+button{flex:1;background:#2d3237;color:inherit;font:inherit;font-weight:650;border:1px solid #464c50;border-radius:10px;min-height:48px;cursor:pointer}
+button[aria-pressed=true]{background:#d5ff71;color:#131914;border-color:#d5ff71}
+audio{width:100%;display:block}
+label{display:flex;align-items:center;gap:7px;margin-top:12px;font-size:14px}
+input{accent-color:#d5ff71;width:18px;height:18px}
+footer{margin-top:32px;flex-wrap:wrap}
+a{color:#d5ff71}
+small{font-size:14px;display:block;color:#bfc5c9;margin-top:16px}
+</style>
+</head>
+<body>
+<main>
+<header><span>Tabulous</span><span>Staging / Guitar</span></header>
+<h1>Distorted guitar</h1>
+<p>Play the same Drop C riff with both tones. Switch while it plays to hear how the chugs fade and the single notes ring.</p>
+<section>
+<div class="meta"><span>EVH 5153 · Mesa</span><span>120 BPM</span></div>
+<nav aria-label="Guitar tone">
+<button data-tone="before" aria-pressed="false">A · Original</button>
+<button data-tone="updated" aria-pressed="true">B · Updated</button>
+</nav>
+<audio aria-label="Drop C riff" controls preload="auto" src="updated.mp3"></audio>
+<label><input type="checkbox"> Loop the riff</label>
+</section>
+<small>Both clips were recorded from Tabulous. The updated tone layers a Fender direct recording under the original guitar, with more amp drive and a longer palm-mute fade.</small>
+<footer><span>Sample credits</span><a href="/hq/samples/guitar-dist/fsbs1/CREDITS.txt">FreePats</a><a href="/hq/samples/guitar-dist/techs1/CREDITS.txt">Guitar-TECHS</a></footer>
+</main>
+<script>
+const audio = document.querySelector('audio');
+const buttons = document.querySelectorAll('button');
+for (const button of buttons) button.addEventListener('click', () => {
+  if (button.getAttribute('aria-pressed') === 'true') return;
+  const resume = !audio.paused;
+  const cursor = audio.ended ? 0 : audio.currentTime;
+  for (const other of buttons) other.setAttribute('aria-pressed', String(other === button));
+  audio.src = button.dataset.tone + '.mp3';
+  audio.currentTime = cursor;
+  if (resume) audio.play().catch(() => { /* Native controls remain available on mobile. */ });
+});
+document.querySelector('input').addEventListener('change', e => { audio.loop = e.target.checked; });
+</script>
+</body>
+</html>
