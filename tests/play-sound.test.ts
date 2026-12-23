@@ -91,8 +91,8 @@ describe('which source plays', () => {
 });
 
 describe('audio cache key', () => {
-  it('is bumped to v18: refresh the layered distorted DI', () => {
-    expect(RENDER_CACHE_VERSION).toBe('v18');
+  it('refreshes cached takes after replacing the flat D3 attack', () => {
+    expect(RENDER_CACHE_VERSION).toBe('v19');
     const src = readFileSync('src/studio.ts', 'utf8');
     expect(src).not.toContain("'v13|'");
     expect(src).toContain("RENDER_CACHE_VERSION + '|'");

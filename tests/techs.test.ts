@@ -19,6 +19,15 @@ it('uses the correct string for unisons and recorded mutes for connected picks',
   expect(planNote(bank,note(35,7,true),0.8)?.key).toBe(40);
 });
 
+it('keeps two distinct D3 sustains without the flat fifth-string attack in Drop B', () => {
+  const takes = bank.forString(5).rrList('sustain', 50, 'mf');
+  const openD = bank.forString(4).rrList('sustain', 50, 'mf')[1];
+  expect(takes.map(e => e.rr)).toEqual([1, 2]);
+  expect(takes[0].file).not.toBe(takes[1].file);
+  expect(takes[1]).toEqual({ ...openD, string: 5 });
+  expect(requiredEntries(bank, [note(50, 5, true)]).every(e => e.articulation === 'palm')).toBe(true);
+});
+
 it('validates every MP3 boundary and covers all six strings', () => {
   const files = new Map<string,Buffer>();
   for(const sample of manifest.samples){
