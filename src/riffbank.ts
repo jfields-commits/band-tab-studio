@@ -12,7 +12,7 @@ export interface RiffHost {
   drawerHead(title: string): HTMLElement;
   track(): { kind: TrackKind; tuning: number[]; name: string };
   cursorBar(): number;
-  /** put the riff's bars in the current track: as new bars after `at`, or over the bars starting at `at` */
+  /** put the riff's bars in the current track: as new bars at index `at`, or over the bars starting at `at` */
   place(bars: BeatData[][], masters: MasterBarData[], at: number, mode: 'insert' | 'over'): void;
 }
 
@@ -101,8 +101,9 @@ export function renderRiffBank(el: HTMLElement, x: RiffHost, opts: { onSaveHint?
         h('pre', { class: 'rb-tab' }, preview(r)),
         r.note || r.from ? h('small', { class: 'muted' }, [r.note, r.from ? `from "${r.from}"` : ''].filter(Boolean).join(' · ')) : null,
         h('div', { class: 'cm-actions' },
-          h('button', { class: 'mini', disabled: !fits, onclick: () => use(r, 'insert') }, `+ Insert after bar ${x.cursorBar() + 1}`),
-          h('button', { class: 'mini', disabled: !fits, onclick: () => use(r, 'over') }, `Paste over from bar ${x.cursorBar() + 1}`),
+          h('button', { class: 'mini', disabled: !fits, onclick: () => use(r, 'before') }, '+ Insert before cursor bar'),
+          h('button', { class: 'mini', disabled: !fits, onclick: () => use(r, 'after') }, '+ Insert after cursor bar'),
+          h('button', { class: 'mini', disabled: !fits, onclick: () => use(r, 'over') }, 'Paste over from cursor bar'),
           h('div', { class: 'spacer' }),
           h('button', { class: 'mini', 'aria-label': `Rename ${r.name}`, onclick: async () => {
             const name = h('input', { value: r.name }); const note = h('input', { value: r.note, placeholder: 'Note (optional)' });
@@ -120,11 +121,12 @@ export function renderRiffBank(el: HTMLElement, x: RiffHost, opts: { onSaveHint?
       list.append(card);
     }
   };
-  const use = (r: Riff, mode: 'insert' | 'over') => {
+  const use = (r: Riff, position: 'before' | 'after' | 'over') => {
     const tr = x.track();
     const bars = fitRiff(r, tr.kind, tr.tuning);
     if (typeof bars === 'string') { toast(bars); return; }
-    const at = mode === 'insert' ? x.cursorBar() + 1 : x.cursorBar();
+    const at = x.cursorBar() + (position === 'after' ? 1 : 0);
+    const mode = position === 'over' ? 'over' : 'insert';
     x.place(bars, r.masters.map((m) => ({ num: m.num, den: m.den })), at, mode);
     const moved = r.tuning && tr.kind !== 'drums' && r.tuning.join() !== tr.tuning.join();
     toast(`"${r.name}" ${mode === 'insert' ? 'inserted' : 'pasted'} at bar ${at + 1}${moved ? ' (moved to this tuning, same notes)' : ''}. Ctrl+Z undoes it.`);
