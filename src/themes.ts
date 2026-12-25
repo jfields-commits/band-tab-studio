@@ -2,7 +2,8 @@
 export interface Theme { id: string; label: string; score: { main: string; secondary: string; staff: string; bar: string } }
 export const THEMES: Theme[] = [
   { id: 'night', label: 'Night (default)', score: { main: '#e7e9ee', secondary: '#9aa3b2', staff: '#4a5160', bar: '#4a5160' } },
-  { id: 'aero', label: 'Frutiger Aero', score: { main: '#0b2a4a', secondary: '#3d6585', staff: '#7fb6d8', bar: '#5c9cc4' } },
+  { id: 'aero', label: 'Frutiger Aero', score: { main: '#06284a', secondary: '#2b5674', staff: '#7fb6d8', bar: '#5c9cc4' } },
+  { id: 'evil', label: 'Frutiger Evil', score: { main: '#ffe4df', secondary: '#e09a94', staff: '#7a2c2c', bar: '#c8342a' } },
   { id: 'metro', label: 'Frutiger Metro', score: { main: '#ffffff', secondary: '#a6a6a6', staff: '#555555', bar: '#666666' } },
   { id: 'cottage', label: 'Cottagecore', score: { main: '#4a3a28', secondary: '#8a7558', staff: '#cdb98f', bar: '#b8a174' } },
   { id: 'arcade', label: 'Arcade rock', score: { main: '#fff4e0', secondary: '#ffb86b', staff: '#5b2f8a', bar: '#7a3fb8' } },

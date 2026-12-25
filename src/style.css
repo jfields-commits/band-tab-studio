@@ -225,18 +225,7 @@ table.keys td:first-child { white-space: nowrap; padding-right: 10px; }
 /* ===================== themes ===================== */
 html[data-theme] body { transition: background .3s; }
 
-/* Frutiger Aero: glossy sky, aqua glass, bubbles */
-[data-theme=aero] {
-  --bg: #bfe6fb; --panel: rgba(255,255,255,.62); --panel2: rgba(255,255,255,.72); --line: rgba(255,255,255,.95); --text: #0b2a4a; --muted: #3d6585;
-  --accent: #14a3f0; --accent2: #4fc93a; --input-bg: rgba(255,255,255,.85); --score-bg: rgba(255,255,255,.55); --panel-alt: rgba(255,255,255,.5);
-  --pal-bg: rgba(240,250,255,.9); --on-accent: #fff; --radius: 14px; --hover: rgba(255,255,255,.95); --sel: #14a3f033;
-  font-family: 'Segoe UI', Frutiger, 'Frutiger Linotype', 'Trebuchet MS', sans-serif;
-}
-[data-theme=aero] body { background: radial-gradient(circle at 15% 20%, #ffffffaa 0 6%, transparent 7%), radial-gradient(circle at 80% 70%, #ffffff88 0 4%, transparent 5%), radial-gradient(circle at 60% 15%, #ffffff66 0 3%, transparent 4%), radial-gradient(circle at 35% 85%, #ffffff77 0 5%, transparent 6%), linear-gradient(180deg, #5cc7f7 0%, #bfe9ff 45%, #8fe07a 100%) fixed; }
-[data-theme=aero] button { background: linear-gradient(180deg, #ffffff 0%, #e6f6ff 48%, #cdeeff 52%, #e9f8ff 100%); border-color: #9fd7f5; box-shadow: inset 0 1px 0 #fff, 0 1px 3px #1a6fa033; color: #0b2a4a; }
-[data-theme=aero] button.primary, [data-theme=aero] .transport .play { background: linear-gradient(180deg, #7fd6ff 0%, #23a8f0 50%, #0b8bd6 52%, #4cc2ff 100%); border-color: #0b87cf; color: #fff; text-shadow: 0 1px 1px #0005; }
-[data-theme=aero] .top, [data-theme=aero] .side, [data-theme=aero] .drawer, [data-theme=aero] .card, [data-theme=aero] .song, [data-theme=aero] .transport { backdrop-filter: blur(12px) saturate(1.3); box-shadow: inset 0 1px 0 #fff; }
-[data-theme=aero] .logo { color: #0b6fb0; text-shadow: 0 1px 0 #fff; }
+/* Frutiger Aero and Frutiger Evil live in frutiger.css */
 
 /* Frutiger Metro: flat tiles, bold color, square corners */
 [data-theme=metro] {

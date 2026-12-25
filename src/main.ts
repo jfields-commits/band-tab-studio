@@ -19,6 +19,8 @@ import { initRigTheme } from './rig';
 initRigTheme();
 import { initConsoleTheme } from './console';
 initConsoleTheme();
+import { initFrutigerTheme } from './frutiger';
+initFrutigerTheme();
 import { h, toast, promptText, confirmBox, modal } from './ui';
 import './hq/hq.css';
 import type { Editor } from './editor';

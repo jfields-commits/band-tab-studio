@@ -24,6 +24,8 @@ Code: https://github.com/jfields-commits/band-tab-studio (branch `main`).
   (Joe adds it; never set it yourself). `PICKY_DAILY_LIMIT` (default 150) and `PICKY_MODEL` are optional. Locally the dev server
   sets `PICKY_FAKE=1` for canned answers.
 - Experimental full-makeover themes: `src/desktop.ts` (luna), `src/desktop98.ts`, `src/platinum.ts`, `src/rig.ts`, `src/console.ts`.
+- `src/frutiger.ts` + `src/frutiger.css`: Frutiger Aero (`aero`) and its corrupted twin Frutiger Evil (`evil`). One scene builder draws both
+  backgrounds behind the app; motion pauses while a song is open.
 - `netlify/functions/*.mts`: API (auth, songs incl. Trash and branches, sync + presence, versions, feedback, chat, setlists, riffs, picky).
 
 ## Decisions Joe has made (keep them)
