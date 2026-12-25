@@ -9,6 +9,8 @@
   </head>
   <body>
     <div id="app"></div>
+    <!-- iPhones (iOS 27) blur the top of the page unless a solid bar is fixed there: see .ios-top in practice.css -->
+    <div class="ios-top" aria-hidden="true"></div>
     <!-- lets Netlify Forms know the bug/idea form's fields (the app submits it with JavaScript) -->
     <form name="band-feedback" data-netlify="true" netlify-honeypot="bot-field" hidden>
       <input name="kind" /><input name="title" /><textarea name="details"></textarea>

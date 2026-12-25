@@ -843,26 +843,12 @@ a.song-info:focus-visible { border-radius: 6px; }
 .chat-compose select { max-width: 60%; }
 @media (max-width: 640px) { .chat { height: calc(100dvh - 260px); } }
 
-/* ===== chords and key ===== */
-.bar-chord { position: absolute; transform: translateX(-50%); font: 700 12px/1 system-ui, sans-serif; color: var(--accent2); background: color-mix(in srgb, var(--score-bg, var(--panel)) 80%, transparent); padding: 1px 5px; border-radius: 6px; white-space: nowrap; pointer-events: none; }
-.theory-chip { font-size: 13px; white-space: nowrap; }
-.th-now { display: flex; align-items: baseline; gap: 10px; }
-.th-chord { font-size: 28px; font-weight: 800; }
-.th-roman { font-size: 18px; color: var(--accent2); font-weight: 700; }
-.th-idea { font-size: 13px; padding: 5px 8px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel2); margin: 3px 0; }
-.th-form { display: flex; flex-direction: column; gap: 3px; }
-.th-sec { font-size: 11px; text-transform: uppercase; letter-spacing: .07em; color: var(--accent2); margin: 8px 0 2px; }
-.th-row { display: flex; align-items: center; gap: 8px; font-size: 14px; }
-.th-row .spacer { flex: 1; }
-.th-rn { color: var(--muted); font-weight: 600; min-width: 40px; }
-
 /* ===== riff bank ===== */
 .rb-list { display: flex; flex-direction: column; gap: 8px; margin-top: 6px; }
 .rb-card { border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); padding: 8px; display: flex; flex-direction: column; gap: 5px; cursor: grab; }
 .rb-card.off { opacity: .55; cursor: default; }
 .rb-card.dragging { opacity: .5; border-color: var(--accent); }
 .rb-head { display: flex; gap: 6px; align-items: baseline; flex-wrap: wrap; }
-.rb-chords { font-weight: 700; color: var(--accent2); font-size: 13px; }
 .rb-tab { margin: 0; font: 11px/1.25 ui-monospace, Menlo, Consolas, monospace; background: var(--panel2); border-radius: 6px; padding: 5px 6px; overflow: hidden; white-space: pre; color: var(--text); }
 .cm-actions .spacer { flex: 1; }
 .at-wrap.drop-ok { outline: 2px dashed var(--accent); outline-offset: -6px; }

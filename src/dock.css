@@ -1,8 +1,8 @@
 .song-dock {
   position: absolute;
-  right: 16px;
-  /* Leave the lower corner free for Netlify's fixed badge. */
-  bottom: calc(76px + env(safe-area-inset-bottom, 0px));
+  /* lower left corner: Netlify's fixed badge owns the lower right */
+  left: 12px;
+  bottom: calc(12px + env(safe-area-inset-bottom, 0px));
   z-index: 26;
   display: flex;
   align-items: center;
@@ -32,7 +32,8 @@
 .song-dock .corner-btn { width: 38px; height: 38px; box-shadow: none; }
 .song-dock .corner-panel, .song-dock .dock-panel {
   position: absolute;
-  right: 0;
+  left: 0;
+  right: auto;
   bottom: calc(100% + 8px);
   max-height: min(58dvh, 550px);
   overflow: auto;
@@ -74,13 +75,19 @@
   margin-top: 14px;
 }
 .song-dock .dock-actions button { min-height: 38px; padding: 5px; white-space: normal; }
-.main:has(> .drawer:not(.hidden)) .song-dock { right: 336px; }
-@media (max-width: 900px) {
-  .main:has(> .drawer:not(.hidden)) .song-dock { right: calc(min(340px, 90vw) + 12px); }
-}
+/* Picky stands in that corner in these two themes */
+[data-theme=luna] .song-dock, [data-theme=win98] .song-dock { left: 84px; }
 @media (max-width: 720px) {
   .main:has(> .drawer:not(.hidden)) .song-dock { display: none; }
   .editor.keypad-on .song-dock { bottom: 182px; }
   .editor.keypad-on .song-dock :is(.dock-panel, .corner-panel) { max-height: 40dvh; }
+}
+@media (max-width: 640px) {
+  .song-dock { left: 8px; bottom: calc(8px + env(safe-area-inset-bottom, 0px)); padding: 4px; gap: 4px; }
+  /* Netlify's badge takes the right 193 px, which leaves 182 px on the narrowest current iPhones */
+  .song-dock .dock-toggle { padding: 6px 5px; font-size: 12.5px; }
+  [data-theme=luna] .song-dock, [data-theme=win98] .song-dock { left: 70px; bottom: 40px; }
+  :is([data-theme=luna], [data-theme=win98]) .song-dock :is(.dock-panel, .corner-panel) { left: -60px; }
+  body:has(.editor) #toasts { bottom: calc(76px + env(safe-area-inset-bottom, 0px)); }
 }
 @media print { .song-dock { display: none; } }

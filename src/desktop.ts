@@ -118,8 +118,8 @@ function menuBar() {
   const menus: [string, [string, () => void][]][] = [
     ['File', [['Export…', () => corner('Export')], ['Song tempo and notes…', () => corner('Tempo')], ['Close', () => (document.querySelector('.back-btn') as HTMLElement | null)?.click()]]],
     ['Edit', [['Undo', () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, bubbles: true }))], ['Toggle edit mode', () => document.querySelector<HTMLButtonElement>('.edit-toggle')?.click()]]],
-    ['Play', [['Play / pause', () => (document.querySelector('.transport .play') as HTMLElement | null)?.click()], ['Metronome', () => corner('Metronome')], ['Count in', () => corner('Count in')], ['High-quality sound', () => corner('High-quality')]]],
-    ['Tools', [['Audio → tab', () => clickText('.drawer-tabs button', 'Audio')], ['Versions', () => clickText('.dock-actions button', 'Versions')], ['Instrument settings', () => (document.querySelector('.track.active .track-head .mini') as HTMLElement | null)?.click() ?? corner('⚙')]]],
+    ['Play', [['Play / pause', () => (document.querySelector('.transport .play') as HTMLElement | null)?.click()], ['Metronome', () => clickText('.dock-actions button', 'Metronome')], ['Count in', () => clickText('.dock-actions button', 'Count in')], ['High-quality sound', () => corner('High-quality')]]],
+    ['Tools', [['Audio → tab', () => clickText('.drawer-tabs button', 'Audio')], ['Versions', () => corner('Versions')], ['Instrument settings', () => (document.querySelector('.track.active .track-head .mini') as HTMLElement | null)?.click() ?? corner('⚙')]]],
     ['Help', [['Keyboard shortcuts', () => clickText('.drawer-tabs button', 'Shortcuts')], ['Ask Picky', () => picky(nextTip())], ['About Tabulous', about]]],
   ];
   let open: HTMLElement | null = null;
@@ -265,7 +265,7 @@ function buildIcons() {
 // ---------- Picky, the helpful guitar pick ----------
 const TIPS = [
   'It looks like you\'re writing a breakdown. Would you like help making it heavier?',
-  'Tip: the ☰ button at the bottom right has the metronome, count-in and export.',
+  'Tip: Practice at the bottom left has the metronome, count-in and a speed trainer.',
   'Tip: click ⚙ next to a track to change its amp, pedals and tuning.',
   'Tip: changed a bar that repeats? Look for "Apply to matching bars" in the corner.',
   'Tip: High-quality sound in the ☰ menu records distorted guitars as four takes.',

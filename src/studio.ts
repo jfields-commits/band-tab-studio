@@ -1,4 +1,5 @@
 import { exclusive } from './renderlock';
+import { audioReady } from './audiounlock';
 import { guideEvents } from './guide';
 // Studio tone engine.
 // Guitar and bass are rendered from the tab as clean "DI" takes (with human picking
@@ -386,6 +387,8 @@ export class StudioEngine implements alphaTab.synth.IExternalMediaHandler {
     } else this.wantCoverage(Math.max(0, ms / 1000));
     this.output?.updatePosition(ms);
   }
+  /** true while the song is meant to be heard (used to tell an interruption from a normal stop) */
+  get sounding() { return this.playing; }
   /** set by the editor: stop the transport when audio could not start, so the cursor never runs in silence */
   onStartFailed: () => void = () => {};
   play() {
@@ -423,9 +426,8 @@ export class StudioEngine implements alphaTab.synth.IExternalMediaHandler {
   private startEpoch = 0;
   private async startNow(resume: boolean) {
     const epoch = this.startEpoch;
-    if (this.ctx.state !== 'running') await this.ctx.resume();
-    if ((this.ctx.state as string) !== 'running') {
-      this.onNotice('Your browser blocked sound. Tap Play again.');
+    if (this.ctx.state !== 'running' && !(await audioReady(this.ctx, this.ctx.resume()))) {
+      this.onNotice('Sound is blocked, maybe by another app. Pause that app, then press Play again.');
       this.onStartFailed();
       return;
     }

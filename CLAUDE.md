@@ -19,7 +19,7 @@ Code: https://github.com/jfields-commits/band-tab-studio (branch `main`).
 - `src/sync.ts`: live sync; unsent edits are kept on the device (`src/pending.ts`, IndexedDB) until the server acknowledges them.
 - `src/main.ts`: sign-in, main menu (Songs with search, Setlists `src/setlists.ts`, Band chat `src/chat.ts`, Trash), bug/idea form.
 - In a song: comments/reactions/recent changes `src/comments.ts` (stored in the song's Yjs doc, outside undo and versions),
-  chords/key/theory `src/theory.ts`, riff bank `src/riffbank.ts`, branches + merge `src/branches.ts`, versions `src/versions.ts`.
+  riff bank `src/riffbank.ts`, branches + merge `src/branches.ts`, versions `src/versions.ts`.
 - `src/picky.ts`: Picky, the app-wide helper. Its AI is `netlify/functions/picky.mts` and needs `ANTHROPIC_API_KEY` in Netlify
   (Joe adds it; never set it yourself). `PICKY_DAILY_LIMIT` (default 150) and `PICKY_MODEL` are optional. Locally the dev server
   sets `PICKY_FAKE=1` for canned answers.
@@ -32,12 +32,19 @@ Code: https://github.com/jfields-commits/band-tab-studio (branch `main`).
 - Palm mutes always use the darker style (darkens and fades), slightly louder than other notes (~+1.5 dB). No style selector.
 - Distorted guitar voicing is matched to Songsterr; double-tracked takes hard left/right with loose per-note timing.
 - Inside a song the top bar keeps only Audio → tab, Versions and Shortcuts. Tone, tuning and name live in each instrument's ⚙ settings;
-  metronome, count-in, high-quality sound, export and tempo/notes live in the ☰ menu at the bottom right. The theme picker is on the main menu only.
+  high-quality sound, versions, upload mix, export and tempo/notes live in the ⚙ menu at the bottom left. Speed, loop, solo, metronome,
+  count-in and the speed trainer live together in the Practice panel. On phones Audio → tab and Zoom are in ⚙ and Shortcuts is hidden,
+  so the header is two rows. A strip above the tab has the instruments and the sections (tap = go there, hold = loop). The theme picker is on the main menu only.
 - Themes: the original Y2K pack stays. "Desktop 2001" (id `luna`, `src/desktop.ts`) is an experimental full-desktop theme:
   taskbar, Start menu, title-bar windows, Picky the helper. It only adds UI while the theme is on and must fully clean up when switched off.
+- Chords & key was removed at Joe's request (unused). Don't bring it back.
+- iOS 27 blurs the top of web pages; the opaque `.ios-top` bar in a song prevents it. Keep it fixed, full width and opaque.
+- Undo/Redo buttons show next to Editing, in edit mode only. Song rows have 🎧 and a ⋯ menu. The screen stays on while playing.
 - Bar numbers on every bar. Phone layout only applies under 640 px; the desktop layout stays as is.
-- Phone fret keypad is hidden by default (Joe found it in the way); it's a "Fret keypad" switch in the ☰ menu, phones only. No floating keypad button. Bottom controls sit above Netlify's free-plan "Powered by Netlify" badge (don't hide the badge).
+- Phone fret keypad is hidden by default (Joe found it in the way); it's a "Fret keypad" switch in the ⚙ menu, phones only. No floating keypad button. The Mixer / Practice / ⚙ dock sits in the lower LEFT corner (Joe's choice, no show/hide), because Netlify's
+  free-plan badge is in the lower right (don't hide the badge).
 - iPhone audio must play with the silent switch on (`src/audiounlock.ts`: audioSession "playback" + unlock inside the tap). The cursor must not run when audio failed to start.
+  Sound is shared with other apps: only Play takes it, an interruption pauses the song in place, and it is released 3 s after stopping.
 - HQ renders (`src/hq/`) use real recorded CC0 Karoryfer DI samples (Black and Green Guitars, Black and Blue Basses) through the NAM chain, never synthetic plucks; Joe wants Songsterr-like realism. Samples are built by `scripts/prepare-hq-samples.mjs`. Bump `HQ_ENGINE` in `src/hq/hash.ts` when the render sound changes.
 - Deleting a song moves it to the Trash; only "Delete forever" on a trashed song erases it.
 - Presence must be reliable: a goodbye can't be undone by a late heartbeat (seq), away after 60 s idle (`netlify/lib/presence.ts`).

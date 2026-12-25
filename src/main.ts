@@ -21,7 +21,8 @@ import { initConsoleTheme } from './console';
 initConsoleTheme();
 import { initFrutigerTheme } from './frutiger';
 initFrutigerTheme();
-import { h, toast, promptText, confirmBox, modal } from './ui';
+import { h, toast, promptText, confirmBox, modal, popupMenu } from './ui';
+import './practice.css';
 import './hq/hq.css';
 import type { Editor } from './editor';
 
@@ -229,6 +230,31 @@ function hqButton(s: any, row: () => HTMLElement) {
   return btn;
 }
 
+/** ⋯ on a song row: rename, duplicate, move to Trash */
+function moreButton(s: any) {
+  const rename = async () => {
+    const t = await promptText('Rename song', s.title); if (!t) return;
+    await api('/api/songs', { method: 'PATCH', body: JSON.stringify({ id: s.id, title: t.trim() }) }); void showLibrary();
+  };
+  const duplicate = async () => {
+    const copy = await api('/api/songs', { method: 'POST', body: JSON.stringify({ title: s.title + ' (copy)' }) });
+    sessionStorage.setItem('bts-seed-' + copy.id, 'copy:' + s.id);
+    location.hash = `#/song/${copy.id}`;
+  };
+  const trash = async () => {
+    if (!(await confirmBox('Move to Trash?', `"${s.title}" goes to the Trash for the whole band. Anyone can restore it from there.`, 'Move to Trash'))) return;
+    await api('/api/songs?id=' + s.id, { method: 'DELETE' });
+    toast(`"${s.title}" moved to the Trash`);
+    void showLibrary();
+  };
+  const btn: HTMLElement = h('button', { class: 'mini more-btn', title: 'More', 'aria-label': `More for ${s.title}`, 'aria-haspopup': 'menu', 'aria-expanded': 'false', onclick: () => popupMenu(btn, [
+    { label: '✎ Rename', onClick: () => void rename() },
+    { label: '⧉ Duplicate', onClick: () => void duplicate() },
+    { label: '🗑 Move to Trash', danger: true, onClick: () => void trash() },
+  ]) }, '⋯');
+  return btn;
+}
+
 function songRow(s: any, hit: string) {
   // the title is a real link, so Tab reaches it and Enter opens the song; the whole row stays clickable
   const leaveSetlist = () => { try { sessionStorage.removeItem('bts-setlist'); } catch { /* ignore */ } };
@@ -239,21 +265,7 @@ function songRow(s: any, hit: string) {
       hqLatest[s.id] ? h('small', { class: 'song-hq' }, `🎧 HQ render, ${timeAgo(hqLatest[s.id].at)}`, (s.updated ?? 0) > (hqLatest[s.id].songUpdated ?? 0) ? h('span', { class: 'hq-badge' }, 'Edited since render') : null) : null),
     h('div', { class: 'song-actions', onclick: (e: Event) => e.stopPropagation() },
       hqButton(s, () => row),
-      h('button', { class: 'mini', title: 'Rename', 'aria-label': `Rename ${s.title}`, onclick: async () => {
-        const t = await promptText('Rename song', s.title); if (!t) return;
-        await api('/api/songs', { method: 'PATCH', body: JSON.stringify({ id: s.id, title: t.trim() }) }); void showLibrary();
-      } }, '✎'),
-      h('button', { class: 'mini', title: 'Duplicate', 'aria-label': `Duplicate ${s.title}`, onclick: async () => {
-        const copy = await api('/api/songs', { method: 'POST', body: JSON.stringify({ title: s.title + ' (copy)' }) });
-        sessionStorage.setItem('bts-seed-' + copy.id, 'copy:' + s.id);
-        location.hash = `#/song/${copy.id}`;
-      } }, '⧉'),
-      h('button', { class: 'mini danger', title: 'Move to Trash', 'aria-label': `Delete ${s.title}`, onclick: async () => {
-        if (!(await confirmBox('Move to Trash?', `"${s.title}" goes to the Trash for the whole band. Anyone can restore it from there.`, 'Move to Trash'))) return;
-        await api('/api/songs?id=' + s.id, { method: 'DELETE' });
-        toast(`"${s.title}" moved to the Trash`);
-        void showLibrary();
-      } }, '🗑')),
+      moreButton(s)),
   );
   return row;
 }

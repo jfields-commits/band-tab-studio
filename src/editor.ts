@@ -9,10 +9,10 @@ import { SyncProvider, Presence, colorFor } from './sync';
 import { songToTex } from './tex';
 import { Palette, ToolHost, ToolCtx } from './palette';
 import './editing.css';
+import { LoopPasses, ScreenAwake, nextSpeed, sectionList, type Section } from './practice';
 import { h, $, toast, promptText, modal, confirmBox, focusedByPointer } from './ui';
 import { Versions } from './versions';
 import { Talk, renderPanel as renderTalk, showBar, Anchor } from './comments';
-import * as theory from './theory';
 import { renderRiffBank, saveRiffDialog, riffById, fitRiff } from './riffbank';
 import { renderBranches, changedOnTrack, SongMeta, baseOf, mergePlan, MergeRequest } from './branches';
 import { loadSnapshot } from './snapshot';
@@ -24,7 +24,7 @@ import {
 } from './model';
 import { StudioEngine, AMPS, MasterSettings, GENRES, mark as markPerf } from './studio';
 import { KITS } from './drums';
-import { unlockAudio, watchAudioContext } from './audiounlock';
+import { audioReady, releaseAudio, unlockAudio, watchAudioContext } from './audiounlock';
 import { keypadOpen, saveKeypadOpen } from './keypadpref';
 import { currentTheme, Theme } from './themes';
 
@@ -80,6 +80,26 @@ export class Editor {
   private rendering = false;
   private playerReady = false;
   private loopOn = false;
+  /** what the loop plays (null = the whole song), kept while the selection moves on */
+  private loopRange: [Pos, Pos] | null = null;
+  private loopSection: number | null = null;
+  private setLoop: (on: boolean) => void = () => {};
+  private setSpeed: (percent: number) => void = () => {};
+  private speedNow = 100;
+  private trainer: { step: number; pass: number } | null = null;
+  private onTrainer: () => void = () => {};
+  private passes = new LoopPasses();
+  private awake = new ScreenAwake();
+  private stripTracks!: HTMLElement;
+  private stripSections!: HTMLElement;
+  private strip!: HTMLElement;
+  private stripKey = '';
+  private undoBtn!: HTMLButtonElement;
+  private redoBtn!: HTMLButtonElement;
+  private changeMix: () => void = () => {};
+  private starting = false;
+  private releaseTimer = 0;
+  private unwatchAudio: () => void = () => {};
   private recording?: Recording;
   private soloCurrent!: HTMLButtonElement;
   onExit: () => void = () => {};
@@ -155,6 +175,11 @@ export class Editor {
     this.palette.hide();
     this.recording?.dispose();
     this.studio?.pause();
+    this.awake.destroy();
+    clearTimeout(this.releaseTimer);
+    this.unwatchAudio();
+    releaseAudio(this.studio?.ctx);
+    window.removeEventListener('resize', this.fitTitle);
     window.removeEventListener('keydown', this.onKey);
     window.removeEventListener('bts-theme', this.onTheme as EventListener);
     this.versions.destroy();
@@ -192,9 +217,10 @@ export class Editor {
     this.studio.onNotice = (m) => toast(m, 6000);
     this.studio.onStartFailed = () => { try { if (this.api.playerState === alphaTab.synth.PlayerState.Playing) this.api.stop(); } catch { /* ignore */ } this.updateTransport(); };
     // iOS only allows audio to start inside a tap: unlock on every kind of gesture, synchronously
-    const wake = () => { if (this.studio) void unlockAudio(this.studio.ctx).catch(() => {}); };
+    // (only while a song is starting or playing: a tap on a quiet page must not take the sound from another app)
+    const wake = () => { if (this.studio && !this.destroyed && (this.starting || this.studio.sounding) && this.studio.ctx.state !== 'running') void unlockAudio(this.studio.ctx).catch(() => {}); };
     for (const ev of ['pointerdown', 'touchend', 'click', 'keydown']) window.addEventListener(ev, wake, { capture: true });
-    watchAudioContext(this.studio.ctx);
+    this.unwatchAudio = watchAudioContext(this.studio.ctx, () => !!this.studio?.sounding, () => this.onInterrupted());
     const mixSaved = this.store.meta.get('mix');
     if (mixSaved) this.studio.setMaster(mixSaved);
     const attach = () => {
@@ -206,11 +232,12 @@ export class Editor {
     this.api.playerStateChanged.on(() => this.updateTransport());
     this.api.playerPositionChanged.on((e) => {
       this.posEl.textContent = fmtTime(e.currentTime) + ' / ' + fmtTime(e.endTime);
+      this.trainerTick(e.currentTick, e.endTick);
       if (this.api.playerState === alphaTab.synth.PlayerState.Playing) this.sync.markActive(); // listening counts as here
     });
     this.api.error.on((e) => console.warn('alphaTab', e));
 
-    this.api.scoreLoaded.on(() => { markPerf('scoreLoaded'); this.studioDirty = true; this.scheduleStudio(0); this.applyMixer(); if (this.loopOn) this.applyLoop(); });
+    this.api.scoreLoaded.on(() => { markPerf('scoreLoaded'); this.studioDirty = true; this.scheduleStudio(0); this.applyMixer(); if (this.loopOn) this.applyLoop(false); });
   }
 
   private onTheme = (e: CustomEvent<Theme>) => {
@@ -426,8 +453,6 @@ export class Editor {
     }
     // comments and reactions on bars
     if (!this.preview) this.drawTalkMarkers();
-    // chord names over the bars
-    this.drawChords(song);
 
     // bars that don't add up to their time signature (#9)
     if (this.editing && !this.preview) this.drawBarTiming(tr.bars, song.master);
@@ -1249,17 +1274,25 @@ export class Editor {
   }
 
   // ======================= playback =======================
+  /** Another app, a call or the system took the sound: pause where we are instead of fighting over it */
+  private onInterrupted() {
+    if (this.destroyed || this.api?.playerState !== alphaTab.synth.PlayerState.Playing) return;
+    this.api.pause();
+    toast('Another app took over the sound. Press Play to carry on from here.', 4500);
+  }
+
   async togglePlay() {
+    if (this.starting) return;
+    this.starting = true;
+    try { await this.startOrPause(); } finally { this.starting = false; }
+  }
+  private async startOrPause() {
     markPerf('play pressed');
     if (!this.playerReady) return toast('Loading… try again in a second');
     const playing = this.api.playerState === alphaTab.synth.PlayerState.Playing;
     if (!playing && !this.recording) {
       // synchronous, inside the tap, before any await (iOS silent switch + autoplay rules)
-      const unlocked = this.studio ? unlockAudio(this.studio.ctx) : Promise.resolve();
-      try { await unlocked; } catch {
-        return toast('Could not start audio. Click the page and try Play again.');
-      }
-      if (this.studio?.ctx.state !== 'running') return toast('Could not start audio. Click the page and try Play again.');
+      if (this.studio && !(await audioReady(this.studio.ctx, unlockAudio(this.studio.ctx)))) return toast('Could not start the sound. If another app is playing, pause it, then press Play again.', 5000);
       if (this.studioDirty) { clearTimeout(this.studioTimer); this.studioReady = this.studioReady.then(() => this.syncStudio()); }
       // resolves when the first seconds of every track are rendered (the rest follows in the background); no stand-in sound meanwhile
       await this.studioReady;
@@ -1269,12 +1302,23 @@ export class Editor {
   }
   private updateTransport() {
     const playing = this.api?.playerState === alphaTab.synth.PlayerState.Playing;
+    this.awake.set(playing);
+    // a moment after stopping (the last notes ring out first) the phone's sound is free for other apps again
+    clearTimeout(this.releaseTimer);
+    if (!playing) this.releaseTimer = window.setTimeout(() => { if (!this.starting && !this.studio?.sounding && this.api?.playerState !== alphaTab.synth.PlayerState.Playing) releaseAudio(this.studio?.ctx); }, 3000);
     if (this.playBtn) { this.playBtn.textContent = playing ? '❚❚' : '▶'; this.playBtn.title = playing ? 'Pause (Space)' : 'Play (Space)'; }
     this.renderKeypad();
   }
-  private applyLoop() {
-    if (!this.api.score) return;
-    const range = this.selRange();
+  /** Loop the selection (or the whole song). `fresh` false: the score was redrawn, keep looping the same bars. */
+  private applyLoop(fresh = true) {
+    this.passes.reset();
+    if (fresh) {
+      const r = this.selRange();
+      // whole bars stay whole on every instrument, however many beats the bar has there
+      this.loopRange = r && this.selIsWholeBars(r) ? [r[0], { bar: r[1].bar, beat: Infinity }] : r && [{ ...r[0] }, { ...r[1] }];
+    }
+    if (!this.api?.score) return;
+    const range = this.loopRange;
     if (!this.loopOn || !range) { this.api.playbackRange = null; this.api.isLooping = this.loopOn; return; }
     const r = range;
     const a = this.atBeat(this.track, r[0].bar, r[0].beat);
@@ -1282,8 +1326,83 @@ export class Editor {
     if (!a || !b) return;
     this.api.playbackRange = { startTick: a.absolutePlaybackStart, endTick: b.absolutePlaybackStart + b.playbackDuration } as any;
     this.api.isLooping = true;
-    this.api.tickPosition = a.absolutePlaybackStart;
+    if (fresh) this.api.tickPosition = a.absolutePlaybackStart;
   }
+
+  /** Speed trainer: every finished pass of the loop goes a little faster, up to full speed */
+  private trainerTick(tick: number, songEnd: number) {
+    if (!this.trainer || !this.loopOn || this.api.playerState !== alphaTab.synth.PlayerState.Playing) return;
+    const r = this.api.playbackRange;
+    if (!this.passes.tick(tick, r?.startTick ?? 0, r?.endTick ?? songEnd)) return;
+    this.trainer.pass++;
+    const next = nextSpeed(this.speedNow, this.trainer.step);
+    if (next !== this.speedNow) { this.setSpeed(next); toast(next >= 100 ? 'Full speed!' : `Pass ${this.trainer.pass}: ${next}%`, 1500); }
+    this.onTrainer();
+  }
+
+  // ======================= instruments and sections above the tab =======================
+  private renderStrip() {
+    if (!this.strip) return;
+    const s = this.store.snap();
+    const sections = sectionList(s.master);
+    const key = JSON.stringify([sections, s.tracks.map((t) => [t.id, t.name])]) + this.track;
+    if (key !== this.stripKey) {
+      this.stripKey = key;
+      if (s.tracks.length > 1) renderReaderTracks(this.stripTracks, s.tracks, this.track, (i) => this.selectTrack(i)); else this.stripTracks.replaceChildren();
+      this.stripSections.replaceChildren(...sections.map((x) => this.sectionButton(x)));
+      this.strip.hidden = s.tracks.length < 2 && !sections.length;
+    }
+    this.stripSections.querySelectorAll<HTMLElement>('.strip-section').forEach((b, i) => {
+      const x = sections[i], looping = this.loopOn && this.loopSection === x.from;
+      b.classList.toggle('here', this.cur.bar >= x.from && this.cur.bar <= x.to);
+      b.classList.toggle('looping', looping);
+      b.setAttribute('aria-pressed', String(looping));
+    });
+  }
+
+  /** Tap: go there (or stop its loop). Hold, or right-click: loop it. */
+  private sectionButton(x: Section): HTMLElement {
+    let timer = 0, held = false;
+    const loop = () => {
+      this.stopFollowing();
+      this.selectBars(x.from, x.to);
+      this.setLoop(true);
+      this.loopSection = x.from;
+      this.renderStrip();
+      toast(`Looping ${x.name}. Tap it again to stop.`);
+    };
+    const go = () => {
+      if (this.loopOn && this.loopSection === x.from) { this.setLoop(false); this.anchor = null; this.drawOverlay(); return; }
+      if (this.loopOn) this.setLoop(false);
+      this.stopFollowing();
+      this.moveTo(x.from, 0);
+      const b = this.atBeat(this.track, x.from, 0);
+      if (b && this.playerReady) this.api.tickPosition = b.absolutePlaybackStart;
+    };
+    const stop = () => clearTimeout(timer);
+    return h('button', {
+      class: 'strip-section', title: `Bars ${x.from + 1}–${x.to + 1}. Click to go there, hold or right-click to loop it.`,
+      onpointerdown: (e: PointerEvent) => { held = false; stop(); if (e.button === 0) timer = window.setTimeout(() => { held = true; loop(); }, 450); },
+      onpointerup: stop, onpointerleave: stop, onpointercancel: stop,
+      oncontextmenu: (e: Event) => { e.preventDefault(); stop(); if (!held) { held = true; loop(); } },
+      onclick: () => { if (held) { held = false; return; } go(); },
+    }, x.name);
+  }
+
+  private updateUndo = () => {
+    if (!this.undoBtn) return;
+    this.undoBtn.disabled = !this.store.undo.undoStack.length;
+    this.redoBtn.disabled = !this.store.undo.redoStack.length;
+  };
+
+  /** Phones: a long title gets smaller text before it gets cut off */
+  private fitTitle = () => {
+    const t = this.titleInput;
+    t.style.fontSize = '';
+    if (!window.matchMedia('(max-width: 640px)').matches) return;
+    for (let px = 15; px >= 11 && t.scrollWidth > t.clientWidth; px--) t.style.fontSize = px + 'px';
+  };
+
   private mixFor(id: string) {
     let m = this.mix.get(id);
     if (!m) { m = { mute: false, solo: false, vol: 1 }; this.mix.set(id, m); }
@@ -1434,19 +1553,16 @@ export class Editor {
           out.push({ label: 'Variation', ask: 'Give a variation of this riff for the next time it comes around.' });
         }
         out.push({ label: '🎤 Simpler live version', ask: 'Make a simpler stage version of these bars that is easier to play live but still recognisable.' },
-          { label: '✨ In our style', ask: 'Suggest an idea for these bars in the style of our other songs.' },
-          { label: '🎼 What are these chords?', ask: 'Explain the chords and harmony in these bars in plain words, and one idea to make them more interesting.' });
+          { label: '✨ In our style', ask: 'Suggest an idea for these bars in the style of our other songs.' });
         return out;
       },
       async context(withStyle: boolean) {
         const s = self.store.snap();
-        const hm = self.harmony(s);
         const { from, to } = self.pickyFocus();
         const ctx: any = {
-          title: s.title, tempo: s.tempo, key: hm.key ? theory.keyName(hm.key) : undefined,
+          title: s.title, tempo: s.tempo,
           sections: s.master.map((m, i) => (m.section ? { bar: i, name: m.section } : null)).filter(Boolean),
           tracks: s.tracks.map((t, i) => ({ index: i, name: t.name, kind: t.kind, tuning: t.kind === 'drums' ? undefined : t.tuning })),
-          chords: hm.bars.map((c) => (c && c.shape !== 'note' ? c.name : '')),
           focus: { track: self.track, from, to, timeSignatures: s.master.slice(from, to + 1).map((m) => `${m.num}/${m.den}`), bars: s.tracks[self.track].bars.slice(from, to + 1),
             otherTracks: s.tracks.map((t, i) => (i === self.track ? null : { track: i, kind: t.kind, bars: t.bars.slice(from, to + 1) })).filter(Boolean) },
           barCount: s.master.length,
@@ -1470,10 +1586,8 @@ export class Editor {
       const snaps = await Promise.all(others.map((m) => loadSnapshot(m.id).catch(() => null)));
       this.styleCache = snaps.filter(Boolean).map((sn) => {
         const s = sn!;
-        const k = theory.detectKey(theory.songHistogram(s));
-        return { title: s.title, tempo: s.tempo, key: k ? theory.keyName(k) : undefined,
-          tracks: s.tracks.map((t) => ({ kind: t.kind, tuning: t.kind === 'drums' ? undefined : t.tuning, firstBars: t.bars.slice(0, 4) })),
-          chords: s.master.map((_, i) => theory.barChord(s, i, k)?.name ?? '').slice(0, 32) };
+        return { title: s.title, tempo: s.tempo,
+          tracks: s.tracks.map((t) => ({ kind: t.kind, tuning: t.kind === 'drums' ? undefined : t.tuning, firstBars: t.bars.slice(0, 4) })) };
       });
     } catch { this.styleCache = []; }
     return this.styleCache;
@@ -1714,118 +1828,11 @@ export class Editor {
     const from = r ? r[0].bar : this.cur.bar, to = r ? r[1].bar : this.cur.bar;
     const s = this.store.snap();
     const tr = s.tracks[this.track];
-    const hm = this.harmony(s);
     saveRiffDialog({
       bars: tr.bars.slice(from, to + 1).map((b) => clone(b)), masters: s.master.slice(from, to + 1), trackKind: tr.kind, tuning: tr.tuning,
-      tempo: s.master[from]?.tempo ?? s.tempo, chords: hm.bars.slice(from, to + 1).map((c) => (c && c.shape !== 'note' ? c.name : '')),
+      tempo: s.master[from]?.tempo ?? s.tempo,
       from: s.title, label: from === to ? `bar ${from + 1}` : `bars ${from + 1}–${to + 1}`,
     });
-  }
-
-  // ======================= chords and key =======================
-  private theoryChip!: HTMLButtonElement;
-  private showChords = this.flag('bts-chords', false);
-
-  private setShowChords(show: boolean) {
-    this.showChords = show;
-    this.saveFlag('bts-chords', show);
-    this.drawOverlay();
-  }
-  private flag(k: string, d: boolean) { try { const v = localStorage.getItem(k); return v === null ? d : v === '1'; } catch { return d; } }
-  private saveFlag(k: string, v: boolean) { try { localStorage.setItem(k, v ? '1' : '0'); } catch { /* ignore */ } }
-  private chordCache: { song: SongSnap; key: theory.Key | null; auto: theory.Key | null; bars: (theory.Chord | null)[] } | null = null;
-  /** Key and bar chords for this version of the song (recomputed only when the song changes) */
-  private harmony(song: SongSnap) {
-    if (this.chordCache?.song === song) return this.chordCache;
-    const auto = theory.detectKey(theory.songHistogram(song));
-    const set = this.store.meta.get('key') as string | undefined;
-    const m = set ? /^(\d+)(m?)$/.exec(set) : null;
-    const key = m ? { tonic: +m[1], minor: m[2] === 'm' } : auto;
-    this.chordCache = { song, key, auto, bars: song.master.map((_, bi) => theory.barChord(song, bi, key)) };
-    return this.chordCache;
-  }
-  private drawChords(song: SongSnap) {
-    const tr = song.tracks[this.track];
-    if (!tr || !this.api.renderer.boundsLookup) return;
-    const hm = this.harmony(song);
-    if (this.showChords && tr.kind !== 'drums') {
-      const lookup = this.api.renderer.boundsLookup;
-      let last = '';
-      hm.bars.forEach((c, bi) => {
-        if (!c || c.shape === 'note') { last = ''; return; }
-        const label = c.name;
-        if (label === last) return; // same chord again: don't repeat the name
-        last = label;
-        const ab = this.atBeat(this.track, bi, 0);
-        const bb = ab && lookup.findBeat(ab);
-        if (!bb) return;
-        const rb = bb.barBounds.realBounds;
-        this.overlay.append(h('div', { class: 'bar-chord', style: { left: rb.x + rb.w / 2 + 'px', top: this.tagTop(bb) + 'px' } }, label));
-      });
-    }
-    this.updateTheoryChip(song);
-  }
-  private updateTheoryChip(song: SongSnap) {
-    if (!this.theoryChip) return;
-    const hm = this.harmony(song);
-    const tr = song.tracks[this.track];
-    if (!tr || tr.kind === 'drums') { this.theoryChip.textContent = `🎼 ${hm.key ? theory.keyName(hm.key) : 'Key ?'}`; return; }
-    const at = (tr.bars[this.cur.bar] ?? []).slice(0, this.cur.beat).reduce((a, b) => a + beatLength(b), 0);
-    const { chord } = theory.chordAt(song, this.cur.bar, at, hm.key);
-    const rn = chord && hm.key ? theory.roman(chord, hm.key) : '';
-    this.theoryChip.textContent = `🎼 ${chord ? chord.name : '–'}${rn ? ` · ${rn}` : ''}${hm.key ? ` in ${theory.keyName(hm.key).replace(' major', '').replace(' minor', 'm')}` : ''}`;
-    this.theoryChip.setAttribute('aria-label', `Chord at the cursor: ${chord ? chord.name : 'none'}${rn ? `, ${rn}` : ''}${hm.key ? `, key ${theory.keyName(hm.key)}` : ''}. Open chords and key`);
-  }
-  private renderTheory() {
-    const song = this.store.snap();
-    const hm = this.harmony(song);
-    const k = hm.key;
-    const d = this.drawer;
-    d.innerHTML = '';
-    d.append(this.drawerHead('Chords & key'));
-    const barLabels = h('input', { type: 'checkbox', checked: this.showChords, onchange: (e: Event) => this.setShowChords((e.target as HTMLInputElement).checked) });
-    d.append(h('label', { class: 'check' }, barLabels, ' Show chord names over bars'));
-    // key
-    const opts: [string, string][] = [['', `Auto: ${hm.auto ? theory.keyName(hm.auto) : 'not enough notes yet'}`]];
-    for (let t = 0; t < 12; t++) for (const m of [false, true]) opts.push([`${t}${m ? 'm' : ''}`, theory.keyName({ tonic: t, minor: m })]);
-    const cur = (this.store.meta.get('key') as string | undefined) ?? '';
-    const sel = h('select', { 'aria-label': 'Key of the song' }, ...opts.map(([v, l]) => h('option', { value: v, selected: v === cur }, l)));
-    sel.addEventListener('change', () => { this.store.setMeta('key', sel.value || undefined); this.chordCache = null; this.renderTheory(); this.drawOverlay(); });
-    d.append(h('label', null, 'Key', sel));
-    // at the cursor
-    const tr = this.tr();
-    if (tr && tr.kind !== 'drums') {
-      const at = (tr.bars[this.cur.bar] ?? []).slice(0, this.cur.beat).reduce((a, b) => a + beatLength(b), 0);
-      const { chord, pitches } = theory.chordAt(song, this.cur.bar, at, k);
-      const pcs = [...new Set(pitches.map((p) => ((p % 12) + 12) % 12))];
-      const parts: (HTMLElement | null)[] = [h('div', { class: 'section-label' }, `At the cursor (${this.barLabel(this.cur.bar)}, beat ${this.cur.beat + 1})`),
-        h('div', { class: 'th-now' },
-          h('div', { class: 'th-chord' }, chord ? chord.name : 'No chord'), k && chord && chord.shape !== 'note' ? h('div', { class: 'th-roman' }, theory.roman(chord, k)) : null),
-        pcs.length ? h('p', { class: 'hint' }, 'Notes: ' + pcs.map((pc) => `${theory.pcName(pc, k)}${k ? ` (${theory.degree(pc, k)})` : ''}`).join(' · ')) : h('p', { class: 'hint' }, 'Nothing is ringing here on any track.'),
-        k && chord && chord.shape !== 'note' ? h('p', { class: 'hint' }, `In ${theory.keyName(k)}: ${theory.role(chord, k)}.`) : null,
-        ...(chord ? theory.ideas(chord, k).map((t) => h('div', { class: 'th-idea' }, '💡 ' + t)) : [])];
-      d.append(...parts.filter((x): x is HTMLElement => !!x));
-    }
-    // whole song, by section, with votes
-    d.append(h('div', { class: 'section-label' }, 'The whole song'),
-      h('p', { class: 'hint' }, 'Give a chord 👍 if you like it there. A vote stays with that chord: change the chord and the votes start over.'));
-    const keys = this.store.barKeys();
-    const list = h('div', { class: 'th-form' });
-    let section = '';
-    hm.bars.forEach((c, bi) => {
-      const sec = song.master[bi]?.section;
-      if (sec && sec !== section) { section = sec; list.append(h('div', { class: 'th-sec' }, sec)); }
-      if (!c || c.shape === 'note') return;
-      const target = `chord:${keys[bi]}:${c.name}`;
-      const votes = this.talk.reactionsFor(target).get('👍') ?? [];
-      const mine = votes.includes(this.userName);
-      list.append(h('div', { class: 'th-row' },
-        h('button', { class: 'cm-jump', onclick: () => this.moveTo(bi, 0) }, `Bar ${bi + 1}`),
-        h('b', null, c.name), k ? h('span', { class: 'th-rn' }, theory.roman(c, k)) : null,
-        h('div', { class: 'spacer' }),
-        h('button', { class: 'cm-react' + (mine ? ' on' : ''), 'aria-pressed': String(mine), title: votes.join(', ') || 'Vote for this chord', 'aria-label': `Thumbs up ${c.name} in bar ${bi + 1}${votes.length ? `, ${votes.length} vote${votes.length > 1 ? 's' : ''}: ${votes.join(', ')}` : ''}`, onclick: () => { this.talk.react(target, '👍'); } }, '👍', votes.length ? h('span', null, String(votes.length)) : null)));
-    });
-    d.append(list.childElementCount ? list : h('p', { class: 'hint' }, 'Add some notes and the chords show up here.'));
   }
 
   // ======================= comments, reactions and recent changes =======================
@@ -1838,7 +1845,6 @@ export class Editor {
   private onTalkChange() {
     this.drawOverlay();
     this.updateCornerBadge();
-    if (this.drawerTab === 'theory' && !this.drawer.classList.contains('hidden')) { this.renderTheory(); return; }
     if (this.drawerTab !== 'comments' || this.drawer.classList.contains('hidden')) return;
     // don't redraw under someone typing a comment; catch up when they leave the box
     const a = document.activeElement as HTMLElement | null;
@@ -2000,7 +2006,8 @@ export class Editor {
     const stop = h('button', { title: 'Stop', 'aria-label': 'Stop', onclick: () => this.api?.stop() }, '■');
     const speedVal = h('span', { class: 'val' }, '100%');
     const speed = h('input', { type: 'range', min: '25', max: '150', step: '5', value: '100', title: 'Playback speed' });
-    speed.addEventListener('input', () => { speedVal.textContent = speed.value + '%'; if (this.api) this.api.playbackSpeed = +speed.value / 100; });
+    this.setSpeed = (v) => { this.speedNow = v; speed.value = String(v); speedVal.textContent = v + '%'; if (this.api) this.api.playbackSpeed = v / 100; };
+    speed.addEventListener('input', () => this.setSpeed(+speed.value));
     const volumeValue = h('span', { class: 'val', 'aria-hidden': 'true' }, '100%');
     const volume = h('input', { type: 'range', min: '0', max: '100', value: '100', 'aria-label': 'Song volume', 'aria-valuetext': '100%' });
     volume.addEventListener('input', () => {
@@ -2011,15 +2018,13 @@ export class Editor {
       if (this.recording) this.recording.masterVolume = Number(volume.value) / 100;
     });
     const loop = h('button', { class: 'toggle loop-btn', title: 'Loop the song or selected bars and beats' }, '⟲ Loop');
-    const upload = h('button', { title: 'Use a finished mix starting at bar one for this session' }, 'Upload mix');
     const file = h('input', { type: 'file', accept: 'audio/*' });
-    upload.onclick = () => {
+    this.changeMix = () => {
       if (!this.recording) { file.click(); return; }
       this.api.stop();
       this.recording.dispose();
       this.recording = undefined;
       if (this.studio?.output) this.studio.output.handler = this.studio;
-      upload.textContent = 'Upload mix';
     };
     file.onchange = () => {
       const source = file.files?.[0];
@@ -2031,12 +2036,11 @@ export class Editor {
         const out = this.studio?.output;
         if (!out || this.destroyed || this.recording) { URL.revokeObjectURL(audio.src); return; }
         this.api.stop();
-        this.recording = new Recording(audio, out, () => this.api.stop());
+        this.recording = new Recording(audio, out, () => this.api.stop(), () => this.onInterrupted());
         out.handler = this.recording;
         this.recording.masterVolume = +volume.value / 100;
         this.recording.playbackRate = +speed.value / 100;
-        upload.textContent = 'Remove mix';
-        toast('Playing ' + source.name + ' for this session. Remove mix to hear individual instruments and clicks.');
+        toast('Playing ' + source.name + ' for this session. Choose Remove mix in the ⚙ menu to hear individual instruments and clicks.');
       };
     };
     this.soloCurrent = h('button', { class: 'toggle', title: 'Solo current track', onclick: () => {
@@ -2045,7 +2049,49 @@ export class Editor {
       this.applyMixer();
       this.renderSide();
     } }, 'Solo');
-    loop.addEventListener('click', () => { this.loopOn = !this.loopOn; loop.classList.toggle('on', this.loopOn); this.applyLoop(); });
+    this.setLoop = (on) => {
+      this.loopOn = on;
+      this.loopSection = null;
+      loop.classList.toggle('on', on);
+      this.applyLoop();
+      if (!on && this.trainer) stopTrainer();
+      this.renderStrip();
+    };
+    loop.addEventListener('click', () => this.setLoop(!this.loopOn));
+    const sound = (label: string, title: string, get: () => boolean, set: (v: boolean) => void) => {
+      const b = h('button', { class: 'toggle', title, 'aria-pressed': 'false' }, label);
+      b.addEventListener('click', () => { if (!this.studio) return; set(!get()); b.classList.toggle('on', get()); b.setAttribute('aria-pressed', String(get())); });
+      return b;
+    };
+    const metronome = sound('Metronome', 'Click on every beat', () => !!this.studio?.metronome, (v) => this.studio!.setMetronome(v));
+    const countIn = sound('Count in', 'Count one bar before playing', () => !!this.studio?.countIn, (v) => { this.studio!.countIn = v; this.studio!.countInBeats = this.store.snap().master[0]?.num ?? 4; });
+    const from = h('select', null, ...[50, 60, 70, 80, 90].map((v) => h('option', { value: String(v), selected: v === 70 }, v + '%')));
+    const by = h('select', null, ...[5, 10].map((v) => h('option', { value: String(v) }, `+${v}%`)));
+    const trainBtn = h('button', { class: 'toggle', 'aria-pressed': 'false' }, 'Speed trainer');
+    const trainNote = h('p', { class: 'hint', 'aria-live': 'polite' });
+    this.onTrainer = () => {
+      const t = this.trainer;
+      trainBtn.classList.toggle('on', !!t);
+      trainBtn.setAttribute('aria-pressed', String(!!t));
+      trainNote.textContent = !t ? 'Loops the selected bars and speeds up after every pass, up to 100%.' : this.speedNow >= 100 ? 'Full speed. Keep looping, or turn it off.' : `Pass ${t.pass} at ${this.speedNow}%, then ${nextSpeed(this.speedNow, t.step)}%.`;
+    };
+    const stopTrainer = () => { this.trainer = null; this.setSpeed(100); this.onTrainer(); };
+    const startTrainer = () => {
+      this.trainer = { step: +by.value, pass: 1 };
+      this.setSpeed(+from.value);
+      this.passes.reset();
+      if (!this.loopOn) { if (!this.selRange()) toast('Looping the whole song. To train one part, select bars or hold a section name first.', 4500); this.setLoop(true); }
+      this.onTrainer();
+    };
+    trainBtn.addEventListener('click', () => { if (this.trainer) stopTrainer(); else startTrainer(); });
+    for (const s of [from, by]) s.addEventListener('change', () => { if (this.trainer) startTrainer(); });
+    this.onTrainer();
+    const trainer = h('div', { class: 'trainer' }, trainBtn, h('div', { class: 'trainer-row' }, h('label', null, 'Start at', from), h('label', null, 'Each pass', by)), trainNote);
+    this.undoBtn = h('button', { class: 'undo-btn', title: 'Undo (Ctrl+Z)', 'aria-label': 'Undo', disabled: true, onclick: () => this.action('undo') }, '↶');
+    this.redoBtn = h('button', { class: 'undo-btn', title: 'Redo (Ctrl+Shift+Z)', 'aria-label': 'Redo', disabled: true, onclick: () => this.action('redo') }, '↷');
+    for (const ev of ['stack-item-added', 'stack-item-popped', 'stack-cleared'] as const) this.store.undo.on(ev, this.updateUndo);
+    window.addEventListener('resize', this.fitTitle);
+    this.titleInput.addEventListener('input', this.fitTitle);
     const palBtn = h('button', { class: 'toggle edit-toggle', title: 'Edit mode. Use ⋮ on a bar or double-click or right-click a note for tools.', 'aria-pressed': 'false' }, '✎ Edit');
     palBtn.addEventListener('click', () => {
       this.editing = !this.editing;
@@ -2059,8 +2105,7 @@ export class Editor {
       this.hideRepeatBtn();
       this.drawOverlay();
     });
-    const zoom = h('select', { title: 'Zoom' }, ...[0.8, 0.9, 1.05, 1.2, 1.4].map((z) => h('option', { value: String(z), selected: z === (window.innerWidth < 640 ? 0.8 : 1.05) }, Math.round(z * 100) + '%')));
-    zoom.addEventListener('change', () => { (this.api.settings.display as any).scale = +zoom.value; this.api.updateSettings(); this.api.render(); });
+    const zoom = this.zoomSelect(window.innerWidth < 640 ? 0.8 : 1.05);
 
     this.trackList = h('div', { class: 'tracks' });
     this.readerTracks = h('nav', { class: 'reader-tracks', 'aria-label': 'Score tracks', hidden: true });
@@ -2082,31 +2127,39 @@ export class Editor {
       this.readerTracks,
       h('div', { class: 'transport' },
         this.playBtn, stop, this.posEl, (this.busyEl = h('span', { class: 'busy' })),
-        palBtn, (this.theoryChip = h('button', { class: 'theory-chip', title: 'Chords and key', onclick: () => this.openDrawer('theory') }, '🎼')),
+        palBtn, this.undoBtn, this.redoBtn,
         h('div', { class: 'spacer' }),
-        h('label', null, 'Zoom ', zoom),
+        h('label', { class: 'zoom-label' }, 'Zoom ', zoom),
       ),
       h('div', { class: 'preview-banner' }),
+      (this.strip = h('nav', { class: 'song-strip', 'aria-label': 'Instruments and sections', hidden: true }, (this.stripTracks = h('div', { class: 'strip-tracks' })), (this.stripSections = h('div', { class: 'strip-sections' })))),
       h('div', { class: 'main' },
         this.scoreArea,
         this.drawer,
         buildDock({
           mixer: h('aside', { class: 'side' }, h('label', { class: 'song-volume' }, 'Volume', volume, volumeValue), this.trackList),
           speed: h('label', { class: 'speed' }, 'Speed', speed, speedVal),
-          controls: [loop, this.soloCurrent, upload,
-            h('button', { onclick: () => this.openDrawer('versions') }, 'Versions'),
-            h('button', { onclick: () => this.exportDialog() }, 'Download'),
-            this.buildCornerMenu()],
+          controls: [loop, this.soloCurrent, metronome, countIn, this.buildCornerMenu()],
+          extra: trainer,
         }),
       ),
       (this.keypad = this.buildKeypad()),
     );
   }
 
+  private zoomSelect(now: number) {
+    const el = h('select', { title: 'Zoom', 'aria-label': 'Zoom' }, ...[0.8, 0.9, 1.05, 1.2, 1.4].map((z) => h('option', { value: String(z), selected: Math.abs(z - now) < 0.01 }, Math.round(z * 100) + '%')));
+    el.addEventListener('change', () => {
+      (this.api.settings.display as any).scale = +el.value; this.api.updateSettings(); this.api.render();
+      this.root.querySelectorAll<HTMLSelectElement>('select[title=Zoom]').forEach((x) => { x.value = el.value; });
+    });
+    return el;
+  }
+
   // ======================= corner menu (bottom right) =======================
   private cornerPanel: HTMLDivElement | null = null;
   private buildCornerMenu(): HTMLElement {
-    const btn = h('button', { class: 'corner-btn', title: 'Playback, export and song options', 'aria-label': 'Song settings' }, '⚙');
+    const btn = h('button', { class: 'corner-btn', title: 'Sound, export and song options', 'aria-label': 'Song settings' }, '⚙');
     const wrap = h('div', { class: 'corner-menu' }, btn);
     const close = () => { this.cornerPanel?.remove(); this.cornerPanel = null; btn.classList.remove('on'); document.removeEventListener('pointerdown', outside, true); };
     const outside = (e: Event) => { if (this.cornerPanel && !wrap.contains(e.target as Node)) close(); };
@@ -2120,23 +2173,23 @@ export class Editor {
       };
       const item = (label: string, onClick: () => void, hint = '') => h('button', { class: 'corner-item', title: hint, onclick: () => { close(); onClick(); } }, label);
       const tracks = this.store.snap().tracks;
+      const phone = window.matchMedia('(max-width: 640px)').matches;
       const p = h('div', { class: 'corner-panel' },
-        h('div', { class: 'corner-group' }, 'Playback'),
-        sw('Metronome', 'Click on every beat', !!st?.metronome, (v) => st?.setMetronome(v)),
-        sw('Count in', 'Count one bar before playing', !!st?.countIn, (v) => { if (st) { st.countIn = v; st.countInBeats = this.store.snap().master[0]?.num ?? 4; } }),
+        h('div', { class: 'corner-group' }, phone ? 'Sound and view' : 'Sound'),
         sw('High-quality sound', 'Renders at 48 kHz and records distorted guitars as four takes, like a studio mix. Takes longer to prepare and uses more processing.', !!st?.hq, (v) => this.setHq(v)),
-        ...(window.matchMedia('(max-width: 640px)').matches ? [sw('Fret keypad', 'Number keys at the bottom of the screen', !this.keypad.classList.contains('closed'), (v) => this.setKeypad(v))] : []),
-        h('div', { class: 'corner-group' }, 'Harmony'),
-        item('🎼 Chords & key…', () => this.openDrawer('theory'), 'Key, the chord at the cursor, ideas, and votes'),
+        ...(phone ? [h('label', { class: 'corner-zoom' }, 'Zoom', this.zoomSelect((this.api?.settings.display as any)?.scale ?? 0.8)), sw('Fret keypad', 'Number keys at the bottom of the screen', !this.keypad.classList.contains('closed'), (v) => this.setKeypad(v))] : []),
         h('div', { class: 'corner-group' }, 'Instruments'),
         ...tracks.map((t, i) => item(`⚙ ${t.name}`, () => this.trackSettings(i), 'Tone, tuning and name')),
         h('div', { class: 'corner-group' }, 'Song'),
+        item('🕘 Versions', () => this.openDrawer('versions'), 'Earlier saved versions of this song'),
+        ...(phone ? [item('🎙 Audio → tab', () => this.openDrawer('audio'), 'Turn a recording into tab')] : []),
         item('🎸 Riff bank', () => this.openDrawer('riffs'), 'Riffs, grooves and progressions the band saved'),
         item(this.meta.branchOf ? `🌿 Branches (on "${this.meta.branchName}")` : '🌿 Branches', () => this.openDrawer('branches'), 'Try ideas side by side, compare and merge'),
         item('📣 Tell the band what I did…', () => void this.postToChat()),
         item(`💬 Comments & changes${this.talk.unread(this.songId) ? ` (${this.talk.unread(this.songId)} new)` : ''}`, () => this.openComments(null)),
         item('⇩ Export…', () => this.exportDialog()),
         item('🎧 HQ render…', () => void this.openHqRender(false), 'Render the song in studio quality, shared with the whole band'),
+        item(this.recording ? 'Remove mix' : '⇪ Upload mix…', () => this.changeMix(), 'Play a finished mix, starting at bar one, for this session'),
         item('✎ Tempo and notes…', () => this.songDialog()),
       );
       this.cornerPanel = p;
@@ -2250,8 +2303,9 @@ export class Editor {
     }
     if (this.drawerTab === 'tone') this.renderToneTab();
     if (this.drawerTab === 'song') this.renderSongTab();
-    if (this.drawerTab === 'theory' && !this.drawer.classList.contains('hidden') && !this.drawer.contains(document.activeElement)) this.renderTheory();
     this.renderKeypad();
+    this.renderStrip();
+    this.fitTitle();
   }
 
   private renderTrackControls(tracks: SongSnap['tracks']) {
@@ -2356,7 +2410,6 @@ export class Editor {
       if (tab === 'versions') void this.versions.renderPanel(this.drawer);
       if (tab === 'keys') this.renderKeysTab();
       if (tab === 'comments') this.renderComments();
-      if (tab === 'theory') this.renderTheory();
       if (tab === 'riffs') this.renderRiffs();
       if (tab === 'branches') void this.renderBranchesTab();
     }

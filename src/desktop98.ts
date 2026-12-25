@@ -198,8 +198,8 @@ function editorMenus() {
       ['Undo', () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, bubbles: true }))],
       ['Toggle edit mode', () => document.querySelector<HTMLButtonElement>('.edit-toggle')?.click()],
     ]],
-    ['Play', () => [['Play / pause', () => q('.transport .play')?.click()], null, ['Metronome', () => corner('Metronome')], ['Count in', () => corner('Count in')], ['High-quality sound', () => corner('High-quality')]]],
-    ['Tools', () => [['Audio → tab', () => clickText('.drawer-tabs button', 'Audio')], ['Versions', () => clickText('.dock-actions button', 'Versions')], ['Instrument settings', () => { const b = q('.track.active .track-head .mini'); if (b) b.click(); }]]],
+    ['Play', () => [['Play / pause', () => q('.transport .play')?.click()], null, ['Metronome', () => clickText('.dock-actions button', 'Metronome')], ['Count in', () => clickText('.dock-actions button', 'Count in')], ['High-quality sound', () => corner('High-quality')]]],
+    ['Tools', () => [['Audio → tab', () => clickText('.drawer-tabs button', 'Audio')], ['Versions', () => corner('Versions')], ['Instrument settings', () => { const b = q('.track.active .track-head .mini'); if (b) b.click(); }]]],
     ['Help', () => [['Keyboard shortcuts', () => clickText('.drawer-tabs button', 'Shortcuts')], null, ['About Tabulous', about]]],
   ]);
 }
@@ -369,7 +369,7 @@ function shutDownDialog() {
     const v = (box.querySelector('input:checked') as HTMLInputElement | null)?.value;
     if (v === 'off') powerOff();
     else if (v === 'restart') boot(true);
-    else dialog('Practice mode', '🥁', 'Starting in practice mode…\n\nJust kidding. Grab the metronome in the ☰ menu and play it 20 times.');
+    else dialog('Practice mode', '🥁', 'Starting in practice mode…\n\nJust kidding. Grab the metronome under Practice and play it 20 times.');
   }], ['Cancel', () => {}]]);
 }
 function powerOff() {

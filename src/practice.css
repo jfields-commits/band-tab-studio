@@ -1,0 +1,75 @@
+/* Undo and redo sit beside "Editing", in edit mode only */
+.editor:not(.editing) .undo-btn, .editor.previewing .undo-btn { display: none; }
+.undo-btn { min-width: 38px; padding: 6px 9px; font-size: 17px; line-height: 1.2; }
+
+/* One strip above the tab: instruments, then the song's sections */
+.song-strip { display: flex; align-items: center; gap: 6px; padding: 6px 12px; background: var(--panel-alt); border-bottom: 1px solid var(--line); overflow-x: auto; overscroll-behavior-inline: contain; scrollbar-width: none; flex: none; }
+.song-strip::-webkit-scrollbar { display: none; }
+.song-strip[hidden] { display: none; }
+.song-strip :is(.strip-tracks, .strip-sections) { display: flex; align-items: center; gap: 6px; flex: none; }
+.song-strip .reader-tracks-label { display: none; }
+.song-strip button { flex: none; max-width: 180px; overflow: hidden; text-overflow: ellipsis; padding: 5px 12px; font-size: 13px; border-radius: 16px; touch-action: manipulation; }
+.song-strip .reader-track[aria-pressed=true] { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 700; }
+.strip-sections:not(:empty) { border-left: 1px solid var(--line); padding-left: 10px; margin-left: 4px; }
+.strip-tracks:empty + .strip-sections { border-left: 0; padding-left: 0; margin-left: 0; }
+.strip-section { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.strip-section.here { border-color: var(--accent); }
+.strip-section.looping { background: color-mix(in srgb, var(--accent) 24%, var(--panel2)); border-color: var(--accent); color: var(--text); font-weight: 700; }
+.strip-section.looping::before { content: '⟲ '; }
+/* Score Reader has its own instrument row */
+[data-theme=score-reader] .strip-tracks { display: none; }
+[data-theme=score-reader] .strip-sections { border-left: 0; padding-left: 8px; margin: 0; }
+[data-theme=score-reader] .song-strip:not(:has(.strip-section)) { display: none; }
+
+/* Speed trainer, in the Practice panel */
+.trainer { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: 8px; }
+.trainer > button { min-height: 38px; }
+.trainer-row { display: flex; gap: 8px; }
+.trainer-row label { flex: 1; }
+.trainer-row select { width: 100%; }
+.trainer .hint { margin: 0; }
+
+.corner-zoom { display: none; }
+
+/* iOS 27 draws its own blur over the top of a page, across the song title. It goes away when a solid, full-width bar is
+   fixed to the top edge, so this one fills the header's top padding. It must stay opaque. */
+.ios-top { display: none; }
+[data-theme=aero] { --top-solid: #dff3fd; } [data-theme=evil] { --top-solid: #3a0a10; } [data-theme=console] { --top-solid: #0b1030; }
+@media (max-width: 640px) {
+  body:has(.editor) .ios-top { display: block; position: fixed; top: 0; left: 0; right: 0; height: max(6px, env(safe-area-inset-top)); z-index: 25; background-color: var(--top-solid, var(--panel)); pointer-events: none; }
+}
+
+/* ⋯ on a song row */
+.row-menu-back { position: fixed; inset: 0; z-index: 10049; }
+.row-menu { width: 190px; }
+.row-menu .danger { color: var(--danger); }
+
+@media print { .song-strip { display: none; } }
+
+@media (max-width: 640px) {
+  /* two header rows: title, player. Audio → tab and Zoom are in the ⚙ menu; keyboard shortcuts need a keyboard. */
+  .top .drawer-tabs, .transport .zoom-label { display: none; }
+  .corner-zoom { display: flex; flex-direction: row; align-items: center; justify-content: space-between; padding: 4px 8px; font-size: inherit; color: var(--text); }
+  .top .title-input { max-width: none; padding-left: 4px; padding-right: 4px; }
+  .transport { position: relative; gap: 5px; }
+  .transport .busy.on { position: absolute; left: 10px; top: calc(100% + 4px); z-index: 27; padding: 3px 9px; border-radius: 12px; background: var(--panel); border: 1px solid var(--line); max-width: calc(100vw - 24px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .song-strip { padding: 4px 10px; }
+  .song-strip button { max-width: 130px; }
+
+  /* thumbs, not mouse pointers: about 44 px */
+  .top .back-btn, .transport > button, .song-strip button, .editor .song-dock .dock-toggle, .editor .song-dock .dock-actions button, .editor .song-dock .corner-btn, .corner-panel .corner-item, .trainer > button, .row-menu .theme-item { min-height: 44px; }
+  .top .back-btn, .transport > button, .song-dock .corner-btn { min-width: 44px; }
+  .editor .song-dock .dock-heading button { width: 44px; height: 44px; }
+  .song-dock .track button.mini { min-width: 44px; min-height: 40px; font-size: 14px; }
+  .song-actions .mini { width: 44px; height: 44px; font-size: 18px; }
+  .main .score-area .bar-menu { width: 30px; height: 30px; }
+  /* the touch area reaches up and out, away from the notes below it */
+  .main .score-area .bar-menu::after { content: ''; position: absolute; inset: -14px -7px -1px; }
+  .editor .compact-tools .symbol-grid { grid-template-columns: repeat(auto-fit, minmax(38px, 1fr)); }
+  /* never the whole screen: the bar being edited and the ⋮ that closes this stay in reach */
+  .editor .palette.compact-tools { max-height: 42dvh !important; }
+  .editor .compact-tools .symbol-grid button.symbol { height: 40px; }
+
+  /* song titles on the main menu may take two lines instead of being cut off */
+  .song b { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: anywhere; }
+}

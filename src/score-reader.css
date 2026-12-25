@@ -123,7 +123,6 @@
 [data-theme="score-reader"] .at-cursor-bar { background: #49a99c1e; }
 [data-theme="score-reader"] .at-cursor-beat { background: #137b70; width: 3px; }
 [data-theme="score-reader"] .at-highlight * { fill: #08695f !important; }
-[data-theme="score-reader"] .bar-chord { color: #12635b; }
 [data-theme="score-reader"] .score-reader-layout .drawer {
   box-shadow: -5px 0 16px #203b3b0e;
 }
@@ -145,7 +144,7 @@
 [data-theme="score-reader"] .score-reader-layout .transport .play:hover { background: var(--accent2); }
 [data-theme="score-reader"] .score-reader-layout .transport .pos { min-width: 88px; }
 [data-theme="score-reader"] .score-reader-layout .song-dock {
-  position: relative; right: auto; bottom: auto;
+  position: relative; left: auto; right: auto; bottom: auto;
   flex: 0 0 auto; margin-left: auto; gap: 5px; padding: 0;
   background: transparent; border: 0; box-shadow: none; border-radius: 0;
 }
@@ -155,7 +154,7 @@
 }
 [data-theme="score-reader"] .score-reader-layout .song-dock .corner-btn { font-size: 17px; }
 [data-theme="score-reader"] .score-reader-layout .song-dock :is(.dock-panel, .corner-panel) {
-  border-radius: 9px; box-shadow: 0 8px 32px #18353229;
+  left: auto; right: 0; border-radius: 9px; box-shadow: 0 8px 32px #18353229;
   max-height: min(52dvh, 520px); width: min(370px, calc(100vw - 24px));
 }
 [data-theme="score-reader"] .score-reader-layout .song-dock .track { background: #fff; border-radius: 6px; }

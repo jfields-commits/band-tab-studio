@@ -44,12 +44,42 @@ export function unlockAudio(ctx: UnlockCtx, env: UnlockEnv = {}): Promise<void> 
   return p;
 }
 
-/** Keep the context alive: iOS "interrupts" it after calls, lock screen or app switches. Returns a remover. */
-export function watchAudioContext(ctx: UnlockCtx & { addEventListener?: any; removeEventListener?: any }, win: Window = window): () => void {
-  const wake = () => { if (ctx.state !== 'running') void ctx.resume().catch(() => {}); };
-  const vis = () => { if (win.document.visibilityState === 'visible') wake(); };
+/** Give the phone's sound back when nothing is playing, so other apps can play and don't interrupt us later */
+export function releaseAudio(ctx?: AudioCtx, env: UnlockEnv = {}) {
+  try { silentEl?.pause(); } catch { /* ignore */ }
+  const nav = env.nav ?? (typeof navigator !== 'undefined' ? navigator : undefined);
+  // only where the browser has audio sessions (iPhone and iPad): a running context holds the session even in silence
+  if (ctx && nav && 'audioSession' in nav && ctx.state === 'running') void ctx.suspend?.().catch(() => {});
+}
+
+export interface AudioCtx extends UnlockCtx { currentTime: number; suspend?(): Promise<void>; addEventListener?: any; removeEventListener?: any }
+const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+/** Waits for `p`, but not forever: iOS may never answer a resume() while another app holds the sound */
+const within = (p: Promise<unknown>, ms: number) => Promise.race([p.catch(() => {}), wait(ms)]);
+
+/**
+ * True once the context really runs. After another app took the sound, iOS can report "interrupted", never answer
+ * resume(), or say "running" while its clock stands still; switching it off and on again cures the last two.
+ */
+export async function audioReady(ctx: AudioCtx, resumed: Promise<unknown> = Promise.resolve(), patience = 1200): Promise<boolean> {
+  const moving = async () => {
+    if (ctx.state !== 'running') return false;
+    const t = ctx.currentTime;
+    for (let i = 0; i < 15; i++) { await wait(20); if (ctx.currentTime > t) return true; }
+    return false;
+  };
+  await within(resumed, patience);
+  if (await moving()) return true;
+  try { if (ctx.suspend) await within(ctx.suspend(), 400); await within(ctx.resume(), patience); } catch { /* not allowed */ }
+  return moving();
+}
+
+/** Tells when another app, a call or the system takes the sound away while the song plays. Returns a remover. */
+export function watchAudioContext(ctx: AudioCtx, playing: () => boolean, onInterrupted: () => void, win: Window = window): () => void {
+  const check = () => { if (ctx.state !== 'running' && playing()) onInterrupted(); };
+  const vis = () => { if (win.document.visibilityState === 'visible') check(); };
   win.document.addEventListener('visibilitychange', vis);
-  win.addEventListener('pageshow', wake);
-  ctx.addEventListener?.('statechange', wake);
-  return () => { win.document.removeEventListener('visibilitychange', vis); win.removeEventListener('pageshow', wake); ctx.removeEventListener?.('statechange', wake); };
+  win.addEventListener('pageshow', check);
+  ctx.addEventListener?.('statechange', check);
+  return () => { win.document.removeEventListener('visibilitychange', vis); win.removeEventListener('pageshow', check); ctx.removeEventListener?.('statechange', check); };
 }

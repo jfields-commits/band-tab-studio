@@ -2,15 +2,17 @@ import { h } from './ui';
 import './dock.css';
 
 /** Keep mixer and playback controls mounted so that closing a panel preserves its state. */
-export function buildDock({ mixer, speed, controls }: {
+export function buildDock({ mixer, speed, controls, extra }: {
   mixer: HTMLElement;
   speed: HTMLElement;
   controls: HTMLElement[];
+  /** shown under the practice buttons */
+  extra?: HTMLElement;
 }) {
   const dock = h('section', { class: 'song-dock', 'aria-label': 'Song controls' });
   const settings = controls.find(c => c.classList.contains('corner-menu'));
   const actions = h('div', { class: 'dock-actions' }, ...controls.filter(c => c !== settings));
-  const playback = h('div', { class: 'dock-playback' }, speed, actions);
+  const playback = h('div', { class: 'dock-playback' }, speed, actions, extra);
   let active: HTMLButtonElement | undefined;
   let close = () => {};
 
@@ -50,7 +52,7 @@ export function buildDock({ mixer, speed, controls }: {
   }
 
   addPanel('Mixer', mixer);
-  addPanel('Playback', playback);
+  addPanel('Practice', playback);
   mixer.addEventListener('click', e => {
     if ((e.target as Element).closest('.track-head button.mini')) close();
   }, true);

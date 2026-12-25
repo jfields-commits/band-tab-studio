@@ -37,7 +37,7 @@ const TIPS = [
   'Select a few bars, then ask me for a heavier version, a bass line or a drum fill.',
   'Space plays and pauses. Arrow keys move the cursor; type numbers for frets.',
   'Changed a bar that repeats? Look for "Apply to matching bars" in the corner.',
-  'The ☰ menu has the metronome, count-in, export, the riff bank and branches.',
+  'Practice has the loop, metronome, count-in and speed trainer. The ⚙ menu has export, the riff bank and branches.',
   'Trying a different chorus? Make a branch, then compare it with the main song while it plays.',
   'Save a riff you love to the riff bank and drag it into any song later.',
   'Leave a comment on a bar, or react with 🔥 to a bandmate\'s change.',

@@ -18,7 +18,7 @@ how simultaneous edits resolve is in `docs/collaboration.md`.
 | `src/studio.ts`, `src/drums.ts` | Sound: tracks rendered offline, then amps, cabs, pedals and mixer on Web Audio. |
 | `src/ui.ts` | Tiny DOM helpers: `h()`, toasts, dialogs (`modal`, `promptText`, `confirmBox`). |
 | `src/comments.ts` | Comments, emoji reactions and recent changes, kept in the song doc (`store.comments/reactions/activity`), outside undo and versions. Anchored to a bar's stable key (`store.barKey`). |
-| `src/theory.ts` | Chord names, key, scale degrees, roman numerals (pure functions). |
+| `src/practice.ts` | Song sections, speed trainer passes, keeping the screen on. |
 | `src/riffbank.ts`, `src/branches.ts` | Shared riff library; branches (linked song copies with bar fingerprints, compare, merge). |
 | `src/picky.ts` | Picky helper; AI suggestions are checked by `cleanBars` and the editor's `checkPicky` before preview/apply. |
 | `netlify/functions/*.mts` | Server API: auth, songs, sync, versions, feedback. Data lives in Netlify Blobs. |

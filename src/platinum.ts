@@ -209,13 +209,13 @@ function menus(): [string, string, () => Item[]][] {
       [(isList() ? '✓ ' : '   ') + 'as List', () => setView('list')],
     ] : [
       ['Audio → Tab', () => clickText('.drawer-tabs button', 'Audio'), !inEditor()],
-      ['Versions', () => clickText('.dock-actions button', 'Versions'), !inEditor()],
+      ['Versions', () => corner('Versions'), !inEditor()],
       ['Keyboard Shortcuts', () => clickText('.drawer-tabs button', 'Shortcuts'), !inEditor()],
     ]],
     ['Special', 'Special', () => [
       ['Play / Pause', () => q('.transport .play')?.click(), !inEditor()],
-      ['Metronome', () => corner('Metronome'), !inEditor()],
-      ['Count In', () => corner('Count in'), !inEditor()],
+      ['Metronome', () => clickText('.dock-actions button', 'Metronome'), !inEditor()],
+      ['Count In', () => clickText('.dock-actions button', 'Count in'), !inEditor()],
       ['High-Quality Sound', () => corner('High-quality'), !inEditor()],
       null,
       ['Empty Trash…', () => dialog('Trash', 'The Trash is empty.\n\nNobody throws away a riff.', [['OK', () => {}]], '🗑️')],
