@@ -19,6 +19,15 @@ it('uses the correct string for unisons and recorded mutes for connected picks',
   expect(planNote(bank,note(35,7,true),0.8)?.key).toBe(40);
 });
 
+it('keeps two distinct D3 sustains without the flat fifth-string attack in Drop B', () => {
+  const takes = bank.forString(5).rrList('sustain', 50, 'mf');
+  const openD = bank.forString(4).rrList('sustain', 50, 'mf')[1];
+  expect(takes.map(e => e.rr)).toEqual([1, 2]);
+  expect(takes[0].file).not.toBe(takes[1].file);
+  expect(takes[1]).toEqual({ ...openD, string: 5 });
+  expect(requiredEntries(bank, [note(50, 5, true)]).every(e => e.articulation === 'palm')).toBe(true);
+});
+
 it('validates every MP3 boundary and covers all six strings', () => {
   const files = new Map<string,Buffer>();
   for(const sample of manifest.samples){
@@ -43,6 +52,28 @@ it('falls back to the original bank when the new pack cannot load',async()=>{
     expect(b.manifest).toBe(original);
     expect(b.data.size).toBeGreaterThan(0);
   } finally { warn.mockRestore(); }
+});
+
+it('layers the nearest FreePats DI under real mutes and sustains through a worker round trip', async () => {
+  const notes = [note(36, 6, true), note(36, 6, false, 1), { ...note(36, 6, false, 2), dead: true }];
+  const files: string[] = [];
+  const layered = await loadInstrument('guitar-dist', notes, {
+    json: async () => manifest,
+    pcm: async url => {
+      files.push(url);
+      return url.includes('/fsbs1/') ? new Float32Array(24000).fill(0.1) : new Float32Array(1500).fill(0.1);
+    },
+  });
+  expect(files.filter(f => f.includes('/fsbs1/'))).toEqual(['/hq/samples/guitar-dist/fsbs1/36.mp3']);
+  const log: PlayedNote[] = [];
+  const out = renderSampleTake(notes, bankFromPayload(bankPayload(layered)), {
+    sr: 48000, length: 30000, seed: 1, loose: { base: 0, spread: 0 }, tuning: [62,57,53,48,43,36],
+  }, log);
+  expect(log.map(e => e.art)).toEqual(['palm', 'sustain', 'palm']);
+  expect(log.map(e => e.layers.includes('fsbs1/36.mp3'))).toEqual([true, true, false]);
+  expect(out[4800]).toBeGreaterThan(0);
+  expect(out[14400]).toBeGreaterThan(out[4800]);
+  expect(out[24000]).toBe(0);
 });
 
 it.skipIf(spawnSync('ffmpeg',['-version']).status!==0)('plays alternating real Drop B chugs after a worker round trip',()=>{

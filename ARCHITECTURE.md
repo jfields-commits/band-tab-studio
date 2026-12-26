@@ -17,9 +17,8 @@ how simultaneous edits resolve is in `docs/collaboration.md`.
 | `src/tex.ts` | Turns a song snapshot into alphaTex for alphaTab to draw and play. |
 | `src/studio.ts`, `src/drums.ts` | Sound: tracks rendered offline, then amps, cabs, pedals and mixer on Web Audio. |
 | `src/ui.ts` | Tiny DOM helpers: `h()`, toasts, dialogs (`modal`, `promptText`, `confirmBox`). |
-| `src/comments.ts` | Comments, emoji reactions and recent changes, kept in the song doc (`store.comments/reactions/activity`), outside undo and versions. Anchored to a bar's stable key (`store.barKey`). |
-| `src/theory.ts` | Chord names, key, scale degrees, roman numerals (pure functions). |
-| `src/riffbank.ts`, `src/branches.ts` | Shared riff library; branches (linked song copies with bar fingerprints, compare, merge). |
+| `src/practice.ts` | Song sections, speed trainer passes, keeping the screen on. |
+| `src/riffbank.ts` | Shared riff library. |
 | `src/picky.ts` | Picky helper; AI suggestions are checked by `cleanBars` and the editor's `checkPicky` before preview/apply. |
 | `netlify/functions/*.mts` | Server API: auth, songs, sync, versions, feedback. Data lives in Netlify Blobs. |
 
@@ -28,8 +27,7 @@ how simultaneous edits resolve is in `docs/collaboration.md`.
 Say the cursor is on string 3 of bar 5 and you press `7`.
 
 1. **Keypress.** `Editor.onKey` (window `keydown`) ignores keys typed into inputs or while a dialog is open,
-   then sends digits to `typeDigit()`. Two quick digits make 10–30 (`fretBuf`, 700 ms). The phone keypad
-   calls the same `typeDigit()`.
+   then sends digits to `typeDigit()`. Two quick digits make 10–30 (`fretBuf`, 700 ms).
 2. **Edit.** `enterFret()` → `editBeat()` copies the beat under the cursor, sets the note, and calls
    `store.setBeat()`. With a selection, `editBeat()` wraps all the beat changes in `store.t()`, one transaction.
 3. **Store transaction.** `SongStore.setBeat()` replaces the beat inside a Yjs transaction with origin
@@ -37,8 +35,7 @@ Say the cursor is on string 3 of bar 5 and you press `7`.
    the beat (`docs/collaboration.md`).
 4. **Personal undo.** The store's `Y.UndoManager` only tracks the `'local'` origin, so Ctrl+Z undoes your
    own edits and never a bandmate's. Changes within 400 ms, or in one transaction, undo as one step.
-5. **Change listeners.** (Comment and reaction changes go to `onTalk` listeners only, so they never re-render the tab.)
-   The Yjs `update` event clears the snapshot cache and calls every `onChange`
+5. **Change listeners.** The Yjs `update` event clears the snapshot cache and calls every `onChange`
    listener. The editor's listener marks the song dirty for automatic versions (`versions.markDirty()`),
    checks "apply to matching bars", schedules a sound re-render (`scheduleStudio`), clamps the cursor,
    and schedules a redraw.
@@ -69,12 +66,9 @@ always saves a safety copy first and leaves the song untouched if that fails (`s
 `npx tsc --noEmit -p .`, `npm test` (Vitest, `tests/`) and `npm run build`. Most tests run in Node; the
 dialog tests use a small browser stand-in (happy-dom). For a full local app: `npm run build && npm run dev:server`.
 
-## HQ render (shared studio-quality audio)
+## Recorded guitar and bass
 
-- `src/hq/` renders a song offline at 48 kHz: every guitar and bass note is played from real recorded DI samples (CC0 Karoryfer: `guitar-dist` = black Hofner for distorted tones, `guitar-clean` = green Gretsch with hammer-ons, `bass` = darkblack; `sampler.ts`, files + `manifest.json` in `public/hq/samples/<set>/`, built by `scripts/prepare-hq-samples.mjs`, loaded lazily: only the keys/layers a render needs). The sampler picks the key at or above the pitch, a p/mf/f layer by velocity with crossfade, alternates round robins (the two double-tracked takes start on different ones), chokes a string when it is played again, uses the staccato layer plus a closing low-pass for palm mutes, hammer-on samples or a pick-less start for legato, and release noise; timing and strums are in `schedule.ts`. Drums come from `src/drums.ts`. Stems go through the same NAM amp and cab IR chain as live playback (`chain.ts`), then `loudness.ts` (glue compressor, -14 LUFS, true-peak limiter at -1 dBTP) and `encode.ts` (MP3 CBR 192 via `wasm-media-encoders`, LAME wasm shipped as a separate unmodified file).
-- Presets (`presets.ts`): Full band, Guitars up, No guitars, No drums. Rhythm guitars are double-tracked hard L/R with loose timing; palm mutes are darker and about +1.5 dB (`HQ_PM`).
-- `hash.ts` hashes the musical content, so the player shows "Out of date" after an edit. Bump `HQ_ENGINE` (now `hq2`: bump it whenever sources, chain or mastering change) whenever the HQ sound changes.
-- Upload: `src/hq/api.ts` sends 2 MiB parts to `netlify/functions/renders.mts` (`/api/renders`, session required, Blobs store `band-renders`, last 3 per song kept, 40 MiB cap). Deleting a song forever purges its renders.
-- UI: `panel.ts` (dialog + player), song-row 🎧 button in `main.ts`, and "HQ render..." in the in-song menu in `editor.ts`.
-- `localStorage['bts-hq-src']` = `auto|ks|samples|sf` forces the source for A/B listening.
-- Credits: guitar and bass samples are CC0 (Karoryfer Lecolds: Black and Green Guitars, Black and Blue Basses); see `public/hq/samples/CREDITS.txt` and `public/vendor/lame/README.txt`.
+Live playback of electric guitars plays real recorded DI samples: `src/hq/` (`takes.ts` -> `sampler.ts` in `synth.worker.ts`;
+timing in `schedule.ts`, note reading in `events.ts`). The files are in `public/hq/samples/<set>/`, built by
+`scripts/prepare-hq-samples.mjs` (CC0 Karoryfer samples, see `CREDITS.txt` there). `chain.ts` is only used by the Audio -> tab
+benchmark (`scripts/bench/`), and `loudness.ts` by the tone lab.

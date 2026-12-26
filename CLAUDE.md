@@ -8,36 +8,54 @@ Code: https://github.com/jfields-commits/band-tab-studio (branch `main`).
 - `src/editor.ts`: the editor (tab drawing via alphaTab, cursor, palette, tone studio, drawers, export).
 - `src/studio.ts`: sound engine. Each track is rendered offline by alphaTab's synth, then played through
   Web Audio on the audio clock: NAM amp models + cab IRs, pedals, palm-mute shaping, open-note decay, mixer, limiter.
-- Live playback of electric guitars (not acoustic, not the JC-120 clean) plays the same real recorded DI as the HQ render
+- Live playback of electric guitars (not acoustic, not the JC-120 clean) plays a real recorded DI
   (`src/hq/takes.ts` -> `src/hq/sampler.ts` in a Worker, palm mutes on the staccato layer with `pm: 'punch'`) instead of the GM synth,
   then the heavy chain in `src/playchain.ts` (screamer-style tightener, post EQ, palm-mute gate; per-preset `play` voicing in `AMPS`).
   The GM synth is the fallback when the recordings fail (`sampledOrFallback`) and still plays bass, drums and acoustic.
-  `localStorage['bts-play-src'] = 'gm'` forces the old GM path for A/B. Each preset's `play.makeupDb` keeps its level equal to the GM render (measured, LUFS).
+  `localStorage['bts-play-src'] = 'gm'` forces the old GM path for A/B. Each preset's `play.makeupDb` keeps its level equal to the GM path (measured, LUFS).
 - `src/drums.ts`: drum engine (records one-shots, sequences hits with humanize, buses, room).
 - `src/audio2tab.ts` + `src/riff3.ts`: audio-to-tab transcription (Basic Pitch + riff logic).
 - `src/importers.ts`: Guitar Pro / MusicXML import. `src/themes.ts` + `src/style.css`: themes.
 - `src/sync.ts`: live sync; unsent edits are kept on the device (`src/pending.ts`, IndexedDB) until the server acknowledges them.
-- `src/main.ts`: sign-in, main menu (Songs with search, Setlists `src/setlists.ts`, Band chat `src/chat.ts`, Trash), bug/idea form.
-- In a song: comments/reactions/recent changes `src/comments.ts` (stored in the song's Yjs doc, outside undo and versions),
-  chords/key/theory `src/theory.ts`, riff bank `src/riffbank.ts`, branches + merge `src/branches.ts`, versions `src/versions.ts`.
+- `src/main.ts`: sign-in, main menu (songs with search, Recently deleted), bug/idea form.
+- In a song: riff bank `src/riffbank.ts`, versions `src/versions.ts`, the ⚙ dock, Loop/Speed chips and auto-hide `src/dock.ts`.
+- `src/library.ts`: song list sorting, pins, tuning/tempo labels, search. `src/icons.ts` + `src/icons.css`: logo and icons as CSS masks; a theme
+  draws its own by setting `--ic-*` / `--logo-mark`.
 - `src/picky.ts`: Picky, the app-wide helper. Its AI is `netlify/functions/picky.mts` and needs `ANTHROPIC_API_KEY` in Netlify
   (Joe adds it; never set it yourself). `PICKY_DAILY_LIMIT` (default 150) and `PICKY_MODEL` are optional. Locally the dev server
   sets `PICKY_FAKE=1` for canned answers.
-- Experimental full-makeover themes: `src/desktop.ts` (luna), `src/desktop98.ts`, `src/platinum.ts`, `src/rig.ts`, `src/console.ts`.
-- `netlify/functions/*.mts`: API (auth, songs incl. Trash and branches, sync + presence, versions, feedback, chat, setlists, riffs, picky).
+- Themes with code: `src/desktop.ts` (Desktop 2001, id `luna`), `src/console.ts` (Console dashboard, black and green), `src/mac.ts` (Mac).
+- `src/frutiger.ts` + `src/frutiger.css`: Frutiger Aero (`aero`) and its corrupted twin Frutiger Evil (`evil`). One scene builder draws both
+  backgrounds behind the app; motion pauses while a song is open.
+- `netlify/functions/*.mts`: API (auth, songs incl. Trash, sync + presence, versions, feedback, chat, setlists, riffs, picky).
 
 ## Decisions Joe has made (keep them)
 - Palm mutes always use the darker style (darkens and fades), slightly louder than other notes (~+1.5 dB). No style selector.
 - Distorted guitar voicing is matched to Songsterr; double-tracked takes hard left/right with loose per-note timing.
-- Inside a song the top bar keeps only Audio → tab, Versions and Shortcuts. Tone, tuning and name live in each instrument's ⚙ settings;
-  metronome, count-in, high-quality sound, export and tempo/notes live in the ☰ menu at the bottom right. The theme picker is on the main menu only.
-- Themes: the original Y2K pack stays. "Desktop 2001" (id `luna`, `src/desktop.ts`) is an experimental full-desktop theme:
-  taskbar, Start menu, title-bar windows, Picky the helper. It only adds UI while the theme is on and must fully clean up when switched off.
+- Inside a song the header has the title and player; on desktop also Audio → tab, Shortcuts and Zoom. ONE ⚙ icon in the lower LEFT corner opens
+  everything else: Mixer, Practice, Versions, Riff bank, Export (phones: Zoom, Audio → tab). Tone, tuning and name are behind ⚙ on each track in the Mixer.
+  A strip above the tab has the instruments and sections (tap = go there, hold = loop). Loop and Speed chips show by Play only while active.
+  On phones the header and strip slide away while playing; a tap on the tab brings them back. No tuning chart above the tab, just the tuning name.
+- Themes: Night, Frutiger Aero, Evil and Metro, Cottagecore, Mac, Desktop 2001, Console dashboard. The Y2K pack, Arcade rock, Basement show, Desktop 98,
+  Platinum, Amp rig and Score Reader were removed at Joe's request; don't bring them back. Theme code only adds UI while its theme is on and must fully clean up.
+  No emoji for the logo or player buttons; each theme has its own.
+  Frutiger Metro (`src/metro.ts`) is late-2000s vector art (vines, ring clusters, halftone, skyline, music silhouettes), in ONE colour
+  family: orange + black with a little coral and cream (Joe found the rainbow version too colourful); no white background. Palette: `PALETTE` in metro.ts. It is not Windows 8 flat tiles.
+- Removed at Joe's request (unused), don't bring back: branches, comments & changes, the high-quality sound switch, HQ renders, the fret keypad,
+  upload mix, tempo and notes dialog, tell the band. Tempo is set with the bar tool. Saved data of old songs was left alone.
+- Chords & key was removed at Joe's request (unused). Don't bring it back.
+- iOS 27 blurs the top of web pages; the opaque `.ios-top` bar in a song prevents it. Keep it fixed, full width and opaque.
+- Undo/Redo buttons show next to Editing, in edit mode only. Song rows have a ⋯ menu. The screen stays on while playing.
 - Bar numbers on every bar. Phone layout only applies under 640 px; the desktop layout stays as is.
-- Phone fret keypad is hidden by default (Joe found it in the way); it's a "Fret keypad" switch in the ☰ menu, phones only. No floating keypad button. Bottom controls sit above Netlify's free-plan "Powered by Netlify" badge (don't hide the badge).
+- The ⚙ dock sits in the lower LEFT corner because Netlify's free-plan badge is in the lower right (don't hide the badge).
 - iPhone audio must play with the silent switch on (`src/audiounlock.ts`: audioSession "playback" + unlock inside the tap). The cursor must not run when audio failed to start.
-- HQ renders (`src/hq/`) use real recorded CC0 Karoryfer DI samples (Black and Green Guitars, Black and Blue Basses) through the NAM chain, never synthetic plucks; Joe wants Songsterr-like realism. Samples are built by `scripts/prepare-hq-samples.mjs`. Bump `HQ_ENGINE` in `src/hq/hash.ts` when the render sound changes.
-- Deleting a song moves it to the Trash; only "Delete forever" on a trashed song erases it.
+  Sound is shared with other apps: only Play takes it, an interruption pauses the song in place, and it is released 3 s after stopping.
+- Live guitars (`src/hq/`) use real recorded DI samples through the NAM chain, never synthetic plucks; Joe wants Songsterr-like realism. Samples are built by `scripts/prepare-hq-samples.mjs`.
+- The main menu has the logo, one account button (theme, bug/idea, sign out), Import tab and New song (Example song only when the list is empty),
+  search + sort, and the songs with tuning and tempo; pins and sort are per device. The Songs / Setlists / Band chat / Trash tabs were removed; don't
+  bring them back. The chat and setlist APIs and their saved data are still there, unused by the app.
+- Deleting a song is a soft delete with an Undo toast. A small "Recently deleted (n)" link under the list shows only when there is something in it;
+  only "Delete forever" there erases a song.
 - Presence must be reliable: a goodbye can't be undone by a late heartbeat (seq), away after 60 s idle (`netlify/lib/presence.ts`).
 - Never fetch from songsterr.com (their policy forbids automated access). Import works from Guitar Pro files.
 

@@ -81,14 +81,14 @@ export interface PlayPmEvent { connectedPick?: boolean; t: number; pm: boolean; 
 export const PLAY_PM = {
   liftDb: 1.5,
   // after the amp: darker than open notes, but the crunch (1-4 kHz) stays so a chug still has bite and thump
-  startHz: 6000, endHz: 1500, tau: 0.028, lead: 0.008,
-  decayDelay: 0.02, decayTau: 0.05, gainEnd: 0.55,
-  gateAfter: 0.13, gateFrac: 0.7, gateTau: 0.012, gateFloor: 0.02,
+  startHz: 6000, endHz: 2050, tau: 0.043, lead: 0.008,
+  decayDelay: 0.032, decayTau: 0.085, gainEnd: 0.76,
+  gateAfter: 0.235, gateFrac: 0.9, gateTau: 0.021, gateFloor: 0.02,
   /** false = no gate (clean guitars: the chug just fades) */
   gate: true,
 };
 /** palm mutes on a clean amp: the same darkening and lift, a softer fade, no gate */
-export const PLAY_PM_CLEAN = { ...PLAY_PM, endHz: 1200, decayTau: 0.09, gainEnd: 0.72, gate: false };
+export const PLAY_PM_CLEAN = { ...PLAY_PM, endHz: 1200, tau: 0.028, decayDelay: 0.02, decayTau: 0.09, gainEnd: 0.72, gate: false };
 
 const rand = (i: number, salt: number) => { let x = (i * 374761393 + salt * 668265263) >>> 0; x = (x ^ (x >>> 13)) * 1274126177 >>> 0; return ((x ^ (x >>> 16)) >>> 0) / 4294967296; };
 
@@ -110,12 +110,15 @@ export function schedulePlayPm(f: AudioParam, g: AudioParam, ev: PlayPmEvent[] |
       f.setTargetAtTime(P.endHz * (0.9 + 0.2 * rand(i, 6)), tt + 0.004, P.tau * (0.85 + 0.35 * rand(i, 7)));
       const top = lift * (0.97 + 0.06 * rand(i, 8));
       g.setTargetAtTime(top, tt, e.connectedPick ? 0.004 : 0.001);
-      g.setTargetAtTime((e.connectedPick ? 0.78 : P.gainEnd) * lift, tt + P.decayDelay, e.connectedPick ? 0.085 : P.decayTau);
-      // the gate: shut after a short chug, sooner when the note itself is short
-      if (P.gate && !e.connectedPick) {
-        const len = Math.min(P.gateAfter, (e.dur ?? P.gateAfter) * P.gateFrac);
-        g.setTargetAtTime(P.gateFloor, tt + P.lead + len, P.gateTau);
+      // Keep a short note's decay and gate out of the next pick, even after a seek.
+      const next = ev[i + 1];
+      const attack = next ? when + next.t - at - (next.pm ? P.lead : 0) : Infinity;
+      const len = Math.min(P.gateAfter, (e.dur ?? P.gateAfter) * P.gateFrac);
+      const close = P.gate && !e.connectedPick ? when + e.t - at + len : Infinity;
+      if (tt + P.decayDelay < Math.min(attack, close)) {
+        g.setTargetAtTime((e.connectedPick ? 0.86 : P.gainEnd) * lift, tt + P.decayDelay, e.connectedPick ? 0.085 : P.decayTau);
       }
+      if (close < attack) g.setTargetAtTime(P.gateFloor, close, P.gateTau);
     } else {
       f.setValueAtTime(20000, tt);
       g.setTargetAtTime(1, tt, 0.001);

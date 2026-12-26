@@ -1,20 +1,17 @@
-// Worker for the heavy, pure-JS parts of an HQ render: sampler takes (one per request) and the master bus.
+// Worker for the sampler takes (one per request).
 // A take worker lives on between takes and keeps the sample files it has been sent (`pcm: null` = "you have it already"),
-// so the second take of a double-tracked part, and every later stage of a render, only ship what is new.
+// so the second take of a double-tracked part, and every later stage, only ship what is new.
 import { renderSampleTake, bankFromPayload, SampleBank, type Manifest, type SampleTakeOpts } from './sampler';
 import type { NoteEvent } from './schedule';
-import { masterBus } from './loudness';
 
 /** The sample bank of a take: pcm entries may be null when this worker was sent that file before */
 export interface TakeBank { set: string; manifest: Manifest; files: string[]; pcm: (Float32Array | null)[] }
 export type WorkerRequest =
   | { type: 'take'; id: number; events: NoteEvent[]; bank: TakeBank; opts: SampleTakeOpts }
-  | { type: 'master'; id: number; L: Float32Array; R: Float32Array; sr: number }
   | { type: 'warm'; id: number };
 export type WorkerReply =
   | { type: 'warmed'; id: number }
   | { type: 'done'; id: number; pcm: Float32Array }
-  | { type: 'mastered'; id: number; L: Float32Array; R: Float32Array; report: ReturnType<typeof masterBus> }
   | { type: 'error'; id: number; message: string };
 
 const files = new Map<string, Float32Array>();
@@ -34,7 +31,7 @@ ctx.onmessage = (e) => {
         renderSampleTake(notes, bank, { sr: 44100, seed: 1, tuning: [64, 59, 55, 50, 45, 40], length: 44100 * 5, pm: 'punch' });
       } catch { /* warming only */ }
       ctx.postMessage({ type: 'warmed', id: m.id });
-    } else if (m.type === 'take') {
+    } else {
       const t0 = performance.now();
       const pcm = m.bank.files.map((f, i) => {
         const key = m.bank.set + '/' + f;
@@ -48,9 +45,6 @@ ctx.onmessage = (e) => {
       const out = renderSampleTake(m.events, bankFromPayload({ manifest: m.bank.manifest, files: m.bank.files, pcm }), m.opts);
       console.debug(`[worker] take ${m.events.length} notes: ${(t1 - t0).toFixed(0)} ms unpack, ${(performance.now() - t1).toFixed(0)} ms render`);
       ctx.postMessage({ type: 'done', id: m.id, pcm: out }, [out.buffer]);
-    } else {
-      const report = masterBus(m.L, m.R, m.sr);
-      ctx.postMessage({ type: 'mastered', id: m.id, L: m.L, R: m.R, report }, [m.L.buffer, m.R.buffer]);
     }
   } catch (err) {
     ctx.postMessage({ type: 'error', id: m.id, message: (err as Error)?.message ?? String(err) });

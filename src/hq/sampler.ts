@@ -1,7 +1,8 @@
 // Sampler for "Render HQ audio": real recorded DI guitar and bass, played from the tab, then into the amp + cab chain.
 //
 // Distorted playback prefers real string-specific sustains and palm mutes from Guitar-TECHS.
-// See public/hq/samples/guitar-dist/techs1/CREDITS.txt. Fallback libraries (CC0, Karoryfer Lecolds), cut down by scripts/prepare-hq-samples.mjs into public/hq/samples/<set>/:
+// The softer body underneath is a FreePats FSBS direct guitar. See guitar-dist/{techs1,fsbs1}/CREDITS.txt.
+// Fallback libraries (CC0, Karoryfer Lecolds), cut down by scripts/prepare-hq-samples.mjs into public/hq/samples/<set>/:
 //   guitar-dist   "black" guitar (Hofner Club): sustain p/mf/f, staccato, release noise     -> distorted tones
 //   guitar-clean  "green" guitar (Gretsch):     sustain p/mf/f, staccato, release noise, hammer-ons -> clean tones
 //   bass          "darkblack" bass:             sustain p/mf/f, staccato, release noise
@@ -273,6 +274,22 @@ export function browserIO(ctx: BaseAudioContext): SampleIO {
   };
 }
 
+// FreePats bridge DI, MIDI key and measured tuning offset in cents. Only fetch
+// the nearest pitches in this window. The worker carries extra PCM in bank.data
+// alongside the string-specific takes without changing their round robins.
+const FSBS = [[36, 3], [40, 0], [45, 15], [50, 0], [55, -1], [59, 2], [64, -1],
+  [67, 1], [71, 1], [74, 4], [77, 2], [80, 0], [85, -1]] as const;
+function bodyNote(pitch: number) {
+  const [key, cents] = FSBS.reduce((a, b) => Math.abs(b[0] - pitch) < Math.abs(a[0] - pitch) ? b : a);
+  return { file: `fsbs1/${key}.mp3`, pitch: key + cents / 100 };
+}
+
+function decodeOnce(url: string, io: SampleIO) {
+  let p = decoded.get(url);
+  if (!p) { p = io.pcm(url); p.catch(() => decoded.delete(url)); decoded.set(url, p); }
+  return p;
+}
+
 /** Load the manifest and just the files these events need (decoded files are kept for the next render). */
 export async function loadBank(set: SampleSetId, events: NoteEvent[], io: SampleIO, base = '', onFile?: (done: number, total: number) => void): Promise<SampleBank> {
   return decodeBank(set, events, io, base, await loadManifest(set, io, base), onFile);
@@ -290,7 +307,13 @@ export async function loadInstrument(set: SampleSetId, events: NoteEvent[], io: 
       }
       const manifest = await pending;
       if (manifest.set !== set || !manifest.samples.length) throw new Error('Invalid DI bank');
-      return await decodeBank(set, events, io, '', manifest);
+      const bank = await decodeBank(set, events, io, '', manifest);
+      const body = new Set(events.filter(e => !e.dead).map(e => bodyNote(e.pitch).file));
+      await Promise.all([...body].map(async file => {
+        try { bank.data.set(file, await decodeOnce(sampleUrl(set, file), io)); }
+        catch (error) { console.warn('FreePats layer unavailable, keeping Guitar-TECHS', file, error); }
+      }));
+      return bank;
     } catch (error) {
       console.warn('Guitar-TECHS unavailable, using the original guitar', error);
     }
@@ -305,9 +328,7 @@ async function decodeBank(set: SampleSetId, events: NoteEvent[], io: SampleIO, b
   let done = 0;
   await Promise.all(need.map(async (e) => {
     const url = sampleUrl(set, e.file, base);
-    let p = decoded.get(url);
-    if (!p) { p = io.pcm(url); p.catch(() => decoded.delete(url)); decoded.set(url, p); }
-    bank.data.set(e.file, await p);
+    bank.data.set(e.file, await decodeOnce(url, io));
     onFile?.(++done, need.length);
   }));
   return bank;
@@ -427,6 +448,9 @@ export function renderSampleTake(events: NoteEvent[], source: SampleBank, o: Sam
       if (pcm) { voices.push({ pcm, w: l.w }); names.push(e.file); }
     }
     if (!voices.length && !skip) continue;
+    const body = pick.string && !ev.dead ? bodyNote(ev.pitch) : undefined;
+    const layer = body && bank.data.get(body.file);
+    if (layer && body) names.push(body.file);
     if (!skip) log?.push({ index: sc.index, art, key: plan.key, file: names[0], rr: pick.rr, layers: names });
 
     const legatoSoft = ev.legato && art === 'sustain'; // no pick: start after the pick transient
@@ -447,6 +471,13 @@ export function renderSampleTake(events: NoteEvent[], source: SampleBank, o: Sam
     const fadeIn = Math.round((legatoSoft || art === 'hammer' ? 0.012 : ev.connectedPick ? 0.004 : 0.0015) * sr);
     let pos = legatoSoft ? LEGATO_OFFSET * bank.manifest.sampleRate : 0;
     // A recorded mute already contains the pick, hand damping and natural decay.
+    // Follow bends, vibrato and slides with the same rate ratio. Ease the second
+    // pick in behind the real attack, then damp it under a palm or let it ring.
+    const ratio = body ? 2 ** ((ev.pitch + detune - body.pitch - baseSemis) / 12) : 1;
+    let layerPos = pos;
+    const layerLevel = ev.pm ? 0.38 : 0.48;
+    const layerDecay = ev.pm ? Math.exp(-1 / (sr * (ev.connectedPick ? 0.16 : 0.105))) : 1;
+    let layerGain = layerLevel;
     const lpOn = ev.dead || (ev.pm && art !== 'palm');
     const lp = ev.dead ? DEAD : pmx;
     let y = 0, a = 1;
@@ -457,6 +488,14 @@ export function renderSampleTake(events: NoteEvent[], source: SampleBank, o: Sam
       let v = 0, ended = true;
       for (const vc of voices) {
         if (pos < vc.pcm.length - 4) { v += vc.w * read(vc.pcm, pos); ended = false; }
+      }
+      if (layer) {
+        layerPos += rate * ratio;
+        if (layerPos < layer.length - 4) {
+          v += read(layer, layerPos) * layerGain * Math.min(1, i / (sr * 0.024));
+          layerGain *= layerDecay;
+          ended = false;
+        }
       }
       if (ended) break;
       v *= gain;

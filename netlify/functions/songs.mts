@@ -25,17 +25,6 @@ export default async (req: Request) => {
   if (req.method === 'POST') {
     const id = Math.random().toString(36).slice(2, 12) + Date.now().toString(36).slice(-4);
     const meta: any = { id, title: String(body.title || 'New song').slice(0, 80), created: Date.now(), updated: Date.now(), by: auth.s!.name };
-    // a branch: a linked copy of a song for trying an idea ("Verse Idea A"), merged back later
-    if (idOk(body.branchOf)) {
-      const parent: any = await s.get(`meta/${body.branchOf}`, { type: 'json' });
-      if (!parent) return json({ error: 'parent not found' }, 404);
-      meta.branchOf = parent.branchOf ?? parent.id;
-      meta.branchName = String(body.branchName || 'Idea').slice(0, 60);
-      // fingerprints of the song as it was when the branch was made, so a merge only takes what the branch changed
-      const b = body.base;
-      const strs = (v: unknown, n: number) => (Array.isArray(v) ? v.slice(0, n).map((x) => String(x).slice(0, 12)) : []);
-      if (b && typeof b === 'object') meta.base = { bars: strs(b.bars, 2000), tracks: strs(b.tracks, 32), tempo: String(b.tempo ?? '').slice(0, 12), notes: String(b.notes ?? '').slice(0, 12), tones: strs(b.tones, 32) };
-    }
     await s.setJSON(`meta/${id}`, meta);
     return json(meta);
   }
@@ -47,7 +36,7 @@ export default async (req: Request) => {
     // searchable words from inside the song (sections, notes above bars, song notes), sent by the editor
     if (body.index && typeof body.index === 'object') {
       const list = (v: unknown) => (Array.isArray(v) ? v.filter((x) => typeof x === 'string').map((x: string) => x.slice(0, 80)).slice(0, 60) : []);
-      cur.index = { sections: list(body.index.sections), texts: list(body.index.texts), notes: String(body.index.notes ?? '').slice(0, 400), bars: Number(body.index.bars) || 0, tempo: Number(body.index.tempo) || 0 };
+      cur.index = { sections: list(body.index.sections), texts: list(body.index.texts), notes: String(body.index.notes ?? '').slice(0, 400), bars: Number(body.index.bars) || 0, tempo: Number(body.index.tempo) || 0, tuning: String(body.index.tuning ?? '').slice(0, 30) };
       await s.setJSON(`meta/${body.id}`, cur);
       return json(cur);
     }
@@ -74,7 +63,7 @@ export default async (req: Request) => {
       const { blobs } = await s.list({ prefix });
       await Promise.all(blobs.map((b) => s.delete(b.key)));
     }
-    await purgeRenders(id).catch(() => {}); // HQ renders of this song go too
+    await purgeRenders(id).catch(() => {}); // old audio renders of this song go too
     return json({ ok: true });
   }
   return json({ error: 'method' }, 405);

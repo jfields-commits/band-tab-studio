@@ -1,6 +1,6 @@
-// "Console dashboard": an experimental theme in the style of a 2000s game-console system menu.
-// Drifting glowing orbs behind translucent panels, songs as memory-card blocks with a selection glow,
-// a boot sequence with an original abstract logo, and a bottom bar of button hints that really work.
+// "Console dashboard": an experimental theme in the style of an early-2000s black-and-green console menu.
+// A pulsing energy core with metal conduits (original art), the actions and songs as glowing capsules hanging
+// off it, a short boot sequence and, with a keyboard or mouse, a bottom bar of hints that really work.
 // It only decorates what the app shows (nothing here changes how the app works) and removes everything
 // it added when another theme is picked.
 import './console.css';
@@ -30,47 +30,68 @@ const clickText = (sel: string, text: string) => { const b = [...document.queryS
 const modalOpen = () => !!document.querySelector('.modal-back');
 
 // ---------- ambient background ----------
-const ORBS: [number, number, number, string, number, number, number][] = [
-  // left %, top %, size px, color, seconds, drift x px, drift y px
-  [12, 18, 340, '#3d5cff', 38, 70, 40], [78, 12, 260, '#8a4dff', 46, -60, 50], [62, 68, 420, '#1fb5ff', 52, -80, -40],
-  [22, 78, 300, '#5b3dff', 44, 60, -50], [88, 52, 200, '#3fe0ff', 34, -40, 60], [44, 36, 180, '#b06bff', 40, 50, 40],
-  [6, 48, 140, '#47c9ff', 30, 40, -30], [52, 92, 220, '#6a7dff', 48, -50, -40],
+// left %, top %, size px, seconds, drift x px, drift y px
+const GLOWS: [number, number, number, number, number, number][] = [
+  [8, 20, 420, 38, 60, 40], [92, 14, 300, 46, -50, 50], [70, 82, 520, 52, -70, -40], [18, 92, 340, 44, 60, -30],
 ];
 function buildBackground() {
   const bg = el('div', 'cn-bg');
   bg.setAttribute('aria-hidden', 'true');
-  for (const [x, y, s, c, d, dx, dy] of ORBS) {
-    const o = el('i', 'cn-orb');
-    o.style.cssText = `left:${x}%;top:${y}%;width:${s}px;height:${s}px;--c:${c};--dx:${dx}px;--dy:${dy}px;animation-duration:${d}s,${Math.round(d / 3)}s;animation-delay:${-d / 2}s,${-d / 5}s`;
+  for (const [x, y, s, d, dx, dy] of GLOWS) {
+    const o = el('i', 'cn-glow');
+    o.style.cssText = `left:${x}%;top:${y}%;width:${s}px;height:${s}px;--dx:${dx}px;--dy:${dy}px;animation-duration:${d}s;animation-delay:${-d / 2}s`;
     bg.append(o);
   }
-  bg.append(el('i', 'cn-ribbon'), el('i', 'cn-ribbon cn-ribbon-2'), el('i', 'cn-dust'), el('i', 'cn-dust cn-dust-2'));
+  bg.append(el('i', 'cn-hud'), el('i', 'cn-scan'));
   document.body.append(bg);
 }
 
+// ---------- the energy core and its conduits ----------
+/** Curved metal pipes from the core to the edges, deliberately uneven and lopsided */
+const PIPES = [
+  'M262 196C318 190 322 232 366 236S420 232 440 234', // out to the right, toward the menu
+  'M170 270C150 310 186 330 162 356S122 374 112 394',  // down
+  'M134 236C84 244 96 302 48 312S-6 340-30 344',       // lower left
+  'M170 112C160 66 112 84 88 52S40 26 14 30',          // up to the left
+];
+function coreSvg(): string {
+  const pipe = (d: string) => `<g fill="none" stroke-linecap="round"><path d="${d}" stroke="#020502" stroke-width="30"/><path d="${d}" stroke="url(#cn-metal)" stroke-width="24"/><path d="${d}" stroke="#e4f5dc" stroke-opacity=".35" stroke-width="3" transform="translate(-3 -5)"/><path d="${d}" stroke="#020502" stroke-width="24" stroke-dasharray="3 34" stroke-linecap="butt" opacity=".75"/><path d="${d}" stroke="#9cff1e" stroke-width="3" stroke-dasharray="26 12 5 12"/></g>`;
+  return `<svg viewBox="0 0 400 400" aria-hidden="true" focusable="false"><defs><linearGradient id="cn-metal" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="130" y2="190" spreadMethod="reflect"><stop offset="0" stop-color="#121a10"/><stop offset=".5" stop-color="#76897a"/><stop offset="1" stop-color="#1d2819"/></linearGradient></defs>${PIPES.map(pipe).join('')}<circle cx="200" cy="190" r="100" fill="#050a04" stroke="url(#cn-metal)" stroke-width="16"/><circle cx="200" cy="190" r="111" fill="none" stroke="#9cff1e" stroke-opacity=".45" stroke-width="1.5"/></svg>`;
+}
+function buildCore(): HTMLElement {
+  const scene = el('div', 'cn-scene');
+  scene.setAttribute('aria-hidden', 'true');
+  const art = el('div', 'cn-art');
+  art.innerHTML = '<i class="cn-halo"></i>' + coreSvg() +
+    '<i class="cn-core"><i class="cn-plasma"></i><i class="cn-plasma cn-plasma-2"></i><i class="cn-shine"></i></i>' +
+    '<svg class="cn-ring" viewBox="0 0 400 400" focusable="false"><circle cx="200" cy="200" r="132" fill="none" stroke="#9cff1e" stroke-width="2" stroke-dasharray="90 40 6 14 6 160" opacity=".7"/><circle cx="200" cy="200" r="146" fill="none" stroke="#9cff1e" stroke-width="7" stroke-dasharray="1.5 9" opacity=".28"/></svg>';
+  scene.append(art);
+  return scene;
+}
+
 // ---------- the button-hint bar ----------
-type Hint = [glyph: string, label: string, run: () => void, pill?: boolean];
+// [key, label, what a click does]; the key is shown only where the keyboard really does the same
+type Hint = [key: string, label: string, run: () => void];
 function hintsFor(s: string): Hint[] {
   if (s === 'library') return [
-    ['✕', 'Open', () => { (document.querySelector<HTMLElement>('.song.cn-sel .song-info') ?? document.querySelector<HTMLElement>('.song .song-info'))?.click(); }],
-    ['△', 'New song', () => click('.lib-actions .primary')],
-    ['□', 'Import', () => clickText('.lib-actions button', 'Import')],
-    ['SELECT', 'Bug / idea', () => click('.feedback-btn'), true],
+    ['Enter', 'Open', () => { (document.querySelector<HTMLElement>('.song.cn-sel .song-info') ?? document.querySelector<HTMLElement>('.song .song-info'))?.click(); }],
+    ['', 'New song', () => click('.lib-actions .primary')],
+    ['', 'Import', () => clickText('.lib-actions button', 'Import')],
+    ['', 'Bug / idea', () => click('.feedback-btn')],
   ];
   if (s === 'editor') return [
-    ['✕', 'Play / pause', () => click('.transport .play')],
-    ['○', 'Back', () => click('.back-btn')],
-    ['△', 'Edit', () => document.querySelector<HTMLButtonElement>('.edit-toggle')?.click()],
-    ['□', 'Options', () => click('.corner-btn')],
+    ['Space', 'Play', () => click('.transport .play')],
+    ['', 'Back', () => click('.back-btn')],
+    ['', 'Edit', () => document.querySelector<HTMLButtonElement>('.edit-toggle')?.click()],
+    ['', 'Options', () => click('.corner-btn')],
   ];
-  if (s === 'login') return [['✕', 'Enter', () => click('#app .card button.primary')]];
+  if (s === 'login') return [['Enter', 'Sign in', () => click('#app .card button.primary')]];
   return [];
 }
 function buildHints() {
   const bar = el('div', 'cn-hints');
   const mark = el('span', 'cn-mark');
   mark.setAttribute('aria-hidden', 'true');
-  for (let i = 0; i < 4; i++) mark.append(el('i'));
   const where = el('span', 'cn-where');
   const list = el('div', 'cn-hint-list');
   const clock = el('span', 'cn-clock');
@@ -84,19 +105,19 @@ function renderHints(s: string) {
   const bar = document.querySelector('.cn-hints');
   if (!bar) return;
   const where = bar.querySelector('.cn-where');
-  if (where) where.textContent = s === 'library' ? 'Memory card' : s === 'editor' ? 'Now editing' : s === 'login' ? 'Sign in' : 'System';
+  if (where) where.textContent = s === 'library' ? 'Dashboard' : s === 'editor' ? 'Now editing' : s === 'login' ? 'Sign in' : 'System';
   const list = bar.querySelector('.cn-hint-list')!;
   list.innerHTML = '';
-  for (const [g, label, run, pill] of hintsFor(s)) {
+  for (const [key, label, run] of hintsFor(s)) {
     const b = el('button', 'cn-hint');
     b.type = 'button';
-    b.append(el('span', 'cn-g' + (pill ? ' cn-g-pill' : ''), g), el('span', 'cn-hint-label', label));
+    b.append(el('span', key ? 'cn-key' : 'cn-node', key), el('span', 'cn-hint-label', label));
     b.addEventListener('click', () => { if (!modalOpen()) run(); });
     list.append(b);
   }
 }
 
-// ---------- memory-card blocks ----------
+// ---------- the selected capsule ----------
 function select(song: Element | null) {
   if (!song || song.classList.contains('cn-sel')) return;
   document.querySelectorAll('.song.cn-sel').forEach((s) => s.classList.remove('cn-sel'));
@@ -108,7 +129,7 @@ function syncList() {
   const songs = list.querySelectorAll('.song');
   if (songs.length && !list.querySelector('.song.cn-sel')) select(songs[0]);
   const slot = document.querySelector('.cn-slot');
-  if (slot) slot.textContent = songs.length ? `Slot 1 · ${songs.length} ${songs.length === 1 ? 'save' : 'saves'}` : 'Slot 1';
+  if (slot) slot.textContent = songs.length ? `${songs.length} ${songs.length === 1 ? 'song' : 'songs'}` : 'Library';
 }
 function watchList(list: HTMLElement | null) {
   if (list === watchedList) return;
@@ -122,7 +143,7 @@ function watchList(list: HTMLElement | null) {
 }
 const onPointerOver = (e: Event) => select((e.target as Element | null)?.closest?.('.library .song') ?? null);
 const onFocusIn = (e: Event) => select((e.target as Element | null)?.closest?.('.library .song') ?? null);
-/** Arrow keys move between the blocks on the song list, like a console menu; Enter opens (it's a link) */
+/** Arrow keys move between the capsules on the song list, like a console menu; Enter opens (it's a link) */
 const onKey = (e: KeyboardEvent) => {
   if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key) || e.altKey || e.ctrlKey || e.metaKey || modalOpen()) return;
   if (!document.querySelector('.library') || document.querySelector('.theme-menu')) return;
@@ -153,21 +174,22 @@ function decorate() {
     const head = el('div', 'cn-title');
     h2?.before(head);
     if (h2) head.append(h2);
-    head.append(el('span', 'cn-slot', 'Slot 1'));
+    head.append(el('span', 'cn-slot', 'Library'));
   }
+  if (lib && !lib.querySelector('.cn-scene')) lib.querySelector('.lib-actions')?.before(buildCore());
   watchList(lib?.querySelector<HTMLElement>('.song-list') ?? null);
   watchPlay(ed?.querySelector<HTMLElement>('.transport .play') ?? null);
   const s = lib ? 'library' : ed ? 'editor' : card?.querySelector('input[type=password]') ? 'login' : 'other';
   if (s !== screen) { screen = s; renderHints(s); }
 }
 
-/** The ✕ hint says Play or Pause, following the play button (▶ / ❚❚) */
+/** The first hint says Play or Pause, following the play button */
 function watchPlay(btn: HTMLElement | null) {
   if (btn === watchedPlay) return;
   playObserver?.disconnect(); playObserver = null;
   watchedPlay = btn;
   const sync = () => {
-    const playing = !!watchedPlay?.isConnected && !!watchedPlay.textContent?.includes('❚❚');
+    const playing = !!watchedPlay?.isConnected && watchedPlay.classList.contains('playing');
     document.body.classList.toggle('cn-playing', playing);
     const first = document.querySelector('.cn-hints .cn-hint .cn-hint-label');
     if (screen === 'editor' && first) first.textContent = playing ? 'Pause' : 'Play';
@@ -186,16 +208,13 @@ function boot() {
   bootTimers = [];
   const b = el('div', 'cn-boot');
   b.setAttribute('aria-hidden', 'true');
-  const logo = el('div', 'cn-logo');
-  for (let i = 0; i < 4; i++) logo.append(el('i', 'cn-cube'));
-  logo.append(el('i', 'cn-flare'));
-  const word = el('div', 'cn-word', 'Tabulous');
-  const sub = el('div', 'cn-sub', 'system menu');
-  b.append(logo, word, sub);
+  const logo = el('div', 'cn-ignite');
+  logo.append(el('i', 'cn-wave'), el('i', 'cn-seed'));
+  b.append(logo, el('div', 'cn-word', 'Tabulous'), el('div', 'cn-sub', 'system menu'));
   document.body.append(b);
-  const end = () => { b.classList.add('out'); bootTimers.push(window.setTimeout(() => b.remove(), 600)); };
+  const end = () => { b.classList.add('out'); bootTimers.push(window.setTimeout(() => b.remove(), 300)); };
   b.addEventListener('click', end);
-  bootTimers.push(window.setTimeout(end, reducedMotion() ? 800 : 2700));
+  bootTimers.push(window.setTimeout(end, reducedMotion() ? 600 : 1500));
 }
 
 // ---------- on / off ----------
@@ -231,7 +250,7 @@ function unmount() {
   document.body.classList.remove('cn-playing');
   // put the song list heading back where it was before removing the wrapper
   document.querySelectorAll('.cn-title').forEach((t) => { const h2 = t.querySelector('h2'); if (h2) t.before(h2); t.remove(); });
-  document.querySelectorAll('.cn-bg, .cn-hints, .cn-boot, .cn-slot').forEach((e) => e.remove());
+  document.querySelectorAll('.cn-bg, .cn-hints, .cn-boot, .cn-slot, .cn-scene').forEach((e) => e.remove());
   document.querySelectorAll('.cn-sel').forEach((e) => e.classList.remove('cn-sel'));
   screen = '';
 }

@@ -6,13 +6,13 @@ import { clone } from './model';
 
 export interface Riff {
   id: string; by: string; at: number; name: string; kind: 'riff' | 'groove' | 'progression'; note: string;
-  trackKind: TrackKind; tuning?: number[]; tempo?: number; masters: { num: number; den: number }[]; bars: BeatData[][]; chords?: string[]; from?: string;
+  trackKind: TrackKind; tuning?: number[]; tempo?: number; masters: { num: number; den: number }[]; bars: BeatData[][]; from?: string;
 }
 export interface RiffHost {
   drawerHead(title: string): HTMLElement;
   track(): { kind: TrackKind; tuning: number[]; name: string };
   cursorBar(): number;
-  /** put the riff's bars in the current track: as new bars after `at`, or over the bars starting at `at` */
+  /** put the riff's bars in the current track: as new bars at index `at`, or over the bars starting at `at` */
   place(bars: BeatData[][], masters: MasterBarData[], at: number, mode: 'insert' | 'over'): void;
 }
 
@@ -91,18 +91,18 @@ export function renderRiffBank(el: HTMLElement, x: RiffHost, opts: { onSaveHint?
     list.innerHTML = '';
     const q = filter.trim().toLowerCase();
     const tr = x.track();
-    const items = (cache ?? []).filter((r) => (!kindFilter || r.kind === kindFilter) && (!q || `${r.name} ${r.note} ${r.by} ${r.from ?? ''} ${(r.chords ?? []).join(' ')}`.toLowerCase().includes(q)));
+    const items = (cache ?? []).filter((r) => (!kindFilter || r.kind === kindFilter) && (!q || `${r.name} ${r.note} ${r.by} ${r.from ?? ''}`.toLowerCase().includes(q)));
     if (!items.length) { list.append(h('p', { class: 'hint' }, cache?.length ? 'No riffs match.' : 'The riff bank is empty. Save some bars from any song to start it.')); return; }
     for (const r of items) {
       const fits = (r.trackKind === 'drums') === (tr.kind === 'drums');
       const card = h('div', { class: 'rb-card' + (fits ? '' : ' off'), draggable: fits ? 'true' : 'false' },
         h('div', { class: 'rb-head' }, h('b', null, r.name), h('span', { class: 'cm-tag' }, r.kind), h('small', { class: 'muted' }, `${r.bars.length} bar${r.bars.length > 1 ? 's' : ''} · ${r.by}`)),
-        r.chords?.some(Boolean) ? h('div', { class: 'rb-chords' }, r.chords.filter(Boolean).join(' – ')) : null,
         h('pre', { class: 'rb-tab' }, preview(r)),
         r.note || r.from ? h('small', { class: 'muted' }, [r.note, r.from ? `from "${r.from}"` : ''].filter(Boolean).join(' · ')) : null,
         h('div', { class: 'cm-actions' },
-          h('button', { class: 'mini', disabled: !fits, onclick: () => use(r, 'insert') }, `+ Insert after bar ${x.cursorBar() + 1}`),
-          h('button', { class: 'mini', disabled: !fits, onclick: () => use(r, 'over') }, `Paste over from bar ${x.cursorBar() + 1}`),
+          h('button', { class: 'mini', disabled: !fits, onclick: () => use(r, 'before') }, '+ Insert before cursor bar'),
+          h('button', { class: 'mini', disabled: !fits, onclick: () => use(r, 'after') }, '+ Insert after cursor bar'),
+          h('button', { class: 'mini', disabled: !fits, onclick: () => use(r, 'over') }, 'Paste over from cursor bar'),
           h('div', { class: 'spacer' }),
           h('button', { class: 'mini', 'aria-label': `Rename ${r.name}`, onclick: async () => {
             const name = h('input', { value: r.name }); const note = h('input', { value: r.note, placeholder: 'Note (optional)' });
@@ -120,11 +120,12 @@ export function renderRiffBank(el: HTMLElement, x: RiffHost, opts: { onSaveHint?
       list.append(card);
     }
   };
-  const use = (r: Riff, mode: 'insert' | 'over') => {
+  const use = (r: Riff, position: 'before' | 'after' | 'over') => {
     const tr = x.track();
     const bars = fitRiff(r, tr.kind, tr.tuning);
     if (typeof bars === 'string') { toast(bars); return; }
-    const at = mode === 'insert' ? x.cursorBar() + 1 : x.cursorBar();
+    const at = x.cursorBar() + (position === 'after' ? 1 : 0);
+    const mode = position === 'over' ? 'over' : 'insert';
     x.place(bars, r.masters.map((m) => ({ num: m.num, den: m.den })), at, mode);
     const moved = r.tuning && tr.kind !== 'drums' && r.tuning.join() !== tr.tuning.join();
     toast(`"${r.name}" ${mode === 'insert' ? 'inserted' : 'pasted'} at bar ${at + 1}${moved ? ' (moved to this tuning, same notes)' : ''}. Ctrl+Z undoes it.`);
@@ -133,17 +134,16 @@ export function renderRiffBank(el: HTMLElement, x: RiffHost, opts: { onSaveHint?
 }
 
 /** Save bars to the riff bank */
-export function saveRiffDialog(o: { bars: BeatData[][]; masters: MasterBarData[]; trackKind: TrackKind; tuning: number[]; tempo: number; chords: string[]; from: string; label: string }) {
+export function saveRiffDialog(o: { bars: BeatData[][]; masters: MasterBarData[]; trackKind: TrackKind; tuning: number[]; tempo: number; from: string; label: string }) {
   const name = h('input', { placeholder: 'Like "Chorus chug" or "Darker verse idea"', maxlength: '80' });
   const kind = h('select', null, ...(o.trackKind === 'drums' ? [['groove', 'Groove']] : [['riff', 'Riff'], ['progression', 'Chord progression']]).map(([v, l]) => h('option', { value: v }, l)));
   const note = h('input', { placeholder: 'Optional: feel, tempo, where it could go…', maxlength: '300' });
-  modal(`Save ${o.label} to the riff bank`, h('div', { class: 'form' }, h('label', null, 'Name', name), h('label', null, 'Type', kind), h('label', null, 'Note', note),
-    o.chords.some(Boolean) ? h('p', { class: 'hint' }, 'Chords: ' + o.chords.filter(Boolean).join(' – ')) : null), [
+  modal(`Save ${o.label} to the riff bank`, h('div', { class: 'form' }, h('label', null, 'Name', name), h('label', null, 'Type', kind), h('label', null, 'Note', note)), [
     { label: 'Cancel', onClick: () => {} },
     { label: 'Save', primary: true, onClick: async () => {
       const r = await fetch('/api/riffs', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({
         name: name.value.trim() || o.from + ' riff', kind: kind.value, note: note.value.trim(), trackKind: o.trackKind, tuning: o.trackKind === 'drums' ? undefined : o.tuning,
-        tempo: o.tempo, masters: o.masters.map((m) => ({ num: m.num, den: m.den })), bars: o.bars, chords: o.chords, from: o.from,
+        tempo: o.tempo, masters: o.masters.map((m) => ({ num: m.num, den: m.den })), bars: o.bars, from: o.from,
       }) });
       if (!r.ok) { toast("Couldn't save the riff"); return false; }
       await loadRiffs(true);

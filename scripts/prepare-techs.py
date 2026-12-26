@@ -87,6 +87,13 @@ def main(directory):
                 entry['file'] = f'techs1/{pack}.bin#{len(blob)}:{len(data)}'
                 blob.extend(data)
                 entries.append(entry)
+    # Player 2's fifth-string D3 starts on C# for about 200 ms, then jumps in level.
+    # Use the same player's stable open D3, keeping both round robins and pack offsets.
+    def d3(string):
+        return next(e for e in entries if e['string'] == string and e['keycenter'] == 50
+                    and e['articulation'] == 'sustain' and e['rr'] == 2)
+    target, replacement = d3(5), d3(4)
+    target.update(replacement, string=5)
     for pack, data in packs.items():
         (OUT/(pack+'.bin')).write_bytes(data)
     manifest = dict(set='guitar-dist',kind='guitar',sampleRate=SR,keyStep=1,mfRms=.065,

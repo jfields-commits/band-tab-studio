@@ -35,9 +35,38 @@ function toastWrap(): HTMLElement {
   return wrap;
 }
 
-export function toast(msg: string, ms = 2600) {
+/** A small menu under a button. Closes on a choice, Escape or a tap outside (which does nothing else). */
+export function popupMenu(anchor: HTMLElement, items: { label: string; danger?: boolean; onClick: () => void }[]) {
+  const close = (refocus: boolean) => {
+    back.remove(); menu.remove();
+    document.removeEventListener('keydown', onKey, true);
+    anchor.setAttribute('aria-expanded', 'false');
+    if (refocus) anchor.focus();
+  };
+  const back = h('div', { class: 'row-menu-back', onclick: (e: Event) => { e.stopPropagation(); close(true); } });
+  const btns = items.map((it) => h('button', { type: 'button', role: 'menuitem', class: 'theme-item' + (it.danger ? ' danger' : ''), onclick: () => { close(true); it.onClick(); } }, it.label));
+  const menu = h('div', { class: 'theme-menu row-menu', role: 'menu' }, ...btns);
+  const onKey = (e: KeyboardEvent) => {
+    if (e.key === 'Escape' || e.key === 'Tab') { e.preventDefault(); e.stopPropagation(); close(true); return; }
+    const d = e.key === 'ArrowDown' ? 1 : e.key === 'ArrowUp' ? -1 : 0;
+    if (!d) return;
+    e.preventDefault(); e.stopPropagation();
+    const i = btns.indexOf(document.activeElement as HTMLButtonElement);
+    btns[(i + d + btns.length) % btns.length].focus();
+  };
+  document.body.append(back, menu);
+  const r = anchor.getBoundingClientRect(), m = menu.getBoundingClientRect();
+  menu.style.left = Math.round(Math.max(8, Math.min(window.innerWidth - m.width - 8, r.right - m.width))) + 'px';
+  menu.style.top = Math.round(r.bottom + 4 + m.height > window.innerHeight - 8 ? Math.max(8, r.top - m.height - 4) : r.bottom + 4) + 'px';
+  anchor.setAttribute('aria-expanded', 'true');
+  document.addEventListener('keydown', onKey, true);
+  btns[0]?.focus();
+}
+
+export function toast(msg: string, ms = 2600, action?: { label: string; onClick: () => void }) {
   const wrap = toastWrap();
   const t = h('div', { class: 'toast' }, msg);
+  if (action) t.append(h('button', { class: 'toast-action', onclick: () => { t.remove(); action.onClick(); } }, action.label));
   wrap.append(t);
   setTimeout(() => t.classList.add('out'), ms);
   setTimeout(() => t.remove(), ms + 400);

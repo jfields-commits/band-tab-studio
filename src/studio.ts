@@ -1,4 +1,5 @@
 import { exclusive } from './renderlock';
+import { audioReady } from './audiounlock';
 import { guideEvents } from './guide';
 // Studio tone engine.
 // Guitar and bass are rendered from the tab as clean "DI" takes (with human picking
@@ -96,8 +97,8 @@ export const PM_STYLES = {
   dark: { pre: { tauF: 0.02, fLow: 300, fHigh: 3500, tauA: 0.12, floor: 0.1, gain: 1, rise: 0.005 },
           post: { start: 5200, end: 550, tau: 0.03, gainEnd: 0.45, gainDelay: 0.025, gainTau: 0.08, lead: 0.01, boost: (globalThis as any).__pmBoost ?? 0.8, single: (globalThis as any).__pmSingle ?? 1.7 } },
 };
-/** open notes ease off like a real ringing chord (Songsterr's drop about 5 dB in the first 80 ms) */
-const OPEN = { end: 0.56, delay: 0.04, tau: 0.025, ...((globalThis as any).__open ?? {}) };
+/** Keep the soundfont fallback ringing after the pick. Recorded notes use their own decay. */
+const OPEN = { end: 0.82, delay: 0.075, tau: 0.10, ...((globalThis as any).__open ?? {}) };
 // the band always wants the darker chug
 export const pmStyleOf = (_tone?: ToneData) => PM_STYLES.dark;
 /** repeatable 0..1 random per note, so each pick differs a little but renders the same every time */
@@ -158,8 +159,8 @@ export const AMPS: Record<ToneData['amp'], AmpDef> = {
     // The `voice` EQ above was fitted to the GM synth; on the recorded DI it stacked into a 140 Hz-4.5 kHz band-pass
     // (-30 dB at Drop D's 73 Hz, -28 dB at 7 kHz). The sampled path skips it: the amp + cab already sound like an amp,
     // so the post EQ only keeps the low end tight (low D stays), adds chug depth near 100 Hz, trims mud and opens the top.
-    play: { inHp: 90, trimDb: 0, ts: { hp: 130, low: [300, -5], hump: [760, 9, 0.9], driveDb: 20, clip: 3, outDb: 4, lp: 7000 },
-      post: [['highpass', 70, 0, 0.7], ['peaking', 100, 2.5, 1.1], ['peaking', 420, -2, 1.1], ['peaking', 1100, 2.5, 1.2], ['highshelf', 4500, 3, 0.7], ['lowpass', 11000, 0, 0.7]], makeupDb: -0.7 } },
+    play: { inHp: 80, trimDb: 2, ts: { hp: 115, low: [300, -4], hump: [760, 9, 0.9], driveDb: 20, clip: 3, outDb: 6.5, lp: 7000 },
+      post: [['highpass', 70, 0, 0.7], ['peaking', 105, 2, 1.1], ['peaking', 420, -2, 1.1], ['peaking', 1100, 2.5, 1.2], ['highshelf', 4500, 3, 0.7], ['lowpass', 11000, 0, 0.7]], makeupDb: -0.5 } },
   tightRhythm: { label: 'Tight rhythm (EVH 5153)', kinds: ['guitar'], program: 27, model: '5153.nam', ir: 'mesa.wav', gain: 4, hp: 115, reverb: 0.04, double: true, note: 'Focused low end for fast palm-muted riffs',
     preVoice: [['peaking', 850, 3, 0.9]], voice: [['peaking', 300, -3, 0.9], ['peaking', 1700, 2, 1], ['lowpass', 6300, 0, 0.7]],
     play: { inHp: 100, trimDb: 0, ts: { hp: 140, low: [320, -5], hump: [850, 8, 0.9], driveDb: 20, clip: 3, outDb: 4, lp: 7000 }, post: [['highpass', 80, 0, 0.7], ['peaking', 110, 2, 1.1], ['peaking', 300, -3, 0.9], ['peaking', 1700, 2, 1], ['highshelf', 4500, 2, 0.7], ['lowpass', 10500, 0, 0.7]], makeupDb: 3.8 } },
@@ -263,7 +264,7 @@ export function preGainDb(tone: ToneData, def: AmpDef | null | undefined, src: P
   return (tone.gain ?? 0) + (def?.gain ?? 0) + (src === 'samples' ? def?.play?.trimDb ?? 0 : 0);
 }
 /** The audio cache key of the live renders. Bump it whenever a change alters how tracks render. */
-export const RENDER_CACHE_VERSION = 'v17';
+export const RENDER_CACHE_VERSION = 'v19';
 /**
  * Try the recorded samples first and fall back to the soundfont when they cannot be loaded or play nothing.
  * `onFallback` hears why (for the error log).
@@ -329,9 +330,8 @@ export class StudioEngine implements alphaTab.synth.IExternalMediaHandler {
   private levels = new Map<string, number>();
   private settings: MasterSettings = { ...DEFAULT_MASTER };
   metronome = false;
-  /** High-quality sound: 48 kHz synth renders and four-take (quad-tracked) distorted guitars. Uses more processing. */
-  hq = false;
-  private get sr() { return this.hq ? 48000 : 44100; }
+  /** sample rate of the track renders */
+  private readonly sr = 44100;
   countIn = false;
   countInBeats = 4;
   bpm = 120;
@@ -386,6 +386,8 @@ export class StudioEngine implements alphaTab.synth.IExternalMediaHandler {
     } else this.wantCoverage(Math.max(0, ms / 1000));
     this.output?.updatePosition(ms);
   }
+  /** true while the song is meant to be heard (used to tell an interruption from a normal stop) */
+  get sounding() { return this.playing; }
   /** set by the editor: stop the transport when audio could not start, so the cursor never runs in silence */
   onStartFailed: () => void = () => {};
   play() {
@@ -423,9 +425,8 @@ export class StudioEngine implements alphaTab.synth.IExternalMediaHandler {
   private startEpoch = 0;
   private async startNow(resume: boolean) {
     const epoch = this.startEpoch;
-    if (this.ctx.state !== 'running') await this.ctx.resume();
-    if ((this.ctx.state as string) !== 'running') {
-      this.onNotice('Your browser blocked sound. Tap Play again.');
+    if (this.ctx.state !== 'running' && !(await audioReady(this.ctx, this.ctx.resume()))) {
+      this.onNotice('Sound is blocked, maybe by another app. Pause that app, then press Play again.');
       this.onStartFailed();
       return;
     }
@@ -1044,9 +1045,9 @@ export class StudioEngine implements alphaTab.synth.IExternalMediaHandler {
       }
       // a single take sits in the middle; two takes go hard left and right
       const pan = ctx.createStereoPanner();
-      // two takes hard left and right, like a real double-tracked guitar; HQ adds two quieter inner takes (quad-tracking)
-      pan.pan.value = takes > 1 ? [-1, 1, -0.55, 0.55][c] : 0;
-      const g = ctx.createGain(); g.gain.value = takes > 2 ? (c < 2 ? 0.66 : 0.4) : takes === 2 ? 0.75 : 1;
+      // two takes hard left and right, like a real double-tracked guitar
+      pan.pan.value = takes > 1 ? [-1, 1][c] : 0;
+      const g = ctx.createGain(); g.gain.value = takes === 2 ? 0.75 : 1;
       node.connect(g); g.connect(pan); pan.connect(merge);
     }
     // drums are already a stereo mix: skip the per-channel amp path
@@ -1181,7 +1182,7 @@ export class StudioEngine implements alphaTab.synth.IExternalMediaHandler {
     // where the playhead is, when it is running (otherwise a seek that comes while this renders is the position to keep)
     const pos = this.clock ? this.clockPos() : this.playing ? this.pendingPos : undefined;
     const force = playSourceOverride();
-    const renderKey = (t: { kind: TrackKind; tone: ToneData; key: string }, amp = t.tone.amp, src: PlaySource = playSourceFor(t.kind, t.tone.amp, force)) => t.key + '|' + (t.kind === 'drums' ? `${t.tone.kit}|${t.tone.human}` : `${amp}|${this.isDouble(t)}|${t.tone.human}|${t.tone.pmStyle ?? 'tight'}`) + (this.hq ? '|hq' + this.takes(t) : '') + (src === 'samples' ? '|smp' : '');
+    const renderKey = (t: { kind: TrackKind; tone: ToneData; key: string }, amp = t.tone.amp, src: PlaySource = playSourceFor(t.kind, t.tone.amp, force)) => t.key + '|' + (t.kind === 'drums' ? `${t.tone.kit}|${t.tone.human}` : `${amp}|${this.isDouble(t)}|${t.tone.human}|${t.tone.pmStyle ?? 'tight'}`) + (src === 'samples' ? '|smp' : '');
     // what each track has: nothing, audio of an older version, the first seconds of this version, or all of it
     const stateOf = (id: string, rk: string): 'none' | 'stale' | 'head' | 'full' => {
       const p = this.pending.find((q) => q.t.id === id);
@@ -1448,14 +1449,14 @@ export class StudioEngine implements alphaTab.synth.IExternalMediaHandler {
       if (n > 1) {
         // every take lands each note a few ms differently, like separate real performances
         const onsets = noteOnTimes(api.score!, api.settings, api.score!.tracks[ti].playbackInfo.primaryChannel);
-        // take 1: a few ms of natural looseness; take 2: its own, later and looser; HQ takes 3-4: in between
-        const loose: [number, number, number][] = [[3, 0.003, 0.003], [7, 0.012, 0.008], [11, 0.007, 0.006], [13, 0.009, 0.007]];
+        // take 1: a few ms of natural looseness; take 2: its own, later and looser
+        const loose: [number, number, number][] = [[3, 0.003, 0.003], [7, 0.012, 0.008]];
         b = this.toWavBlob(takes.map((x, k) => humanizeTake(this.mono(x), sr, onsets, ti + loose[k][0], loose[k][1], loose[k][2])), sr); ch = n;
       } else { b = this.toWavBlob([this.mono(a)], sr); ch = 1; }
       mark(`${t.id} gm wav encoded`);
       return { blob: b, channels: ch, seconds: a.duration, validEnd: head ? head.out.validEnd : Infinity };
     };
-    // the recorded DI guitar through the workers of the HQ render: one take per guitar of a double, no GM synth in sight
+    // the recorded DI guitar through the take workers: one take per guitar of a double, no GM synth in sight
     const sampled = async (): Promise<Rendered> => {
       const ev = w.events;
       if (!ev.length) throw new Error('no notes read');
@@ -1638,8 +1639,8 @@ export class StudioEngine implements alphaTab.synth.IExternalMediaHandler {
   /** Darken and ease off each palm-muted note after the amp, like a real chug; open notes ring bright */
   private schedulePm(v: TrackVoice, when: number, at: number) {
     if (!v.pmLp || !v.pmGain) return;
-    // recorded DI: the sampler already plays palm mutes on its staccato layer; this darkens, lifts and gates them
-    if (v.dsrc === 'samples') { schedulePlayPm(v.pmLp.frequency, v.pmGain.gain, v.pmEv as PlayPmEvent[] | null, when, at, v.play ? PLAY_PM : PLAY_PM_CLEAN); return; }
+    // recorded DI: preserve the recorded mute and ease out before the next pick
+    if (v.dsrc === 'samples') { schedulePlayPm(v.pmLp.frequency, v.pmGain.gain, v.pmEv as PlayPmEvent[] | null, when, at, v.play?.ts ? PLAY_PM : PLAY_PM_CLEAN); return; }
     const f = v.pmLp.frequency, g = v.pmGain.gain;
     f.cancelScheduledValues(0); g.cancelScheduledValues(0);
     f.setValueAtTime(20000, when); g.setValueAtTime(1, when);
@@ -1758,11 +1759,9 @@ export class StudioEngine implements alphaTab.synth.IExternalMediaHandler {
     await this.buildPending();
   }
 
-  /** How many takes a track is recorded with: 1, 2 (double-tracked) or 4 (HQ quad-tracked distorted guitar) */
+  /** How many takes a track is recorded with: 1 or 2 (double-tracked) */
   takes(t: { kind: TrackKind; tone: ToneData }) {
-    if (!this.isDouble(t)) return 1;
-    const amp = dryAmp(t.tone.amp);
-    return this.hq && (amp === 'highgain' || amp === 'crunch') ? 4 : 2;
+    return this.isDouble(t) ? 2 : 1;
   }
   isDouble(t: { kind: TrackKind; tone: ToneData }) {
     if (t.kind !== 'guitar') return false;

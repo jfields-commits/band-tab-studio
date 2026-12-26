@@ -91,8 +91,8 @@ describe('which source plays', () => {
 });
 
 describe('audio cache key', () => {
-  it('is bumped to v17: Guitar-TECHS replaces the distorted DI', () => {
-    expect(RENDER_CACHE_VERSION).toBe('v17');
+  it('refreshes cached takes after replacing the flat D3 attack', () => {
+    expect(RENDER_CACHE_VERSION).toBe('v19');
     const src = readFileSync('src/studio.ts', 'utf8');
     expect(src).not.toContain("'v13|'");
     expect(src).toContain("RENDER_CACHE_VERSION + '|'");
@@ -210,6 +210,16 @@ describe('palm-mute gate and lift on the audio clock', () => {
     // the open note puts everything back: bright, full level, no gate
     expect(f.calls.some((c) => c[0] === 'set' && c[1] === 20000 && c[2] === 2)).toBe(true);
     expect(g.calls.some((c) => c[0] === 'target' && c[1] === 1 && c[2] === 2)).toBe(true);
+  });
+  it('keeps the body of an isolated chug without gating the next open note', () => {
+    const g = param();
+    schedulePlayPm(param().p, g.p, [
+      { t: 0, pm: true, dur: 0.5 }, { t: 0.5, pm: true, dur: 0.5 }, { t: 0.6, pm: false },
+    ], 0, 0);
+    const gates = g.calls.filter(c => c[1] === PLAY_PM.gateFloor);
+    expect(gates).toHaveLength(1);
+    expect(gates[0][2]).toBeGreaterThan(0.2);
+    expect(gates[0][2]).toBeLessThan(0.3);
   });
   it('keeps the gate open between muted picks including at playback start', () => {
     const g = param(), f = param();

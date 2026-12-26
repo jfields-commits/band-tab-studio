@@ -52,6 +52,6 @@ The functions live in `netlify/functions` (auth, songs, sync, versions) and use 
 
 Use the [GitHub issue forms](https://github.com/jfields-commits/band-tab-studio/issues/new/choose) to report a bug, request a feature, or start a brainstorm. See the [GitHub intake guide](docs/github-intake.md) for how to turn an issue into a Spec Kit task.
 
-## HQ audio render
+## Guitar and bass samples
 
-The song menu and each library row have a 🎧 HQ render option. It renders the tab offline in studio quality, uploads an MP3 so any bandmate can listen, and keeps the last 3 renders per song. Details are in `ARCHITECTURE.md`. Guitar and bass are real recorded DI samples (CC0, Karoryfer); credits: `public/hq/samples/CREDITS.txt`. To rebuild the sample sets: `node scripts/prepare-hq-samples.mjs --guitars <clone of karoryfer.black-and-green-guitars> --basses <clone of karoryfer.black-and-blue-basses>` (see the header of that script; never clone the big repos fully).
+Playback uses real recorded DI samples (CC0, Karoryfer); credits: `public/hq/samples/CREDITS.txt`. To rebuild the sample sets: `node scripts/prepare-hq-samples.mjs --guitars <clone of karoryfer.black-and-green-guitars> --basses <clone of karoryfer.black-and-blue-basses>` (see the header of that script; never clone the big repos fully).

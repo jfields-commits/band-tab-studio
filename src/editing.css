@@ -1,4 +1,3 @@
-.editor:not(.editing) .keypad, .editor.previewing .keypad { display: none; }
 .editor .bar-menu {
   position: absolute;
   pointer-events: auto;

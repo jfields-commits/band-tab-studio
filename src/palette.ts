@@ -19,7 +19,7 @@ export interface ToolHost {
   barAction(a: 'ro' | 'rc' | 'alt' | 'dbl' | 'ts' | 'tempo' | 'section'): void;
   beatText(): void;
   barNote(): void;
-  action(a: 'riff' | 'loop' | 'copy' | 'cut' | 'paste' | 'pasteBars' | 'duplicate' | 'insertBeat' | 'deleteNote' | 'deleteBeat' | 'insertBar' | 'appendBar' | 'deleteBar' | 'fillRests' | 'comment' | 'undo' | 'redo'): void;
+  action(a: 'riff' | 'loop' | 'copy' | 'cut' | 'paste' | 'pasteBars' | 'duplicate' | 'insertBeat' | 'deleteNote' | 'deleteBeat' | 'insertBar' | 'appendBar' | 'deleteBar' | 'fillRests' | 'undo' | 'redo'): void;
 }
 
 interface Tool {
@@ -115,7 +115,6 @@ export const TOOLS: Tool[] = [
   { id: 'dup', group: 'Edit', icon: '⧉+', name: 'Duplicate selection', key: 'Ctrl+D', drums: true, run: (x) => x.action('duplicate') },
   { id: 'riff', group: 'Edit', icon: '♬+', name: 'Save to riff bank', drums: true, run: (x) => x.action('riff') },
   { id: 'loop', group: 'Edit', icon: '↻', name: 'Loop selected bars', drums: true, run: (x) => x.action('loop') },
-  { id: 'cmt', group: 'Edit', icon: '💬', name: 'Comment on selection', drums: true, run: (x) => x.action('comment') },
   { id: 'ib', group: 'Edit', icon: '+♩', name: 'Insert beat', key: 'Ins', drums: true, run: (x) => x.action('insertBeat') },
   { id: 'dn', group: 'Edit', icon: 'NOTE⌫', name: 'Delete note', key: 'Del', drums: true, run: (x) => x.action('deleteNote') },
   { id: 'db', group: 'Edit', icon: 'BEAT⌫', name: 'Delete beat', key: 'Shift+Del', drums: true, run: (x) => x.action('deleteBeat') },
@@ -239,11 +238,10 @@ export class Palette {
     const left = vv?.offsetLeft ?? 0, top = vv?.offsetTop ?? 0;
     const right = left + (vv?.width ?? document.documentElement.clientWidth);
     const bottom = top + (vv?.height ?? window.innerHeight);
-    const keys = area.closest('.editor.keypad-on')?.querySelector('.keypad')?.getBoundingClientRect();
     const gap = 8;
     const minX = left + gap, maxX = right - gap;
     let minY = Math.max(top, rect.top) + gap;
-    let maxY = Math.min(bottom, rect.bottom, keys?.height ? keys.top : Infinity) - gap;
+    let maxY = Math.min(bottom, rect.bottom) - gap;
     if (maxY - minY < 100) { minY = top + gap; maxY = bottom - gap; }
     const style = this.el.style;
     style.maxWidth = Math.max(1, maxX - minX) + 'px';

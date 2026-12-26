@@ -1,0 +1,23 @@
+FreePats FSBS Electric Guitar Direct, bridge pickup (2022-09-11)
+https://freepats.zenvoid.org/ElectricGuitar/clean-electric-guitar.html
+https://github.com/freepats/electric-guitar-FSBS-direct
+Creative Commons CC0 1.0 Universal
+https://creativecommons.org/publicdomain/zero/1.0/
+
+Tabulous uses the first normal-velocity takes below. The mono recordings
+were shortened to at most five seconds, level matched, faded at the end
+and encoded to MP3 at 48 kHz. Filenames use the original MIDI key.
+
+36.mp3  samples/bridge/C2_s1_01.wav
+40.mp3  samples/bridge/E2_s1_01.wav
+45.mp3  samples/bridge/A2_s2_01.wav
+50.mp3  samples/bridge/D3_s3_01.wav
+55.mp3  samples/bridge/G3_s4_01.wav
+59.mp3  samples/bridge/B3_s5_01.wav
+64.mp3  samples/bridge/E4_s6_01.wav
+67.mp3  samples/bridge/G4_s6_01.wav
+71.mp3  samples/bridge/B4_s6_01.wav
+74.mp3  samples/bridge/D5_s6_01.wav
+77.mp3  samples/bridge/F5_s6_01.wav
+80.mp3  samples/bridge/G#5_s6_01.wav
+85.mp3  samples/bridge/C#6_s6_01.wav
