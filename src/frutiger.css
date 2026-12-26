@@ -2,7 +2,7 @@
 [data-theme=aero] {
   --bg: #6bcdfb; --panel: rgba(255,255,255,.74); --panel2: rgba(255,255,255,.8); --line: rgba(120,196,232,.75); --text: #06284a; --muted: #2b5674;
   --accent: #0a8fe0; --accent2: #1c7a12; --input-bg: rgba(255,255,255,.92); --score-bg: rgba(250,254,255,.9); --panel-alt: rgba(255,255,255,.7);
-  --pal-bg: rgba(238,250,255,.95); --on-accent: #fff; --radius: 14px; --hover: #fff; --sel: #14a3f033; --ok: #2fae1b; --danger: #c02418;
+  --pal-bg: rgba(238,250,255,.95); --on-accent: #fff; --radius: 14px; --hover: #fff; --sel: #14a3f033; --ok: #2fae1b; --danger: #c02418; --panel-solid: #eefaff;
   --fr-glass: linear-gradient(115deg, #ffffff00 0 12%, #ffffff66 12.2% 20%, #ffffff00 20.2% 27%, #ffffff40 27.2% 30%, #ffffff00 30.2%), linear-gradient(180deg, #ffffffd9 0, #e4f6ffb8 46px, #cdeeff99 47px, #eafaffb8 100%);
   --fr-edge: #ffffffe6; --fr-shadow: 0 0 0 1px #1a7fbf80, 0 14px 40px #033a7059, inset 0 0 0 1px #fff, inset 0 1px 14px #ffffffb3;
   --fr-btn: linear-gradient(180deg, #ffffff 0, #e8f7ff 48%, #c3eaff 51%, #e4f8ff 86%, #ffffff 100%); --fr-btn-line: #6dbce4; --fr-btn-text: #06284a;
@@ -16,7 +16,7 @@
 [data-theme=evil] {
   --bg: #1a0205; --panel: rgba(26,4,8,.84); --panel2: rgba(52,10,15,.8); --line: rgba(255,84,70,.34); --text: #ffeae5; --muted: #e0a39c;
   --accent: #ff3222; --accent2: #ff9a5c; --blue: #ff8f7a; --input-bg: rgba(8,1,3,.85); --score-bg: rgba(14,3,5,.91); --panel-alt: rgba(20,3,6,.85);
-  --pal-bg: rgba(22,3,7,.96); --on-accent: #fff; --radius: 14px; --hover: rgba(92,14,18,.9); --sel: #ff322240; --ok: #b4ff2a; --danger: #ff5a4a;
+  --pal-bg: rgba(22,3,7,.96); --on-accent: #fff; --radius: 14px; --hover: rgba(92,14,18,.9); --sel: #ff322240; --ok: #b4ff2a; --danger: #ff5a4a; --panel-solid: #170407;
   --fr-glass: linear-gradient(115deg, #ff6a5000 0 12%, #ff6a501f 12.2% 20%, #ff6a5000 20.2% 27%, #ff6a5014 27.2% 30%, #ff6a5000 30.2%), linear-gradient(180deg, #5a1016e0 0, #2c060bdb 46px, #120205e0 47px, #240509e0 100%);
   --fr-edge: #ff6a5a80; --fr-shadow: 0 0 0 1px #000, 0 0 38px #ff1e1059, 0 14px 40px #000c, inset 0 0 0 1px #ff7a6a40, inset 0 1px 14px #ff3b2a33;
   --fr-btn: linear-gradient(180deg, #7a3236 0, #3a0c11 48%, #0c0103 51%, #22050a 86%, #4e1016 100%); --fr-btn-line: #8e2a28; --fr-btn-text: #ffe4de;

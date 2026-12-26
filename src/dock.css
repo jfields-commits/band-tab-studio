@@ -16,18 +16,6 @@
   border-radius: 15px;
   box-shadow: 0 8px 30px #0004, 0 1px 4px #0002;
 }
-.song-dock .dock-toggle {
-  min-height: 38px;
-  padding: 6px 12px;
-  font-size: 14px;
-  font-weight: 600;
-  border-radius: 10px;
-}
-.song-dock .dock-toggle[aria-expanded=true] {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: var(--on-accent);
-}
 .song-dock .corner-menu { position: static; }
 .song-dock .corner-btn { width: 38px; height: 38px; box-shadow: none; }
 .song-dock .corner-panel, .song-dock .dock-panel {
@@ -49,6 +37,10 @@
   border-bottom: 1px solid var(--line);
 }
 .song-dock .dock-heading button { padding: 0; width: 30px; height: 30px; font-size: 18px; }
+.song-dock .dock-heading .dock-back { width: auto; min-width: 58px; padding: 0 8px; font-size: 14px; }
+.song-dock .dock-panel:focus { outline: none; }
+.song-dock .corner-panel { width: 220px; }
+.song-dock .corner-item { min-height: 38px; flex: none; }
 .song-dock .dock-panel .side {
   display: flex;
   flex-direction: column;
@@ -82,10 +74,37 @@
 }
 @media (max-width: 640px) {
   .song-dock { left: 8px; bottom: calc(8px + env(safe-area-inset-bottom, 0px)); padding: 4px; gap: 4px; }
-  /* Netlify's badge takes the right 193 px, which leaves 182 px on the narrowest current iPhones */
-  .song-dock .dock-toggle { padding: 6px 5px; font-size: 12.5px; }
   [data-theme=luna] .song-dock { left: 70px; bottom: 40px; }
   [data-theme=luna] .song-dock :is(.dock-panel, .corner-panel) { left: -60px; }
   body:has(.editor) #toasts { bottom: calc(76px + env(safe-area-inset-bottom, 0px)); }
 }
 @media print { .song-dock { display: none; } }
+
+/* In-song panels are solid: the tab must never show through their text. (aero and evil set --panel-solid in frutiger.css) */
+:root .palette { background-color: var(--panel-solid, var(--panel)); }
+:root[data-theme=console] { --panel-solid: #0e1336; }
+:root:is([data-theme=aero], [data-theme=evil], [data-theme=console]) :is(.corner-panel, .dock-panel, .drawer, .palette, .modal, .theme-menu, .row-menu) { background-color: var(--panel-solid); }
+
+/* Loop and speed chips beside Play */
+.play-chips { display: inline-flex; align-items: center; gap: 4px; }
+.play-chip { display: inline-flex; align-items: center; justify-content: center; gap: 4px; min-height: 34px; padding: 4px 9px; font-size: 13px; font-weight: 700; border-radius: 17px; border-color: var(--accent); font-variant-numeric: tabular-nums; }
+.play-chips[hidden], .play-chip[hidden] { display: none; }
+
+/* The tuning, above the first bar (in the page's top padding, clear of tempo and section names) */
+.tuning-line { position: absolute; top: 3px; font-size: 11px; line-height: 14px; color: var(--muted); white-space: nowrap; pointer-events: none; }
+
+@media (max-width: 640px) {
+  .transport .play-chip { min-height: 44px; min-width: 40px; padding: 4px 6px; border-radius: 22px; }
+  .loop-chip .chip-text { display: none; }
+
+  /* while playing, the header and instrument strip slide away; the transport stays, below the notch */
+  .editor > .top { transition: margin-top .25s ease, visibility .25s; }
+  .editor.chrome-away > .top { margin-top: calc(max(6px, env(safe-area-inset-top)) - var(--top-h, 0px)); visibility: hidden; }
+  .editor > .song-strip { max-height: 64px; transition: max-height .25s ease, padding .25s ease; }
+  .editor.chrome-away > .song-strip { max-height: 0; padding-top: 0; padding-bottom: 0; border-bottom-width: 0; overflow: hidden; }
+}
+/* editing adds undo and redo: on a narrow phone the time and the word "Editing" make room for them and the chips */
+@media (max-width: 430px) {
+  .editor.editing .transport :is(.pos, .edit-label) { display: none; }
+}
+@media (prefers-reduced-motion: reduce) { .editor > .top, .editor > .song-strip { transition: none !important; } }

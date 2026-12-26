@@ -1,5 +1,5 @@
 import './selection.css';
-import { buildDock } from './dock';
+import { autoHide, buildDock, buildPlayChips } from './dock';
 import { icon } from './icons';
 import { renderReaderTracks } from './trackstrip';
 import * as alphaTab from '@coderline/alphatab';
@@ -84,6 +84,8 @@ export class Editor {
   private onTrainer: () => void = () => {};
   private passes = new LoopPasses();
   private awake = new ScreenAwake();
+  private dock!: ReturnType<typeof buildDock>;
+  private chrome!: ReturnType<typeof autoHide>;
   private stripTracks!: HTMLElement;
   private stripSections!: HTMLElement;
   private strip!: HTMLElement;
@@ -172,6 +174,7 @@ export class Editor {
     if (this.store.snap().tracks.length) this.sendIndex();
     this.followBar?.remove();
     this.sync.stop();
+    this.chrome.destroy();
     try { this.api?.destroy(); } catch { /* ignore */ }
     this.root.remove();
   }
@@ -184,7 +187,7 @@ export class Editor {
           mainGlyphColor: c.main, secondaryGlyphColor: c.secondary, staffLineColor: c.staff, barSeparatorColor: c.bar,
           barNumberColor: c.secondary, scoreInfoColor: c.main,
         }; })() },
-      notation: { rhythmMode: alphaTab.TabRhythmMode.ShowWithBars, elements: { scoreTitle: false, scoreSubTitle: false, scoreArtist: false, scoreAlbum: false, scoreWords: false, scoreMusic: false, scoreWordsAndMusic: false, scoreCopyright: false, guitarTuning: true, trackNames: false } },
+      notation: { rhythmMode: alphaTab.TabRhythmMode.ShowWithBars, elements: { scoreTitle: false, scoreSubTitle: false, scoreArtist: false, scoreAlbum: false, scoreWords: false, scoreMusic: false, scoreWordsAndMusic: false, scoreCopyright: false, guitarTuning: false, trackNames: false } },
       player: {
         enablePlayer: true, enableCursor: true, enableUserInteraction: false,
         playerMode: alphaTab.PlayerMode.EnabledExternalMedia, scrollElement: this.scoreArea, scrollOffsetY: -60,
@@ -398,6 +401,12 @@ export class Editor {
           this.overlay.append(h('div', { class: 'sel', style: { left: bb.visualBounds.x - 3 + 'px', top: bar.y + 'px', width: Math.max(14, bb.visualBounds.w + 6) + 'px', height: bar.h + 'px' } }));
         }
       }
+    }
+
+    if (tr.kind !== 'drums') {
+      const first = this.atBeat(this.track, 0, 0);
+      const left = first && lookup.findBeat(first)?.barBounds.realBounds.x;
+      if (typeof left === 'number') this.overlay.append(h('div', { class: 'tuning-line', style: { left: left + 'px' } }, tuningName(tr.kind, tr.tuning)));
     }
 
     // bandmates' cursors, in their own color with their name
@@ -1218,6 +1227,7 @@ export class Editor {
   private updateTransport() {
     const playing = this.api?.playerState === alphaTab.synth.PlayerState.Playing;
     this.awake.set(playing);
+    this.chrome.setPlaying(playing);
     // a moment after stopping (the last notes ring out first) the phone's sound is free for other apps again
     clearTimeout(this.releaseTimer);
     if (!playing) this.releaseTimer = window.setTimeout(() => { if (!this.starting && !this.studio?.sounding && this.api?.playerState !== alphaTab.synth.PlayerState.Playing) releaseAudio(this.studio?.ctx); }, 3000);
@@ -1700,7 +1710,11 @@ export class Editor {
     const stop = h('button', { title: 'Stop', 'aria-label': 'Stop', onclick: () => this.api?.stop() }, icon('stop'));
     const speedVal = h('span', { class: 'val' }, '100%');
     const speed = h('input', { type: 'range', min: '25', max: '150', step: '5', value: '100', title: 'Playback speed' });
-    this.setSpeed = (v) => { this.speedNow = v; speed.value = String(v); speedVal.textContent = v + '%'; if (this.api) this.api.playbackSpeed = v / 100; };
+    const chips = buildPlayChips({
+      loopOff: () => this.setLoop(false),
+      speedReset: () => { if (this.trainer) stopTrainer(); else this.setSpeed(100); },
+    });
+    this.setSpeed = (v) => { this.speedNow = v; speed.value = String(v); speedVal.textContent = v + '%'; if (this.api) this.api.playbackSpeed = v / 100; chips.update(this.loopOn, v); };
     speed.addEventListener('input', () => this.setSpeed(+speed.value));
     const volumeValue = h('span', { class: 'val', 'aria-hidden': 'true' }, '100%');
     const volume = h('input', { type: 'range', min: '0', max: '100', value: '100', 'aria-label': 'Song volume', 'aria-valuetext': '100%' });
@@ -1721,6 +1735,7 @@ export class Editor {
       this.loopOn = on;
       this.loopSection = null;
       loop.classList.toggle('on', on);
+      chips.update(on, this.speedNow);
       this.applyLoop();
       if (!on && this.trainer) stopTrainer();
       this.renderStrip();
@@ -1760,12 +1775,13 @@ export class Editor {
     for (const ev of ['stack-item-added', 'stack-item-popped', 'stack-cleared'] as const) this.store.undo.on(ev, this.updateUndo);
     window.addEventListener('resize', this.fitTitle);
     this.titleInput.addEventListener('input', this.fitTitle);
-    const palBtn = h('button', { class: 'toggle edit-toggle', title: 'Edit mode. Use ⋮ on a bar or double-click or right-click a note for tools.', 'aria-pressed': 'false' }, '✎ Edit');
+    const palBtn = h('button', { class: 'toggle edit-toggle', title: 'Edit mode. Use ⋮ on a bar or double-click or right-click a note for tools.', 'aria-pressed': 'false', 'aria-label': 'Edit' }, icon('edit'), h('span', { class: 'edit-label' }, ' Edit'));
     palBtn.addEventListener('click', () => {
       this.editing = !this.editing;
       palBtn.classList.toggle('on', this.editing);
       palBtn.setAttribute('aria-pressed', String(this.editing));
-      palBtn.textContent = this.editing ? '✓ Editing' : '✎ Edit';
+      palBtn.querySelector('.edit-label')!.textContent = this.editing ? ' Editing' : ' Edit';
+      this.chrome.setEditing(this.editing);
       this.root.classList.toggle('editing', this.editing);
       this.fretBuf = '';
       this.palette.hide();
@@ -1781,7 +1797,17 @@ export class Editor {
     const tabs: [string, string][] = [['audio', 'Audio → tab'], ['keys', 'Shortcuts']];
     const tabBtns = h('div', { class: 'drawer-tabs' }, ...tabs.map(([id, label]) => h('button', { 'data-tab': id, onclick: () => this.openDrawer(id) }, label)));
 
-    return h('div', { class: 'editor' },
+    const dock = buildDock({
+      mixer: h('aside', { class: 'side' }, h('label', { class: 'song-volume' }, 'Volume', volume, volumeValue), this.trackList),
+      speed: h('label', { class: 'speed' }, 'Speed', speed, speedVal),
+      controls: [loop, this.soloCurrent, metronome, countIn, this.buildCornerMenu()],
+      extra: trainer,
+      onOpen: () => this.closeDrawer(),
+    });
+    this.dock = dock;
+    this.scoreArea.addEventListener('click', () => this.chrome.tap());
+
+    const root = h('div', { class: 'editor' },
       h('header', { class: 'top' },
         h('button', { class: 'ghost back-btn', onclick: () => this.onExit(), title: 'Back to songs' }, '←', h('span', { class: 'back-label' }, ' Songs')),
         this.titleInput,
@@ -1791,7 +1817,7 @@ export class Editor {
         tabBtns,
       ),
       h('div', { class: 'transport' },
-        this.playBtn, stop, this.posEl, (this.busyEl = h('span', { class: 'busy' })),
+        this.playBtn, stop, chips.el, this.posEl, (this.busyEl = h('span', { class: 'busy' })),
         palBtn, this.undoBtn, this.redoBtn,
         h('div', { class: 'spacer' }),
         h('label', { class: 'zoom-label' }, 'Zoom ', zoom),
@@ -1801,14 +1827,11 @@ export class Editor {
       h('div', { class: 'main' },
         this.scoreArea,
         this.drawer,
-        buildDock({
-          mixer: h('aside', { class: 'side' }, h('label', { class: 'song-volume' }, 'Volume', volume, volumeValue), this.trackList),
-          speed: h('label', { class: 'speed' }, 'Speed', speed, speedVal),
-          controls: [loop, this.soloCurrent, metronome, countIn, this.buildCornerMenu()],
-          extra: trainer,
-        }),
+        dock,
       ),
     );
+    this.chrome = autoHide(root);
+    return root;
   }
 
   private zoomSelect(now: number) {
@@ -1820,33 +1843,39 @@ export class Editor {
     return el;
   }
 
-  // ======================= corner menu (bottom right) =======================
+  // ======================= the gear (lower left) =======================
   private cornerPanel: HTMLDivElement | null = null;
   private buildCornerMenu(): HTMLElement {
-    const btn = h('button', { class: 'corner-btn', title: 'Sound, export and song options', 'aria-label': 'Song settings' }, icon('gear'));
+    const btn = h('button', { class: 'corner-btn', title: 'Settings', 'aria-label': 'Song settings', 'aria-expanded': 'false' }, icon('gear'));
     const wrap = h('div', { class: 'corner-menu' }, btn);
-    const close = () => { this.cornerPanel?.remove(); this.cornerPanel = null; btn.classList.remove('on'); document.removeEventListener('pointerdown', outside, true); };
+    const close = () => {
+      this.cornerPanel?.remove(); this.cornerPanel = null;
+      btn.classList.remove('on'); btn.setAttribute('aria-expanded', 'false');
+      document.removeEventListener('pointerdown', outside, true);
+      document.removeEventListener('keydown', escape, true);
+    };
     const outside = (e: Event) => { if (this.cornerPanel && !wrap.contains(e.target as Node)) close(); };
+    const escape = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); close(); btn.focus(); } };
     btn.addEventListener('click', () => {
       if (this.cornerPanel) { close(); return; }
+      // the tone drawer stays: the desktop theme's "Instrument settings" opens it and then this list
+      if (this.drawerTab !== 'tone') this.closeDrawer();
       const item = (label: string, onClick: () => void, hint = '') => h('button', { class: 'corner-item', title: hint, onclick: () => { close(); onClick(); } }, label);
-      const tracks = this.store.snap().tracks;
       const phone = window.matchMedia('(max-width: 640px)').matches;
       const p = h('div', { class: 'corner-panel' },
-        h('div', { class: 'corner-group' }, phone ? 'Sound and view' : 'Sound'),
+        item('Mixer', () => this.dock.open('Mixer'), 'Volumes, tracks and instrument settings'),
+        item('Practice', () => this.dock.open('Practice'), 'Speed, loop, metronome and count-in'),
         ...(phone ? [h('label', { class: 'corner-zoom' }, 'Zoom', this.zoomSelect((this.api?.settings.display as any)?.scale ?? 0.8))] : []),
-        h('div', { class: 'corner-group' }, 'Instruments'),
-        ...tracks.map((t, i) => item(`⚙ ${t.name}`, () => this.trackSettings(i), 'Tone, tuning and name')),
-        h('div', { class: 'corner-group' }, 'Song'),
-        item('🕘 Versions', () => this.openDrawer('versions'), 'Earlier saved versions of this song'),
-        ...(phone ? [item('🎙 Audio → tab', () => this.openDrawer('audio'), 'Turn a recording into tab')] : []),
-        item('🎸 Riff bank', () => this.openDrawer('riffs'), 'Riffs, grooves and progressions the band saved'),
-        item('⇩ Export…', () => this.exportDialog()),
+        item('Versions', () => this.openDrawer('versions'), 'Earlier saved versions of this song'),
+        item('Riff bank', () => this.openDrawer('riffs'), 'Riffs, grooves and progressions the band saved'),
+        ...(phone ? [item('Audio → tab', () => this.openDrawer('audio'), 'Turn a recording into tab')] : []),
+        item('Export…', () => this.exportDialog()),
       );
       this.cornerPanel = p;
       wrap.append(p);
-      btn.classList.add('on');
+      btn.classList.add('on'); btn.setAttribute('aria-expanded', 'true');
       document.addEventListener('pointerdown', outside, true);
+      document.addEventListener('keydown', escape, true);
     });
     return wrap;
   }
@@ -2005,6 +2034,10 @@ export class Editor {
       if (tab === 'riffs') this.renderRiffs();
     }
     this.root.querySelectorAll('.drawer-tabs button').forEach((b) => b.classList.toggle('on', (b as HTMLElement).dataset.tab === this.drawerTab));
+  }
+
+  private closeDrawer() {
+    if (this.drawerTab && !this.drawer.classList.contains('hidden')) this.openDrawer(this.drawerTab);
   }
 
   private drawerHead(title: string) {
