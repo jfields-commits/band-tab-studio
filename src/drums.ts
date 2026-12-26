@@ -1,3 +1,4 @@
+import { asset } from './base';
 import { exclusive } from './renderlock';
 // Drum engine: records each kit piece once at a few strengths (from the kit's sound file),
 // then plays the song's drum part from those hits with small human variations, mixed like a
@@ -60,7 +61,7 @@ const shotCache = new Map<string, Promise<Map<number, Shot[]>>>();
 // does not have to run the synth over 88 s of drum hits. If the files cannot be loaded, the kit is recorded the old way.
 const pieceKeyFor = (key: number) => PIECES.find((x) => x.key === key || x.also.includes(key))?.key ?? 38;
 interface ShotIndex { sampleRate: number; pieces: { key: number; layers: { vel: number; length: number; stored: number }[] }[] }
-const assetDir = (kit: KitDef) => `/kits/shots/${kit.file}-${kit.preset}`;
+const assetDir = (kit: KitDef) => asset(`/kits/shots/${kit.file}-${kit.preset}`);
 const shotIndexes = new Map<string, Promise<ShotIndex>>();
 const shotPieces = new Map<string, Promise<Shot[]>>();
 function loadShotIndex(kit: KitDef) {
@@ -133,7 +134,7 @@ export async function recordKit(api: alphaTab.AlphaTabApi, kit: KitDef): Promise
   imp.initFromString(shotsTex(), api.settings);
   const score = imp.readScore();
   score.tracks[0].playbackInfo.program = kit.preset;
-  const sf = new Uint8Array(await (await fetch(`/kits/${kit.file}.sf3`)).arrayBuffer());
+  const sf = new Uint8Array(await (await fetch(asset(`/kits/${kit.file}.sf3`))).arrayBuffer());
   const o = new alphaTab.synth.AudioExportOptions();
   o.sampleRate = SR; o.soundFonts = [sf]; o.metronomeVolume = 0; o.masterVolume = 1;
   // exportAudio builds its MIDI from api.score right away, so swap our hit list in for that call

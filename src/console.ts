@@ -3,6 +3,7 @@
 // off it, a short boot sequence and, with a keyboard or mouse, a bottom bar of hints that really work.
 // It only decorates what the app shows (nothing here changes how the app works) and removes everything
 // it added when another theme is picked.
+import { DEMO } from './base';
 import './console.css';
 import { currentTheme } from './themes';
 
@@ -77,7 +78,7 @@ function hintsFor(s: string): Hint[] {
     ['Enter', 'Open', () => { (document.querySelector<HTMLElement>('.song.cn-sel .song-info') ?? document.querySelector<HTMLElement>('.song .song-info'))?.click(); }],
     ['', 'New song', () => click('.lib-actions .primary')],
     ['', 'Import', () => clickText('.lib-actions button', 'Import')],
-    ['', 'Bug / idea', () => click('.feedback-btn')],
+    ...(DEMO ? [] : [['', 'Bug / idea', () => click('.feedback-btn')] as [string, string, () => void]]),
   ];
   if (s === 'editor') return [
     ['Space', 'Play', () => click('.transport .play')],

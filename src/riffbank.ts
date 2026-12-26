@@ -1,5 +1,6 @@
 // The band's riff bank: a shared side panel of riffs, grooves and chord progressions saved from any song.
 // Insert one at the cursor, paste it over bars, or drag it onto the tab.
+import { DEMO } from './base';
 import { h, toast, modal, confirmBox } from './ui';
 import type { BeatData, MasterBarData, TrackKind } from './model';
 import { clone } from './model';
@@ -111,7 +112,7 @@ export function renderRiffBank(el: HTMLElement, x: RiffHost, opts: { onSaveHint?
               { label: 'Save', primary: true, onClick: async () => { await fetch('/api/riffs', { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id: r.id, name: name.value.trim(), note: note.value.trim() }) }); await loadRiffs(true); draw(); } }]);
           } }, '✎'),
           h('button', { class: 'mini danger', 'aria-label': `Delete ${r.name}`, onclick: async () => {
-            if (!(await confirmBox('Delete riff?', `"${r.name}" will be removed from the riff bank for the band. Songs that already use it keep their bars.`))) return;
+            if (!(await confirmBox('Delete riff?', `"${r.name}" will be removed from the riff bank${DEMO ? '' : ' for the band'}. Songs that already use it keep their bars.`))) return;
             await fetch('/api/riffs?id=' + r.id, { method: 'DELETE' }); await loadRiffs(true); draw();
           } }, '🗑')));
       if (!fits) card.title = r.trackKind === 'drums' ? 'Drum groove: pick a drum track to use it' : 'For guitar or bass tracks';

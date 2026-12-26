@@ -6,6 +6,7 @@ import { SORTS, SortKey, loadPins, loadSort, matchSong, savePins, saveSort, sort
 import * as Y from 'yjs';
 import { SongStore, toB64 } from './store';
 applyTheme();
+import { DEMO } from './base';
 import { startUpdateCheck } from './update-check';
 startUpdateCheck();
 import { initDesktopTheme } from './desktop';
@@ -147,6 +148,7 @@ async function showLibrary() {
       logo(),
       h('div', { class: 'spacer' }),
       ...accountControls()),
+    DEMO && h('p', { class: 'demo-note' }, 'This is a demo of Tabulous. Play the songs, change them, write your own. Everything stays in this browser, so nobody else sees it.'),
     h('div', { class: 'lib-actions' },
       h('h2', null, 'Songs'),
       h('div', { class: 'spacer' }),
@@ -193,13 +195,32 @@ async function showLibrary() {
  * `.feedback-btn` and `.signout` even while the menu is closed, so those stay mounted, hidden.
  */
 function accountControls(): HTMLElement[] {
-  const feedback = h('button', { class: 'feedback-btn', onclick: () => openFeedback(songsCache) }, 'Bug / idea');
-  const signout = h('button', { class: 'signout', onclick: async () => { await fetch('/api/auth/logout', { method: 'POST' }); setToken(null); showLogin(); } }, 'Sign out');
+  const feedback = h('button', { class: 'feedback-btn', onclick: () => (DEMO ? toast('Bug reports are only in the band’s app. Just tell Joe!') : openFeedback(songsCache)) }, 'Bug / idea');
+  const signout = h('button', { class: 'signout', onclick: async () => { if (DEMO) { toast('There’s no sign-in in the demo.'); return; } await fetch('/api/auth/logout', { method: 'POST' }); setToken(null); showLogin(); } }, 'Sign out');
   const hooks = h('div', { class: 'account-hooks' }, h('span', { class: 'who' }, 'Signed in as ' + user), feedback, signout);
   hooks.hidden = true;
   const btn: HTMLElement = h('button', { type: 'button', class: 'account-btn', 'aria-label': 'Menu', title: 'Menu', 'aria-haspopup': 'menu', 'aria-expanded': 'false', onclick: () => openAccountMenu(btn, () => feedback.click(), () => signout.click()) },
     ([...user.trim()][0] ?? '?').toUpperCase());
   return [hooks, btn];
+}
+
+/** Demo only: the demo is public, and the Guitar-TECHS recordings (CC BY) ask for a visible credit */
+function openCredits() {
+  if (!DEMO) return;
+  const a = (href: string, t: string) => h('a', { href, target: '_blank', rel: 'noopener' }, t);
+  modal('Sound credits', h('div', { class: 'lib-panel' },
+    h('p', null, 'Guitar: ', a('https://doi.org/10.5281/zenodo.14963133', 'Guitar-TECHS'), ' by Hegel Emmanuel Pedroza Villalobos, Termeh Taheri, Wallace Abreu, Ryan Corey and Iran R. Roman, ',
+      a('https://creativecommons.org/licenses/by/4.0/', 'CC BY 4.0'), ', edited for this app. Also FreePats FSBS and Karoryfer Lecolds (CC0).'),
+    h('p', null, 'Bass, drums and other instruments: Karoryfer Lecolds (CC0) and GeneralUser GS by S. Christian Collins.'),
+    h('p', null, 'Tab drawing: alphaTab. Music font: Bravura (SIL OFL).')), [{ label: 'Close', onClick: () => true }]);
+}
+
+/** Demo only: back to the two demo songs */
+async function startOver() {
+  if (!DEMO) return;
+  if (!(await confirmBox('Start over?', 'Your songs in this browser will be erased and the two demo songs put back.', 'Start over'))) return;
+  await (await import('./demo/server')).resetDemo();
+  void showLibrary();
 }
 
 function openAccountMenu(anchor: HTMLElement, onFeedback: () => void, onSignOut: () => void) {
@@ -230,11 +251,12 @@ function openAccountMenu(anchor: HTMLElement, onFeedback: () => void, onSignOut:
     const theme = item('Theme', showThemes, 'menu-theme');
     theme.append(h('span', { class: 'menu-value' }, currentTheme().label), icon('next'));
     menu.replaceChildren(
-      h('div', { class: 'menu-user' }, 'Signed in as ', h('b', null, user)),
+      h('div', { class: 'menu-user' }, ...(DEMO ? ['Saved in this browser'] : ['Signed in as ', h('b', null, user)])),
       theme,
       item('App icon', () => { close(); openIconPicker(); }),
-      item('Bug / idea', () => { close(); onFeedback(); }),
-      item('Sign out', () => { close(); onSignOut(); }));
+      ...(DEMO ? [item('Sound credits', () => { close(); openCredits(); }), item('Start over', () => { close(); void startOver(); })] : [
+        item('Bug / idea', () => { close(); onFeedback(); }),
+        item('Sign out', () => { close(); onSignOut(); })]));
   };
   showMain();
   document.body.append(back, menu);
@@ -296,7 +318,7 @@ async function restoreSong(s: any) {
 
 /** Deleted songs: bring one back, or erase it for good */
 function openDeleted(trash: any[]) {
-  const body = h('div', { class: 'lib-panel' }, h('p', { class: 'hint' }, 'Deleted songs stay here until someone restores them or deletes them forever.'));
+  const body = h('div', { class: 'lib-panel' }, h('p', { class: 'hint' }, DEMO ? 'Deleted songs stay here until you restore them or delete them forever.' : 'Deleted songs stay here until someone restores them or deletes them forever.'));
   const close = modal('Recently deleted', body, [{ label: 'Close', onClick: () => true }]);
   for (const s of trash) {
     body.append(h('div', { class: 'trash-row' },
@@ -304,7 +326,7 @@ function openDeleted(trash: any[]) {
       h('div', { class: 'song-actions' },
         h('button', { class: 'primary', 'aria-label': `Restore ${s.title}`, onclick: async () => { if (await restoreSong(s)) close(); } }, 'Restore'),
         h('button', { class: 'danger', 'aria-label': `Delete ${s.title} forever`, onclick: async () => {
-          if (!(await confirmBox('Delete forever?', `"${s.title}" and all its versions will be erased for the whole band. This can't be undone.`, 'Delete forever'))) return;
+          if (!(await confirmBox('Delete forever?', `"${s.title}" and all its versions will be erased${DEMO ? '' : ' for the whole band'}. This can't be undone.`, 'Delete forever'))) return;
           try { await api('/api/songs?forever=1&id=' + s.id, { method: 'DELETE' }); } catch (e) { if ((e as Error).message !== 'auth') toast("Couldn't delete the song. Try again."); return; }
           close(); void showLibrary();
         } }, 'Delete forever'))));

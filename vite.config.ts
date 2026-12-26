@@ -1,6 +1,6 @@
 import { defineConfig, type Plugin } from 'vite';
 import { alphaTab } from '@coderline/alphatab-vite';
-import { readFileSync } from 'node:fs';
+import { readFileSync, rmSync } from 'node:fs';
 
 // Each build gets an id. The app checks /version.json now and then and offers a reload when a newer build is live.
 const BUILD_ID = new Date().toISOString().replace(/[-:.TZ]/g, '').slice(0, 14);
@@ -27,12 +27,25 @@ const ortWasm = (): Plugin => ({
   },
 });
 
-export default defineConfig({
-  plugins: [alphaTab(), versionFile(), ortWasm()],
-  define: { __BUILD_ID__: JSON.stringify(BUILD_ID) },
-  build: { target: 'es2022', chunkSizeWarningLimit: 4000 },
+// The friends-and-family demo (npm run build:demo -> dist-demo/): a separate copy for GitHub Pages with no server behind it.
+const demoPage = (): Plugin => ({
+  name: 'bts-demo-page',
+  transformIndexHtml: (html) => html
+    .replace(/\s*<!-- lets Netlify Forms[\s\S]*?<\/form>/, '')
+    .replace('<title>Tabulous</title>', '<title>Tabulous (demo)</title>')
+    .replace('content="Tabulous"', 'content="Tabulous demo"'),
+  generateBundle() { this.emitFile({ type: 'asset', fileName: '.nojekyll', source: '' }); },
+  // files only the left-out parts use
+  closeBundle() { for (const d of ['basic-pitch', 'guitab', 'tone-check']) rmSync(`dist-demo/${d}`, { recursive: true, force: true }); },
+});
+
+export default defineConfig(({ mode }) => ({
+  base: mode === 'demo' ? '/band-tab-studio/' : '/',
+  plugins: [alphaTab(), versionFile(), mode === 'demo' ? demoPage() : ortWasm()],
+  define: { __BUILD_ID__: JSON.stringify(BUILD_ID), 'import.meta.env.VITE_DEMO': JSON.stringify(mode === 'demo' ? '1' : '') },
+  build: { target: 'es2022', outDir: mode === 'demo' ? 'dist-demo' : 'dist', chunkSizeWarningLimit: 4000 },
   // 'onnxruntime-web-use-extern-wasm': ORT's JS without its wasm inlined or emitted again; the wasm + glue come from /ort/
   resolve: { conditions: ['onnxruntime-web-use-extern-wasm'] },
   worker: { format: 'es' },
   optimizeDeps: { exclude: ['@coderline/alphatab'] },
-});
+}));

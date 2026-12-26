@@ -1,4 +1,6 @@
 // Tells people when a newer version of the app has gone live while they have it open.
+import { asset } from './base';
+
 declare const __BUILD_ID__: string;
 
 const EVERY_MS = 2 * 60 * 1000;
@@ -6,7 +8,7 @@ let shown = false;
 
 async function latestBuild(): Promise<string | null> {
   try {
-    const r = await fetch('/version.json?t=' + Date.now(), { cache: 'no-store' });
+    const r = await fetch(asset('/version.json') + '?t=' + Date.now(), { cache: 'no-store' });
     if (!r.ok) return null;
     return (await r.json()).build ?? null;
   } catch { return null; }

@@ -1,6 +1,7 @@
 // Home Screen icon picker. A web app can't change its icon once it's installed: the phone copies the page's
 // apple-touch-icon when the app is added. So the choice is made in the browser first, then the app is added.
 // The small script in index.html applies the saved choice while the page loads (keep its default in step with DEFAULT_ICON).
+import { asset, BASE } from './base';
 import { h, modal, toast } from './ui';
 
 export const ICONS = [
@@ -9,7 +10,7 @@ export const ICONS = [
 ];
 export const DEFAULT_ICON = 'console';
 const KEY = 'bts-icon', PICKED = 'bts-icon-picked';
-export const iconUrl = (id: string) => `/icons/${id}.png`;
+export const iconUrl = (id: string) => asset(`/icons/${id}.png`);
 
 export function currentIcon(): string {
   try { const id = localStorage.getItem(KEY); if (ICONS.some((i) => i.id === id)) return id!; } catch { /* ignore */ }
@@ -25,7 +26,7 @@ export function setIcon(id: string) {
 export const installed = () => (navigator as any).standalone === true || Boolean(window.matchMedia?.('(display-mode: standalone)').matches);
 
 export function openIconPicker() {
-  const link = location.origin + '/#icon';
+  const link = location.origin + BASE + '#icon';
   if (installed()) {
     modal('Change the app icon', h('div', { class: 'icon-pick' },
       h('p', null, 'Your phone only takes a new icon when the app is added. To change it:'),
@@ -37,7 +38,7 @@ export function openIconPicker() {
     return;
   }
   // add it from the main page's address, so the app doesn't open on the picker or a song
-  history.replaceState(null, '', '/');
+  history.replaceState(null, '', BASE);
   const now = currentIcon();
   const grid = h('div', { class: 'ic-grid', role: 'group', 'aria-label': 'Icons' }, ...ICONS.map((i) => h('button', {
     type: 'button', class: 'ic-opt', 'aria-pressed': String(i.id === now),

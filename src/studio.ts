@@ -1,3 +1,4 @@
+import { asset } from './base';
 import { exclusive } from './renderlock';
 import { audioReady } from './audiounlock';
 import { guideEvents } from './guide';
@@ -342,7 +343,7 @@ export class StudioEngine implements alphaTab.synth.IExternalMediaHandler {
     this.ctx = new AudioContext({ sampleRate: 48000, latencyHint: 'interactive' });
     warmCache();
     warmWorkers();
-    this.engine = NamEngine.attach(this.ctx, { assetBaseUrl: '/nam/' });
+    this.engine = NamEngine.attach(this.ctx, { assetBaseUrl: asset('/nam/') });
     this.master = this.ctx.createGain();
     this.low = this.ctx.createBiquadFilter(); this.low.type = 'lowshelf'; this.low.frequency.value = 120;
     this.midEq = this.ctx.createBiquadFilter(); this.midEq.type = 'peaking'; this.midEq.frequency.value = 900; this.midEq.Q.value = 0.7;
@@ -357,7 +358,7 @@ export class StudioEngine implements alphaTab.synth.IExternalMediaHandler {
     this.outputGain = this.ctx.createGain();
     this.limiter.connect(this.outputGain);
     this.outputGain.connect(this.ctx.destination);
-    void fetchIr(this.ctx, '/amps/plate.wav').then((b) => this.room.load(b, { mix: 1 })).catch(() => {});
+    void fetchIr(this.ctx, asset('/amps/plate.wav')).then((b) => this.room.load(b, { mix: 1 })).catch(() => {});
     this.applyMaster();
   }
 
@@ -801,7 +802,7 @@ export class StudioEngine implements alphaTab.synth.IExternalMediaHandler {
   // ---------- rendering ----------
   private soundFile(f: string) {
     let p = this.soundFileCache.get(f);
-    if (!p) { p = fetch(`/sounds/${f}.sf3`).then(async (r) => { if (!r.ok) throw new Error(`${f}: HTTP ${r.status}`); return new Uint8Array(await r.arrayBuffer()); }); p.catch(() => this.soundFileCache.delete(f)); this.soundFileCache.set(f, p); }
+    if (!p) { p = fetch(asset(`/sounds/${f}.sf3`)).then(async (r) => { if (!r.ok) throw new Error(`${f}: HTTP ${r.status}`); return new Uint8Array(await r.arrayBuffer()); }); p.catch(() => this.soundFileCache.delete(f)); this.soundFileCache.set(f, p); }
     return p;
   }
   private soundFileCache = new Map<string, Promise<Uint8Array>>();
@@ -1028,7 +1029,7 @@ export class StudioEngine implements alphaTab.synth.IExternalMediaHandler {
         const engine = await this.engine;
         mark(`voice ${id} nam engine ready`);
         const amp = await engine.createNode();
-        if (!this.ampCache.has(def.model)) this.ampCache.set(def.model, fetchModel(`/amps/${def.model}`));
+        if (!this.ampCache.has(def.model)) this.ampCache.set(def.model, fetchModel(asset(`/amps/${def.model}`)));
         const modelData = await this.ampCache.get(def.model)!;
         mark(`voice ${id} nam model fetched`);
         await amp.loadModel(modelData);
@@ -1037,7 +1038,7 @@ export class StudioEngine implements alphaTab.synth.IExternalMediaHandler {
       }
       if (def?.ir) {
         const ir = new IrNode(ctx);
-        if (!this.irCache.has(def.ir)) this.irCache.set(def.ir, fetchIr(ctx, `/amps/${def.ir}`));
+        if (!this.irCache.has(def.ir)) this.irCache.set(def.ir, fetchIr(ctx, asset(`/amps/${def.ir}`)));
         const irBuf = await this.irCache.get(def.ir)!;
         mark(`voice ${id} ir fetched`);
         ir.load(irBuf, { mix: kind === 'bass' && !def.model ? 0.6 : 1 });
@@ -1229,12 +1230,12 @@ export class StudioEngine implements alphaTab.synth.IExternalMediaHandler {
         if (t.kind === 'drums') continue;
         const { model, ir } = AMPS[t.tone.amp] ?? AMPS.clean;
         if (model && !this.ampCache.has(model)) {
-          const load = fetchModel(`/amps/${model}`);
+          const load = fetchModel(asset(`/amps/${model}`));
           this.ampCache.set(model, load);
           void load.catch(() => this.ampCache.delete(model));
         }
         if (ir && !this.irCache.has(ir)) {
-          const load = fetchIr(this.ctx, `/amps/${ir}`);
+          const load = fetchIr(this.ctx, asset(`/amps/${ir}`));
           this.irCache.set(ir, load);
           void load.catch(() => this.irCache.delete(ir));
         }

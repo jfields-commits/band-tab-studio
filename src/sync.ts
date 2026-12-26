@@ -1,6 +1,7 @@
 import * as Y from 'yjs';
 import { SongStore, toB64, fromB64 } from './store';
 import { pendingStore } from './pending';
+import { DEMO } from './base';
 
 const getToken = () => { try { return localStorage.getItem('bts-token'); } catch { return null; } };
 
@@ -114,6 +115,7 @@ export class SyncProvider {
   private leave = () => {
     if (this.left) return;
     this.left = true;
+    if (DEMO) return; // nobody to say goodbye to
     const body = JSON.stringify({ song: this.song, leave: this.client, seq: this.seq, token: getToken() ?? undefined });
     try {
       // a beacon survives the page closing but can't carry the sign-in header, so the token rides in the body

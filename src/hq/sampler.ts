@@ -21,6 +21,7 @@
 //   - one note per string: a new note on a string chokes the previous one (let-ring notes ring until the next one on their string)
 //   - release noise (the real string noise recorded for each key) when a long note is lifted off
 // Pick and string noise only come from the recordings; nothing is synthesised.
+import { ROOT } from '../base';
 import { scheduleTake, techniqueCurve, rng, DI_RMS_REF, type NoteEvent, type TakeOpts, type Scheduled } from './schedule';
 
 export type SampleSetId = 'guitar-dist' | 'guitar-clean' | 'bass';
@@ -57,8 +58,8 @@ export function setFor(kind: 'guitar' | 'bass', amp: string): SampleSetId {
   if (kind === 'bass') return 'bass';
   return amp === 'clean' || amp === 'jcclean' ? 'guitar-clean' : 'guitar-dist';
 }
-export const manifestUrl = (set: SampleSetId, base = '') => `${base}/hq/samples/${set}/manifest.json`;
-export const sampleUrl = (set: SampleSetId, file: string, base = '') => `${base}/hq/samples/${set}/${file}`;
+export const manifestUrl = (set: SampleSetId, base = ROOT) => `${base}/hq/samples/${set}/manifest.json`;
+export const sampleUrl = (set: SampleSetId, file: string, base = ROOT) => `${base}/hq/samples/${set}/${file}`;
 
 /**
  * Level of the mf layer in the DI (RMS), set so that a loud riff lands on DI_RMS_REF (tests/hq-sampler-real.test.ts checks it
@@ -230,7 +231,7 @@ export interface SampleIO {
 const manifests = new Map<string, Promise<Manifest>>();
 const decoded = new Map<string, Promise<Float32Array>>();
 
-export const loadManifest = (set: SampleSetId, io: SampleIO, base = ''): Promise<Manifest> => {
+export const loadManifest = (set: SampleSetId, io: SampleIO, base = ROOT): Promise<Manifest> => {
   const url = manifestUrl(set, base);
   let p = manifests.get(url);
   if (!p) { p = io.json(url) as Promise<Manifest>; p.catch(() => manifests.delete(url)); manifests.set(url, p); }
@@ -291,7 +292,7 @@ function decodeOnce(url: string, io: SampleIO) {
 }
 
 /** Load the manifest and just the files these events need (decoded files are kept for the next render). */
-export async function loadBank(set: SampleSetId, events: NoteEvent[], io: SampleIO, base = '', onFile?: (done: number, total: number) => void): Promise<SampleBank> {
+export async function loadBank(set: SampleSetId, events: NoteEvent[], io: SampleIO, base = ROOT, onFile?: (done: number, total: number) => void): Promise<SampleBank> {
   return decodeBank(set, events, io, base, await loadManifest(set, io, base), onFile);
 }
 
@@ -307,7 +308,7 @@ export async function loadInstrument(set: SampleSetId, events: NoteEvent[], io: 
       }
       const manifest = await pending;
       if (manifest.set !== set || !manifest.samples.length) throw new Error('Invalid DI bank');
-      const bank = await decodeBank(set, events, io, '', manifest);
+      const bank = await decodeBank(set, events, io, ROOT, manifest);
       const body = new Set(events.filter(e => !e.dead).map(e => bodyNote(e.pitch).file));
       await Promise.all([...body].map(async file => {
         try { bank.data.set(file, await decodeOnce(sampleUrl(set, file), io)); }
