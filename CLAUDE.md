@@ -39,8 +39,8 @@ Code: https://github.com/jfields-commits/band-tab-studio (branch `main`).
 - Themes: Night, Frutiger Aero, Evil and Metro, Cottagecore, Mac, Desktop 2001, Console dashboard. The Y2K pack, Arcade rock, Basement show, Desktop 98,
   Platinum, Amp rig and Score Reader were removed at Joe's request; don't bring them back. Theme code only adds UI while its theme is on and must fully clean up.
   No emoji for the logo or player buttons; each theme has its own.
-  Frutiger Metro (`src/metro.ts`) is late-2000s vector art (swirls, rainbow arrows, rings, halftone, black music silhouettes), loud colours, no white
-  background (Joe's direction). It is not Windows 8 flat tiles.
+  Frutiger Metro (`src/metro.ts`) is late-2000s vector art (vines, ring clusters, halftone, skyline, music silhouettes), in ONE colour
+  family: orange + black with a little coral and cream (Joe found the rainbow version too colourful); no white background. Palette: `PALETTE` in metro.ts. It is not Windows 8 flat tiles.
 - Removed at Joe's request (unused), don't bring back: branches, comments & changes, the high-quality sound switch, HQ renders, the fret keypad,
   upload mix, tempo and notes dialog, tell the band. Tempo is set with the bar tool. Saved data of old songs was left alone.
 - Chords & key was removed at Joe's request (unused). Don't bring it back.
