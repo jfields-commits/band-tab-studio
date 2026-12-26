@@ -21,6 +21,7 @@ import { initMacTheme } from './mac';
 initMacTheme();
 import { h, toast, promptText, confirmBox, modal, popupMenu } from './ui';
 import './practice.css';
+import { initIconPicker, installed, openIconPicker } from './appicon';
 import { icon, logo } from './icons';
 import type { Editor } from './editor';
 
@@ -85,8 +86,9 @@ function showLogin() {
     h('p', { class: 'muted' }, 'Write and play your band’s songs together.'),
     name, pass, err,
     h('button', { class: 'primary big', onclick: go }, 'Enter'),
+    !installed() && h('button', { type: 'button', class: 'ghost', onclick: openIconPicker }, 'Choose an app icon'),
   )));
-  setTimeout(() => (name.value ? pass : name).focus(), 30);
+  if (!document.querySelector('.modal-back')) setTimeout(() => (name.value ? pass : name).focus(), 30);
 }
 
 function route() {
@@ -94,7 +96,7 @@ function route() {
   const m = /^#\/song\/([a-z0-9]+)/.exec(location.hash);
   if (m) void openSong(m[1]); else void showLibrary();
 }
-window.addEventListener('hashchange', () => { if (user) route(); });
+window.addEventListener('hashchange', () => { if (user && location.hash !== '#icon') route(); });
 
 let libQuery = '';
 
@@ -230,6 +232,7 @@ function openAccountMenu(anchor: HTMLElement, onFeedback: () => void, onSignOut:
     menu.replaceChildren(
       h('div', { class: 'menu-user' }, 'Signed in as ', h('b', null, user)),
       theme,
+      item('App icon', () => { close(); openIconPicker(); }),
       item('Bug / idea', () => { close(); onFeedback(); }),
       item('Sign out', () => { close(); onSignOut(); }));
   };
@@ -398,4 +401,5 @@ function timeAgo(ts: number) {
   return new Date(ts).toLocaleDateString();
 }
 
+initIconPicker();
 void boot();
