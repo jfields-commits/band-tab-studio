@@ -161,13 +161,13 @@ function decorate() {
   if (s !== screen) { screen = s; renderHints(s); }
 }
 
-/** The ✕ hint says Play or Pause, following the play button (▶ / ❚❚) */
+/** The ✕ hint says Play or Pause, following the play button */
 function watchPlay(btn: HTMLElement | null) {
   if (btn === watchedPlay) return;
   playObserver?.disconnect(); playObserver = null;
   watchedPlay = btn;
   const sync = () => {
-    const playing = !!watchedPlay?.isConnected && !!watchedPlay.textContent?.includes('❚❚');
+    const playing = !!watchedPlay?.isConnected && watchedPlay.classList.contains('playing');
     document.body.classList.toggle('cn-playing', playing);
     const first = document.querySelector('.cn-hints .cn-hint .cn-hint-label');
     if (screen === 'editor' && first) first.textContent = playing ? 'Pause' : 'Play';
