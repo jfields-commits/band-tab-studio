@@ -9,11 +9,20 @@ let observer: MutationObserver | null = null;
 let clockTimer = 0;
 let pickyTimer = 0;
 const root = () => document.getElementById('app')!;
+const narrow = () => matchMedia('(max-width: 640px)').matches;
+const touch = () => matchMedia('(pointer: coarse)').matches;
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', text = ''): HTMLElementTagNameMap[K] => {
   const e = document.createElement(tag);
   if (cls) e.className = cls;
   if (text) e.textContent = text;
+  return e;
+};
+
+// an icon slot; the guitar stands for the app's own mark
+const iconEl = (cls: string, icon: string) => {
+  const e = el('span', cls, icon === '🎸' ? '' : icon);
+  if (icon === '🎸') e.append(el('span', 'logo-mark'));
   return e;
 };
 
@@ -43,7 +52,7 @@ function xpDialog(title: string, icon: string, message: string, buttons: [string
   const win = el('div', 'xp-window xp-dialog');
   const bar = titleBar(title, icon, { onClose: () => back.remove(), min: false, max: false });
   const body = el('div', 'xp-dialog-body');
-  body.append(el('div', 'xp-dialog-icon', icon), el('div', 'xp-dialog-msg', message));
+  body.append(iconEl('xp-dialog-icon', icon), el('div', 'xp-dialog-msg', message));
   const row = el('div', 'xp-dialog-buttons');
   for (const [label, fn] of buttons) {
     const b = el('button', '', label);
@@ -58,7 +67,7 @@ function xpDialog(title: string, icon: string, message: string, buttons: [string
 
 function titleBar(title: string, icon: string, o: { onClose?: () => void; onMin?: () => void; onMax?: () => void; min?: boolean; max?: boolean }) {
   const bar = el('div', 'xp-titlebar');
-  const ic = el('span', 'xp-ticon', icon);
+  const ic = iconEl('xp-ticon', icon);
   const t = el('span', 'xp-ttext', title);
   const btns = el('div', 'xp-tbtns');
   if (o.min !== false) { const b = el('button', 'xp-tb xp-min', ''); b.title = 'Minimize'; b.addEventListener('click', (e) => { e.stopPropagation(); o.onMin?.(); }); btns.append(b); }
@@ -137,6 +146,7 @@ function menuBar() {
       const r = m.getBoundingClientRect();
       dd.style.left = r.left + 'px'; dd.style.top = r.bottom + 'px';
       document.body.append(dd);
+      dd.style.left = Math.max(0, Math.min(r.left, innerWidth - dd.offsetWidth - 4)) + 'px';
       open = dd;
     });
     bar.append(m);
@@ -159,7 +169,7 @@ let startMenu: HTMLElement | null = null;
 function buildTaskbar() {
   taskbar = el('div', 'xp-taskbar');
   const start = el('button', 'xp-start');
-  start.append(el('span', 'xp-start-flag', '🎸'), el('span', 'xp-start-text', 'start'));
+  start.append(iconEl('xp-start-flag', '🎸'), el('span', 'xp-start-text', 'start'));
   start.addEventListener('click', (e) => { e.stopPropagation(); toggleStart(); });
   const quick = el('div', 'xp-quick');
   for (const [ic, tip, fn] of [['📁', 'My Songs', () => onLibrary(() => {})], ['💬', 'Bug / idea', () => onLibrary(() => (document.querySelector('.feedback-btn') as HTMLElement | null)?.click())]] as [string, string, () => void][]) {
@@ -172,7 +182,10 @@ function buildTaskbar() {
   const shield = el('span', 'xp-tray-ic', '🛡️'); shield.title = 'Your riffs might be at risk';
   shield.addEventListener('click', () => xpDialog('Security Center', '🛡️', 'Your riffs may be at risk!\n\nRiff protection: ON\nPalm-mute firewall: ON\nAutomatic updates: Claude checks every evening'));
   const clock = el('span', 'xp-clock');
-  const tick = () => { clock.textContent = new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }); };
+  const tick = () => {
+    const now = new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+    clock.textContent = narrow() ? now.replace(/\s?[AP]\.?M\.?$/i, '') : now; // no room for AM/PM on phones
+  };
   tick(); clockTimer = window.setInterval(tick, 15000);
   clock.title = new Date().toLocaleDateString([], { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' });
   tray.append(vol, shield, clock);
@@ -185,9 +198,10 @@ function renderTasks() {
   if (!tasks) return;
   tasks.innerHTML = '';
   for (const w of document.querySelectorAll<HTMLElement>('.library.xp-window, .editor.xp-window')) {
-    const name = w.querySelector('.xp-ttext')?.textContent ?? 'Tabulous';
+    let name = w.querySelector('.xp-ttext')?.textContent ?? 'Tabulous';
+    if (narrow()) name = name.replace(/ - Tabulous$/, '');
     const b = el('button', 'xp-task' + (w.classList.contains('xp-minimized') ? '' : ' on'));
-    b.append(el('span', '', w.classList.contains('editor') ? '🎸 ' : '📁 '), el('span', 'xp-task-name', name));
+    b.append(iconEl('', w.classList.contains('editor') ? '🎸' : '📁'), el('span', 'xp-task-name', name));
     b.addEventListener('click', () => (w.classList.contains('xp-minimized') ? restore(w) : minimize(w)));
     tasks.append(b);
   }
@@ -203,7 +217,7 @@ function toggleStart() {
   const who = document.querySelector('.who')?.textContent?.replace('Signed in as ', '').trim() || 'Band member';
   const m = el('div', 'xp-startmenu');
   const head = el('div', 'xp-sm-head');
-  head.append(el('span', 'xp-sm-avatar', '🎸'), el('b', '', who));
+  head.append(iconEl('xp-sm-avatar', '🎸'), el('b', '', who));
   const left = el('div', 'xp-sm-left'), right = el('div', 'xp-sm-right');
   const item = (parent: HTMLElement, icon: string, label: string, sub: string, fn: () => void) => {
     const b = el('button', 'xp-sm-item');
@@ -249,9 +263,9 @@ function buildIcons() {
   icons = el('div', 'xp-icons');
   const icon = (ic: string, label: string, fn: () => void) => {
     const b = el('button', 'xp-icon');
-    b.append(el('span', 'xp-icon-img', ic), el('span', 'xp-icon-label', label));
-    b.addEventListener('click', () => { icons!.querySelectorAll('.xp-icon').forEach((x) => x.classList.remove('sel')); b.classList.add('sel'); });
-    b.addEventListener('dblclick', fn);
+    b.append(iconEl('xp-icon-img', ic), el('span', 'xp-icon-label', label));
+    b.addEventListener('click', () => { icons!.querySelectorAll('.xp-icon').forEach((x) => x.classList.remove('sel')); b.classList.add('sel'); if (touch()) fn(); });
+    b.addEventListener('dblclick', () => { if (!touch()) fn(); });
     icons!.append(b);
   };
   icon('📁', 'My Songs', () => onLibrary(() => {}));
@@ -284,7 +298,7 @@ const PICK_SVG = `<svg viewBox="0 0 64 72" width="56" height="63" aria-hidden="t
 <circle class="pk-eye" cx="24" cy="26" r="3.2" fill="#222"/><circle class="pk-eye" cx="44" cy="26" r="3.2" fill="#222"/>
 <path d="M20 12 Q24 8 29 12" stroke="#9c3d0b" stroke-width="2" fill="none"/><path d="M35 12 Q40 8 44 12" stroke="#9c3d0b" stroke-width="2" fill="none"/>
 <path d="M22 40 Q32 50 42 40" stroke="#5a1f00" stroke-width="2.5" fill="none" stroke-linecap="round"/><path d="M14 8 Q22 4 28 6" stroke="#fff" stroke-opacity=".6" stroke-width="3" fill="none" stroke-linecap="round"/></svg>`;
-function picky(text: string) {
+function picky(text: string, open = true) {
   if (!pickyEl) {
     pickyEl = el('div', 'xp-picky');
     const bubble = el('div', 'xp-balloon');
@@ -303,7 +317,7 @@ function picky(text: string) {
     pickyEl.append(bubble, body);
     document.body.append(pickyEl);
   }
-  pickyEl.classList.remove('quiet');
+  pickyEl.classList.toggle('quiet', !open);
   const m = pickyEl.querySelector('.xp-balloon-msg');
   if (m) m.textContent = text;
   pickyEl.classList.remove('hop'); void pickyEl.offsetWidth; pickyEl.classList.add('hop');
@@ -316,7 +330,7 @@ function picky(text: string) {
 function boot(done?: () => void) {
   const b = el('div', 'xp-boot');
   const logo = el('div', 'xp-boot-logo');
-  logo.append(el('span', 'xp-boot-mark', '🎸'), el('span', 'xp-boot-name', 'Tabulous'), el('span', 'xp-boot-ed', 'Millennium Riff Edition'));
+  logo.append(iconEl('xp-boot-mark', '🎸'), el('span', 'xp-boot-name', 'Tabulous'), el('span', 'xp-boot-ed', 'Millennium Riff Edition'));
   const bar = el('div', 'xp-boot-bar'); bar.append(el('div', 'xp-boot-blocks'));
   b.append(logo, bar, el('div', 'xp-boot-copy', 'Copyright © 2001 The Band. No rights reserved.'));
   document.body.append(b);
@@ -332,7 +346,7 @@ function mount(withBoot: boolean) {
   decorate();
   observer = new MutationObserver(() => decorate());
   observer.observe(root(), { childList: true, subtree: false });
-  const greet = () => { if (sessionStorage.getItem('bts-picky') !== 'off') pickyTimer = window.setTimeout(() => picky('Hi! I\'m Picky. It looks like you\'re making a riff. Click me any time for tips.'), 900); };
+  const greet = () => { if (sessionStorage.getItem('bts-picky') !== 'off') pickyTimer = window.setTimeout(() => picky('Hi! I\'m Picky. It looks like you\'re making a riff. Click me any time for tips.', !narrow()), 900); }; // phones: the balloon waits for a tap
   if (withBoot) boot(greet); else greet();
 }
 function unmount() {
