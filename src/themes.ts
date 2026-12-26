@@ -1,11 +1,12 @@
 // Interface themes. Each sets CSS variables (style.css) and the colors used to draw the tab.
-export interface Theme { id: string; label: string; score: { main: string; secondary: string; staff: string; bar: string } }
+export interface Theme { id: string; label: string; score: { main: string; secondary: string; staff: string; bar: string }; swatch?: string }
 export const THEMES: Theme[] = [
   { id: 'night', label: 'Night (default)', score: { main: '#e7e9ee', secondary: '#9aa3b2', staff: '#4a5160', bar: '#4a5160' } },
   { id: 'aero', label: 'Frutiger Aero', score: { main: '#06284a', secondary: '#2b5674', staff: '#7fb6d8', bar: '#5c9cc4' } },
   { id: 'evil', label: 'Frutiger Evil', score: { main: '#ffe4df', secondary: '#e09a94', staff: '#7a2c2c', bar: '#c8342a' } },
   { id: 'mac', label: 'Mac', score: { main: '#1d1d1f', secondary: '#6e6e73', staff: '#c7c7cc', bar: '#6c9bd8' } },
-  { id: 'metro', label: 'Frutiger Metro', score: { main: '#ffffff', secondary: '#a6a6a6', staff: '#555555', bar: '#666666' } },
+  { id: 'metro', label: 'Frutiger Metro', score: { main: '#fbf8ff', secondary: '#cdbdf2', staff: '#6f58ab', bar: '#9d86d8' },
+    swatch: 'conic-gradient(#ec008c 0 60deg, #ff7a00 0 120deg, #ffd400 0 180deg, #a6e000 0 240deg, #00aeef 0 300deg, #7b2ff7 0)' },
   { id: 'cottage', label: 'Cottagecore', score: { main: '#4a3a28', secondary: '#8a7558', staff: '#cdb98f', bar: '#b8a174' } },
   { id: 'luna', label: 'Desktop 2001', score: { main: '#000000', secondary: '#555555', staff: '#a0a0a0', bar: '#316ac5' } },
   { id: 'console', label: 'Console dashboard', score: { main: '#e8ffd9', secondary: '#9fc98a', staff: '#3d5a32', bar: '#66ac22' } },
@@ -36,7 +37,7 @@ export function themeList(onPick: (t: Theme) => void): HTMLElement {
     item.className = 'theme-item' + (on ? ' on' : '');
     const sw = document.createElement('span');
     sw.className = 'theme-swatch';
-    sw.style.background = `linear-gradient(135deg, ${t.score.bar} 0 50%, ${t.score.staff} 50%)`;
+    sw.style.background = t.swatch ?? `linear-gradient(135deg, ${t.score.bar} 0 50%, ${t.score.staff} 50%)`;
     item.append(sw, document.createTextNode(t.label));
     item.addEventListener('click', () => onPick(applyTheme(t.id)));
     list.append(item);

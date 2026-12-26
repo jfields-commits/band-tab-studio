@@ -32,6 +32,7 @@
 .ios-top { display: none; }
 [data-theme=aero] { --top-solid: #dff3fd; } [data-theme=evil] { --top-solid: #3a0a10; } [data-theme=console] { --top-solid: #0e170c; }
 [data-theme=mac] { --top-solid: #f6f6f8; }
+[data-theme=metro] { --top-solid: #f4406a; }
 @media (prefers-color-scheme: dark) { [data-theme=mac] { --top-solid: #323234; } }
 [data-theme=luna] { --top-solid: #0053ee; }
 @media (max-width: 640px) {

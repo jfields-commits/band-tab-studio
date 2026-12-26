@@ -225,21 +225,7 @@ html[data-theme] body { transition: background .3s; }
 
 /* Frutiger Aero and Frutiger Evil live in frutiger.css */
 
-/* Frutiger Metro: flat tiles, bold color, square corners */
-[data-theme=metro] {
-  --bg: #1d1d1d; --panel: #262626; --panel2: #2f2f2f; --line: #3a3a3a; --text: #ffffff; --muted: #a6a6a6;
-  --accent: #00a4ef; --accent2: #7fba00; --input-bg: #111; --score-bg: #1a1a1a; --panel-alt: #202020; --pal-bg: #262626f5; --on-accent: #fff;
-  --radius: 0px; --hover: #3a3a3a; --sel: #00a4ef33;
-  font-family: 'Segoe UI', 'Segoe UI Light', 'Helvetica Neue', Arial, sans-serif;
-}
-[data-theme=metro] button { border-width: 2px; }
-[data-theme=metro] .track:nth-child(4n+2) { border-left: 6px solid #00a4ef; }
-[data-theme=metro] .track:nth-child(4n+3) { border-left: 6px solid #f25022; }
-[data-theme=metro] .track:nth-child(4n) { border-left: 6px solid #7fba00; }
-[data-theme=metro] .track:nth-child(4n+1) { border-left: 6px solid #ffb900; }
-[data-theme=metro] .side-title, [data-theme=metro] .section-label, [data-theme=metro] .pal-gtitle { letter-spacing: .15em; font-weight: 300; font-size: 12px; }
-[data-theme=metro] .logo { font-weight: 300; font-size: 22px; letter-spacing: .02em; }
-[data-theme=metro] .song { border-left: 8px solid var(--accent); }
+/* Frutiger Metro lives in metro.css */
 
 /* Cottagecore: parchment, sage and dusty rose */
 [data-theme=cottage] {
