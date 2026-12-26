@@ -7,8 +7,7 @@ export function setScoreReaderLayout(root: HTMLElement, enabled: boolean) {
   const dock = root.querySelector<HTMLElement>('.song-dock');
   const tracks = root.querySelector<HTMLElement>('.reader-tracks');
   const banner = root.querySelector<HTMLElement>('.preview-banner');
-  const keypad = root.querySelector<HTMLElement>('.keypad');
-  if (!transport || !main || !dock || !tracks || !banner || !keypad) return;
+  if (!transport || !main || !dock || !tracks || !banner) return;
 
   // Close popups before moving their anchors. Inputs, handlers and state stay mounted.
   dock.querySelector<HTMLButtonElement>('.dock-toggle[aria-expanded="true"]')?.click();
@@ -16,7 +15,7 @@ export function setScoreReaderLayout(root: HTMLElement, enabled: boolean) {
   root.classList.toggle('score-reader-layout', enabled);
   tracks.hidden = !enabled;
   if (enabled) {
-    root.insertBefore(transport, keypad);
+    main.after(transport);
     transport.append(dock);
   } else {
     root.insertBefore(transport, banner);

@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { Band } from './helpers';
 import { blankSong } from '../src/seed';
-import type { SongStore } from '../src/store';
+import { SongStore } from '../src/store';
 
 const twoTracks = (s: SongStore) => {
   const song = blankSong('Test');
@@ -132,5 +132,19 @@ describe('song store', () => {
     s.deleteBeat(0, 1, 0);
     expect(s.snap().tracks[0].bars[1][0].txt).toBe('play this softly');
     expect(s.snap().tracks[0].bars[1]).toHaveLength(3);
+  });
+});
+
+describe('comment data saved in older songs', () => {
+  it('stays in the doc and does not count as a change to the music', () => {
+    const s = new SongStore();
+    s.replaceAll(blankSong('Test'));
+    let changes = 0;
+    s.onChange(() => changes++);
+    s.doc.getMap('comments').set('c1', { id: 'c1', text: 'hi' });
+    expect(changes).toBe(0);
+    s.setMeta('tempo', 150);
+    expect(changes).toBe(1);
+    expect(s.doc.getMap('comments').has('c1')).toBe(true);
   });
 });

@@ -1,8 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { audioReady, unlockAudio, silentWavUri, watchAudioContext } from '../src/audiounlock';
-import { keypadOpen, saveKeypadOpen, KEYPAD_KEY } from '../src/keypadpref';
 
-const mem = (init: Record<string, string> = {}) => { const m = { ...init }; return { getItem: (k: string) => m[k] ?? null, setItem: (k: string, v: string) => { m[k] = v; }, m }; };
 
 describe('iOS audio unlock', () => {
   it('sets the playback audio session and resumes synchronously', () => {
@@ -21,18 +19,6 @@ describe('iOS audio unlock', () => {
     expect(n).toBe(0);
   });
   it('builds a wav data uri', () => expect(silentWavUri().startsWith('data:audio/wav;base64,UklGR')).toBe(true));
-});
-
-describe('phone keypad preference', () => {
-  it('is hidden by default and ignores the old key', () => {
-    expect(keypadOpen(mem())).toBe(false);
-    expect(keypadOpen(mem({ 'bts-keypad': 'on' }))).toBe(false);
-  });
-  it('remembers the choice', () => {
-    const s = mem(); saveKeypadOpen(true, s);
-    expect(s.m[KEYPAD_KEY]).toBe('on'); expect(keypadOpen(s)).toBe(true);
-    saveKeypadOpen(false, s); expect(keypadOpen(s)).toBe(false);
-  });
 });
 
 describe('sharing the sound with other apps', () => {

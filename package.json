@@ -19,7 +19,6 @@
     "@tensorflow/tfjs": "^4.22.0",
     "neural-amp-modeler-wasm": "^4.1.0",
     "onnxruntime-web": "^1.22.0",
-    "wasm-media-encoders": "^0.7.0",
     "yjs": "^13.6.33"
   },
   "devDependencies": {

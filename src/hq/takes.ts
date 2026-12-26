@@ -1,4 +1,4 @@
-// Sampler takes off the main thread, shared by "Render HQ audio" (render.ts) and live playback (studio.ts).
+// Sampler takes off the main thread, for live playback (studio.ts).
 // One take = one pass of the tab through the real recorded DI guitar (sampler.ts), run in its own Worker.
 import { loadInstrument, browserIO, bankPayload, renderSampleTake, setFor, type SampleBank, type SampleSetId, type SampleTakeOpts } from './sampler';
 import type { NoteEvent } from './schedule';
@@ -94,7 +94,7 @@ export async function sampleTake(events: NoteEvent[], bank: SampleBank, opts: Sa
       pump();
     });
   } catch (e) {
-    console.warn('HQ worker failed, rendering on the page instead', e);
+    console.warn('Take worker failed, rendering on the page instead', e);
     await tick();
     return renderSampleTake(events, bank, opts);
   }
@@ -133,7 +133,7 @@ export interface PlayTakesRequest {
   sr: number;
   /** seconds of audio to produce (the tab plus a short tail) */
   seconds: number;
-  /** 1 = single take, 2 = double-tracked, 4 = quad-tracked */
+  /** 1 = single take, 2 = double-tracked */
   takes: number;
   /** track index, so two tracks do not play the same dice */
   seedBase: number;
@@ -157,7 +157,7 @@ export const browserDeps = (_sr: number): PlayTakesDeps => ({
 });
 
 /**
- * Mono DI takes for live playback, from the real recordings: the same sampler as the HQ render, palm mutes in the
+ * Mono DI takes for live playback, from the real recordings: palm mutes in the
  * tight, punchy variant. Throws when the recordings cannot be loaded or play nothing, so the caller can fall back.
  */
 export async function renderPlayTakes(req: PlayTakesRequest, deps: PlayTakesDeps = browserDeps(req.sr)): Promise<Float32Array[]> {

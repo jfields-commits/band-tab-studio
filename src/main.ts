@@ -23,7 +23,6 @@ import { initFrutigerTheme } from './frutiger';
 initFrutigerTheme();
 import { h, toast, promptText, confirmBox, modal, popupMenu } from './ui';
 import './practice.css';
-import './hq/hq.css';
 import type { Editor } from './editor';
 
 const app = document.getElementById('app')!;
@@ -93,8 +92,8 @@ function showLogin() {
 
 function route() {
   initPicky();
-  const m = /^#\/song\/([a-z0-9]+)(\/hq)?/.exec(location.hash);
-  if (m) void openSong(m[1], !!m[2]); else void showLibrary();
+  const m = /^#\/song\/([a-z0-9]+)/.exec(location.hash);
+  if (m) void openSong(m[1]); else void showLibrary();
 }
 window.addEventListener('hashchange', () => { if (user) route(); });
 
@@ -156,24 +155,16 @@ async function showLibrary() {
     deletedLink,
   ));
   let data: { songs: any[]; trash: any[] };
-  for (const d of hqDisposers.splice(0)) d();
-  // the newest HQ render of each song, fetched alongside the songs (a failure just means no 🎧 marks)
-  const latestP: Promise<Record<string, any>> = import('./hq/api').then((m) => m.latestAll()).catch(() => ({}));
   try { data = await api('/api/songs'); } catch (e) { if ((e as Error).message !== 'auth') list.textContent = 'Could not load songs.'; return; }
-  hqLatest = await latestP;
   const songs = data.songs;
   const trash = data.trash ?? [];
   songsCache = songs.map((x: any) => x.title);
-  libTitles = new Map(songs.map((x: any) => [x.id, x.title]));
   // only there when something was deleted, so the menu stays clean and a deleted song can still be brought back
   if (trash.length) deletedLink.append(h('button', { class: 'ghost', onclick: () => openDeleted(trash) }, `Recently deleted (${trash.length})`));
   const render = () => {
     list.innerHTML = '';
     const q = libQuery.trim().toLowerCase();
-    // branches sit right under their song
-    const mains = songs.filter((s: any) => !s.branchOf || !songs.some((m: any) => m.id === s.branchOf));
-    const ordered = mains.flatMap((m: any) => [m, ...songs.filter((b: any) => b.branchOf === m.id)]);
-    const shown = ordered.map((s: any) => ({ s, hit: q ? matchSong(s, q) : '' })).filter((x: any) => !q || x.hit);
+    const shown = songs.map((s: any) => ({ s, hit: q ? matchSong(s, q) : '' })).filter((x: any) => !q || x.hit);
     if (!songs.length) { list.append(h('div', { class: 'empty' }, h('p', null, 'No songs yet.'), h('button', { class: 'primary', onclick: () => newSong('example') }, 'Start with the example song'))); return; }
     if (!shown.length) { list.append(h('p', { class: 'muted' }, `No song matches "${libQuery.trim()}".`)); return; }
     for (const { s, hit } of shown) list.append(songRow(s, hit && hit !== 'title' ? hit : ''));
@@ -194,32 +185,6 @@ function matchSong(s: any, q: string): string {
   if (String(ix.notes ?? '').toLowerCase().includes(q)) return 'In the song notes';
   if (String(s.by ?? '').toLowerCase().includes(q)) return `Edited by ${s.by}`;
   return '';
-}
-
-let libTitles = new Map<string, string>();
-const songsMetaTitle = (id: string) => libTitles.get(id) ?? 'a song';
-/** Newest HQ render per song (from /api/renders?latest=1) and the players currently open on the list */
-let hqLatest: Record<string, any> = {};
-const hqDisposers: (() => void)[] = [];
-
-/** 🎧 on a song row: with a render it opens the player under the row, without one it goes to the song's "Render HQ audio" dialog */
-function hqButton(s: any, row: () => HTMLElement) {
-  const m = hqLatest[s.id];
-  const edited = !!m && (s.updated ?? 0) > (m.songUpdated ?? 0);
-  const btn = h('button', { class: 'mini hq-btn' + (m ? '' : ' none'), title: m ? `HQ render by ${m.by}, ${timeAgo(m.at)}${edited ? '. The song was edited since.' : ''}` : 'Render HQ audio…', 'aria-label': m ? `Play the HQ render of ${s.title}` : `Render HQ audio of ${s.title}`, 'aria-expanded': 'false',
-    onclick: async () => {
-      if (!m) { location.hash = `#/song/${s.id}/hq`; return; }
-      const open = row().nextElementSibling as HTMLElement | null;
-      if (open?.classList.contains('hq-inline')) { open.remove(); btn.setAttribute('aria-expanded', 'false'); return; }
-      btn.setAttribute('aria-expanded', 'true');
-      const { hqPlayer } = await import('./hq/panel');
-      const { listRenders } = await import('./hq/api');
-      const renders = await listRenders(s.id).catch(() => [m]);
-      const p = hqPlayer({ song: s.id, renders: renders.length ? renders : [m], staleness: (r) => ((s.updated ?? 0) > (r.songUpdated ?? 0) ? 'edited' : null), onRender: () => { location.hash = `#/song/${s.id}/hq`; } });
-      hqDisposers.push(p.dispose);
-      row().after(h('div', { class: 'hq-inline' }, p.el));
-    } }, '🎧', m && edited ? h('span', { class: 'hq-dot' }) : null);
-  return btn;
 }
 
 /** ⋯ on a song row: rename, duplicate, move to Trash */
@@ -248,13 +213,10 @@ function moreButton(s: any) {
 
 function songRow(s: any, hit: string) {
   // the title is a real link, so Tab reaches it and Enter opens the song; the whole row stays clickable
-  const row: HTMLElement = h('div', { class: 'song' + (s.branchOf ? ' branch' : ''), role: 'listitem', onclick: () => { location.hash = `#/song/${s.id}`; } },
-    h('a', { class: 'song-info', href: `#/song/${s.id}`, onclick: (e: Event) => { e.stopPropagation(); } }, h('b', null, s.branchOf ? `🌿 ${s.branchName ?? s.title}` : s.title),
-      s.branchOf ? h('small', { class: 'song-branchof' }, `Branch of ${songsMetaTitle(s.branchOf)}`) : null,
-      h('small', null, `Edited ${timeAgo(s.updated)}${s.by ? ' by ' + s.by : ''}`), hit ? h('small', { class: 'song-hit' }, hit) : null,
-      hqLatest[s.id] ? h('small', { class: 'song-hq' }, `🎧 HQ render, ${timeAgo(hqLatest[s.id].at)}`, (s.updated ?? 0) > (hqLatest[s.id].songUpdated ?? 0) ? h('span', { class: 'hq-badge' }, 'Edited since render') : null) : null),
+  const row: HTMLElement = h('div', { class: 'song', role: 'listitem', onclick: () => { location.hash = `#/song/${s.id}`; } },
+    h('a', { class: 'song-info', href: `#/song/${s.id}`, onclick: (e: Event) => { e.stopPropagation(); } }, h('b', null, s.title),
+      h('small', null, `Edited ${timeAgo(s.updated)}${s.by ? ' by ' + s.by : ''}`), hit ? h('small', { class: 'song-hit' }, hit) : null),
     h('div', { class: 'song-actions', onclick: (e: Event) => e.stopPropagation() },
-      hqButton(s, () => row),
       moreButton(s)),
   );
   return row;
@@ -327,7 +289,7 @@ function openFeedback(songs: string[]) {
   }).catch(() => { recent.innerHTML = ''; });
 }
 
-async function openSong(id: string, hq = false) {
+async function openSong(id: string) {
   editor?.destroy(); editor = null;
   app.innerHTML = '';
   app.append(h('div', { class: 'center' }, h('p', { class: 'muted' }, 'Opening song…')));
@@ -357,13 +319,7 @@ async function openSong(id: string, hq = false) {
   app.innerHTML = '';
   app.append(ed.root);
   ed.onExit = () => { location.hash = ''; };
-  ed.meta = meta;
   try { await ed.start(); } catch { /* shown by editor */ }
-  if (hq) {
-    // "Render HQ audio…" on the main menu: open the dialog and start. The address goes back to the plain song link first.
-    history.replaceState(null, '', `#/song/${id}`);
-    void ed.openHqRender(true);
-  }
 }
 
 /** Read another song's current content (used by Duplicate) */

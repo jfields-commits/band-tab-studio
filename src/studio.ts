@@ -330,9 +330,8 @@ export class StudioEngine implements alphaTab.synth.IExternalMediaHandler {
   private levels = new Map<string, number>();
   private settings: MasterSettings = { ...DEFAULT_MASTER };
   metronome = false;
-  /** High-quality sound: 48 kHz synth renders and four-take (quad-tracked) distorted guitars. Uses more processing. */
-  hq = false;
-  private get sr() { return this.hq ? 48000 : 44100; }
+  /** sample rate of the track renders */
+  private readonly sr = 44100;
   countIn = false;
   countInBeats = 4;
   bpm = 120;
@@ -1046,9 +1045,9 @@ export class StudioEngine implements alphaTab.synth.IExternalMediaHandler {
       }
       // a single take sits in the middle; two takes go hard left and right
       const pan = ctx.createStereoPanner();
-      // two takes hard left and right, like a real double-tracked guitar; HQ adds two quieter inner takes (quad-tracking)
-      pan.pan.value = takes > 1 ? [-1, 1, -0.55, 0.55][c] : 0;
-      const g = ctx.createGain(); g.gain.value = takes > 2 ? (c < 2 ? 0.66 : 0.4) : takes === 2 ? 0.75 : 1;
+      // two takes hard left and right, like a real double-tracked guitar
+      pan.pan.value = takes > 1 ? [-1, 1][c] : 0;
+      const g = ctx.createGain(); g.gain.value = takes === 2 ? 0.75 : 1;
       node.connect(g); g.connect(pan); pan.connect(merge);
     }
     // drums are already a stereo mix: skip the per-channel amp path
@@ -1183,7 +1182,7 @@ export class StudioEngine implements alphaTab.synth.IExternalMediaHandler {
     // where the playhead is, when it is running (otherwise a seek that comes while this renders is the position to keep)
     const pos = this.clock ? this.clockPos() : this.playing ? this.pendingPos : undefined;
     const force = playSourceOverride();
-    const renderKey = (t: { kind: TrackKind; tone: ToneData; key: string }, amp = t.tone.amp, src: PlaySource = playSourceFor(t.kind, t.tone.amp, force)) => t.key + '|' + (t.kind === 'drums' ? `${t.tone.kit}|${t.tone.human}` : `${amp}|${this.isDouble(t)}|${t.tone.human}|${t.tone.pmStyle ?? 'tight'}`) + (this.hq ? '|hq' + this.takes(t) : '') + (src === 'samples' ? '|smp' : '');
+    const renderKey = (t: { kind: TrackKind; tone: ToneData; key: string }, amp = t.tone.amp, src: PlaySource = playSourceFor(t.kind, t.tone.amp, force)) => t.key + '|' + (t.kind === 'drums' ? `${t.tone.kit}|${t.tone.human}` : `${amp}|${this.isDouble(t)}|${t.tone.human}|${t.tone.pmStyle ?? 'tight'}`) + (src === 'samples' ? '|smp' : '');
     // what each track has: nothing, audio of an older version, the first seconds of this version, or all of it
     const stateOf = (id: string, rk: string): 'none' | 'stale' | 'head' | 'full' => {
       const p = this.pending.find((q) => q.t.id === id);
@@ -1450,14 +1449,14 @@ export class StudioEngine implements alphaTab.synth.IExternalMediaHandler {
       if (n > 1) {
         // every take lands each note a few ms differently, like separate real performances
         const onsets = noteOnTimes(api.score!, api.settings, api.score!.tracks[ti].playbackInfo.primaryChannel);
-        // take 1: a few ms of natural looseness; take 2: its own, later and looser; HQ takes 3-4: in between
-        const loose: [number, number, number][] = [[3, 0.003, 0.003], [7, 0.012, 0.008], [11, 0.007, 0.006], [13, 0.009, 0.007]];
+        // take 1: a few ms of natural looseness; take 2: its own, later and looser
+        const loose: [number, number, number][] = [[3, 0.003, 0.003], [7, 0.012, 0.008]];
         b = this.toWavBlob(takes.map((x, k) => humanizeTake(this.mono(x), sr, onsets, ti + loose[k][0], loose[k][1], loose[k][2])), sr); ch = n;
       } else { b = this.toWavBlob([this.mono(a)], sr); ch = 1; }
       mark(`${t.id} gm wav encoded`);
       return { blob: b, channels: ch, seconds: a.duration, validEnd: head ? head.out.validEnd : Infinity };
     };
-    // the recorded DI guitar through the workers of the HQ render: one take per guitar of a double, no GM synth in sight
+    // the recorded DI guitar through the take workers: one take per guitar of a double, no GM synth in sight
     const sampled = async (): Promise<Rendered> => {
       const ev = w.events;
       if (!ev.length) throw new Error('no notes read');
@@ -1760,11 +1759,9 @@ export class StudioEngine implements alphaTab.synth.IExternalMediaHandler {
     await this.buildPending();
   }
 
-  /** How many takes a track is recorded with: 1, 2 (double-tracked) or 4 (HQ quad-tracked distorted guitar) */
+  /** How many takes a track is recorded with: 1 or 2 (double-tracked) */
   takes(t: { kind: TrackKind; tone: ToneData }) {
-    if (!this.isDouble(t)) return 1;
-    const amp = dryAmp(t.tone.amp);
-    return this.hq && (amp === 'highgain' || amp === 'crunch') ? 4 : 2;
+    return this.isDouble(t) ? 2 : 1;
   }
   isDouble(t: { kind: TrackKind; tone: ToneData }) {
     if (t.kind !== 'guitar') return false;

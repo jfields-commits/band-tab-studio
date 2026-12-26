@@ -179,11 +179,5 @@ body.cn-playing .transport .play { animation: cn-beat 1s ease-in-out infinite; }
   .cn-hint-list { gap: 2px; }
   [data-theme=console] .cn-hint { padding: 4px 7px 4px 4px; gap: 5px; font-size: 12px; }
   .cn-word { font-size: 20px; letter-spacing: .35em; margin-right: -.35em; }
-  /* the fret keypad sits on top of the hint bar */
-  [data-theme=console] .keypad { bottom: var(--cn-hint-h); }
-  [data-theme=console] .keypad.closed { bottom: calc(var(--cn-hint-h) + 12px); }
-  [data-theme=console] body:has(.editor.keypad-on) #toasts { bottom: calc(var(--cn-hint-h) + 186px); }
-  [data-theme=console] body:has(.editor.keypad-on) .update-bar { bottom: calc(var(--cn-hint-h) + 236px); }
-  [data-theme=console] body:has(.editor.keypad-on) .export-bar { bottom: calc(var(--cn-hint-h) + 186px); }
   [data-theme=console] .update-bar { bottom: calc(var(--cn-hint-h) + 70px); }
 }

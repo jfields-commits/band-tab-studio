@@ -1,4 +1,4 @@
-// Read another song's current content without opening it in the editor (Duplicate, branches, merging).
+// Read another song's current content without opening it in the editor (Duplicate, Picky).
 import { SongStore, SongSnap } from './store';
 import { SyncProvider } from './sync';
 

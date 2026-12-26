@@ -28,8 +28,7 @@ it('repositions the original transport and dock and restores their exact layout 
   const transport = h('div', { class: 'transport' });
   const banner = h('div', { class: 'preview-banner' });
   const main = h('div', { class: 'main' }, dock);
-  const keypad = h('div', { class: 'keypad' });
-  const root = h('div', { class: 'editor' }, trackRow, transport, banner, main, keypad);
+  const root = h('div', { class: 'editor' }, trackRow, transport, banner, main);
   document.body.replaceChildren(root);
   const originalChildren = [...root.children];
   const playback = dock.querySelectorAll<HTMLButtonElement>('.dock-toggle')[1];

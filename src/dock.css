@@ -79,8 +79,6 @@
 [data-theme=luna] .song-dock, [data-theme=win98] .song-dock { left: 84px; }
 @media (max-width: 720px) {
   .main:has(> .drawer:not(.hidden)) .song-dock { display: none; }
-  .editor.keypad-on .song-dock { bottom: 182px; }
-  .editor.keypad-on .song-dock :is(.dock-panel, .corner-panel) { max-height: 40dvh; }
 }
 @media (max-width: 640px) {
   .song-dock { left: 8px; bottom: calc(8px + env(safe-area-inset-bottom, 0px)); padding: 4px; gap: 4px; }
