@@ -19,6 +19,12 @@
   [headers.values]
     Cache-Control = "no-cache"
 
+# Built files have their content's hash in the name, so a browser never needs to ask for one twice (saves requests)
+[[headers]]
+  for = "/assets/*"
+  [headers.values]
+    Cache-Control = "public, max-age=31536000, immutable"
+
 # Drum kit one-shots (loaded piece by piece, only what a song uses). The folder name carries the version of the kit's
 # recordings: when the files change, make a new folder (see assetDir in src/drums.ts) and these headers stay right.
 [[headers]]

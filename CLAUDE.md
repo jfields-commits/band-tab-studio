@@ -60,6 +60,10 @@ Code: https://github.com/jfields-commits/band-tab-studio (branch `main`).
 - Deleting a song is a soft delete with an Undo toast. A small "Recently deleted (n)" link under the list shows only when there is something in it;
   only "Delete forever" there erases a song.
 - Presence must be reliable: a goodbye can't be undone by a late heartbeat (seq), away after 60 s idle (`netlify/lib/presence.ts`).
+- Joe wants low Netlify credit use. `pollEvery` in `src/sync.ts` decides how often a song asks the server: 1 s only while someone else is active,
+  10 s alone, 30 s alone and idle, never when hidden or after 30 min idle. Don't add faster or always-on polling. Heartbeats carry `every`, so the
+  server knows how long to wait before calling someone gone (`ttlOf`). Test site builds count as production deploys (15 credits): push `staging`
+  with `[skip netlify]` unless Joe asks for a test build.
 - Never fetch from songsterr.com (their policy forbids automated access). Import works from Guitar Pro files.
 
 ## Supervisor and subagents (every change)

@@ -22,7 +22,7 @@ async function presence(s: ReturnType<typeof store>, song: string) {
   ]);
   // tidy up old markers now and then
   left.blobs.forEach((b, i) => { const l = lefts[i]; if (!l || now - l.ts > LEFT_TTL) void s.delete(b.key).catch(() => {}); });
-  return livePresence(recs, lefts, now).map(({ seq: _seq, ...p }) => p);
+  return livePresence(recs, lefts, now).map(({ seq: _seq, every: _every, ...p }) => p);
 }
 
 async function leave(s: ReturnType<typeof store>, song: string, client: string, seq: unknown) {
@@ -68,6 +68,7 @@ export default async (req: Request) => {
         client: p.client.slice(0, 20), name: auth.s!.name, color: String(p.color ?? '#888').slice(0, 9),
         track: Number(p.track) || 0, bar: Number(p.bar) || 0, beat: Number(p.beat) || 0, string: Number(p.string) || 1, idle: Math.max(0, Math.min(86_400, Number(p.idle) || 0)), ts: Date.now(),
         seq: Number.isFinite(Number(p.seq)) ? Number(p.seq) : undefined,
+        every: Math.max(0, Math.min(60, Number(p.every) || 0)) || undefined,
       });
     }
     if (body.leave && typeof body.leave === 'string') await leave(s, song, body.leave, body.seq);
