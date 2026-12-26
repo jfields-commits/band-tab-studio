@@ -7,7 +7,7 @@ export const THEMES: Theme[] = [
   { id: 'metro', label: 'Frutiger Metro', score: { main: '#ffffff', secondary: '#a6a6a6', staff: '#555555', bar: '#666666' } },
   { id: 'cottage', label: 'Cottagecore', score: { main: '#4a3a28', secondary: '#8a7558', staff: '#cdb98f', bar: '#b8a174' } },
   { id: 'luna', label: 'Desktop 2001', score: { main: '#000000', secondary: '#555555', staff: '#a0a0a0', bar: '#316ac5' } },
-  { id: 'console', label: 'Console dashboard', score: { main: '#0d1020', secondary: '#4a5070', staff: '#a3a9c6', bar: '#3a5cff' } },
+  { id: 'console', label: 'Console dashboard', score: { main: '#e8ffd9', secondary: '#9fc98a', staff: '#3d5a32', bar: '#66ac22' } },
 ];
 const KEY = 'bts-theme';
 export function currentTheme(): Theme {
