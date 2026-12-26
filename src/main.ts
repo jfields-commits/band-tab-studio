@@ -207,7 +207,7 @@ function accountControls(): HTMLElement[] {
 /** Demo only: the demo is public, and the Guitar-TECHS recordings (CC BY) ask for a visible credit */
 function openCredits() {
   if (!DEMO) return;
-  const a = (href: string, t: string) => h('a', { href, target: '_blank', rel: 'noopener' }, t);
+  const a = (href: string, t: string) => h('a', { href, target: '_blank', rel: 'noopener', style: 'color:inherit' }, t);
   modal('Sound credits', h('div', { class: 'lib-panel' },
     h('p', null, 'Guitar: ', a('https://doi.org/10.5281/zenodo.14963133', 'Guitar-TECHS'), ' by Hegel Emmanuel Pedroza Villalobos, Termeh Taheri, Wallace Abreu, Ryan Corey and Iran R. Roman, ',
       a('https://creativecommons.org/licenses/by/4.0/', 'CC BY 4.0'), ', edited for this app. Also FreePats FSBS and Karoryfer Lecolds (CC0).'),
