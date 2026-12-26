@@ -14,6 +14,8 @@ import { initConsoleTheme } from './console';
 initConsoleTheme();
 import { initFrutigerTheme } from './frutiger';
 initFrutigerTheme();
+import { initMacTheme } from './mac';
+initMacTheme();
 import { h, toast, promptText, confirmBox, modal, popupMenu } from './ui';
 import './practice.css';
 import { logo } from './icons';
