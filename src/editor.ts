@@ -1646,7 +1646,11 @@ export class Editor {
     const s = this.store.snap();
     if (!s.tracks.length) return;
     const uniq = (a: (string | undefined)[]) => [...new Set(a.filter((x): x is string => !!x && !!x.trim()).map((x) => x.trim()))];
+    const first = s.tracks.find((t) => t.kind !== 'drums');
+    const name = first ? tuningName(first.kind, first.tuning) : '';
     const index = {
+      // a custom tuning's full string list is too long for the song list
+      tuning: name.startsWith('Custom') ? 'Custom tuning' : name,
       sections: uniq(s.master.map((m) => m.section)).slice(0, 60),
       texts: uniq(s.tracks.flatMap((t) => t.bars.flatMap((b) => b.map((x) => x.txt)))).slice(0, 60),
       notes: (s.notes ?? '').slice(0, 400), bars: s.master.length, tempo: s.tempo,

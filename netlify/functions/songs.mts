@@ -36,7 +36,7 @@ export default async (req: Request) => {
     // searchable words from inside the song (sections, notes above bars, song notes), sent by the editor
     if (body.index && typeof body.index === 'object') {
       const list = (v: unknown) => (Array.isArray(v) ? v.filter((x) => typeof x === 'string').map((x: string) => x.slice(0, 80)).slice(0, 60) : []);
-      cur.index = { sections: list(body.index.sections), texts: list(body.index.texts), notes: String(body.index.notes ?? '').slice(0, 400), bars: Number(body.index.bars) || 0, tempo: Number(body.index.tempo) || 0 };
+      cur.index = { sections: list(body.index.sections), texts: list(body.index.texts), notes: String(body.index.notes ?? '').slice(0, 400), bars: Number(body.index.bars) || 0, tempo: Number(body.index.tempo) || 0, tuning: String(body.index.tuning ?? '').slice(0, 30) };
       await s.setJSON(`meta/${body.id}`, cur);
       return json(cur);
     }
