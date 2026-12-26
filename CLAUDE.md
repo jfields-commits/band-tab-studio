@@ -36,6 +36,7 @@ Code: https://github.com/jfields-commits/band-tab-studio (branch `main`).
   everything else: Mixer, Practice, Versions, Riff bank, Export (phones: Zoom, Audio → tab). Tone, tuning and name are behind ⚙ on each track in the Mixer.
   A strip above the tab has the instruments and sections (tap = go there, hold = loop). Loop and Speed chips show by Play only while active.
   On phones the header and strip slide away while playing; a tap on the tab brings them back. No tuning chart above the tab, just the tuning name.
+- Console dashboard is the theme on someone's first visit (Joe's pick); people from before that keep Night (`firstTheme` in `src/themes.ts`).
 - Themes: Night, Frutiger Aero, Evil and Metro, Cottagecore, Mac, Desktop 2001, Console dashboard. The Y2K pack, Arcade rock, Basement show, Desktop 98,
   Platinum, Amp rig and Score Reader were removed at Joe's request; don't bring them back. Theme code only adds UI while its theme is on and must fully clean up.
   No emoji for the logo or player buttons; each theme has its own.
