@@ -1764,7 +1764,7 @@ export class Editor {
     });
     if (!ok) return;
     toast(`Merged "${req.name}" into the main song. Ctrl+Z undoes it.`, 5000);
-    if (await confirmBox('Merged. Tidy up the branch?', `Move the branch "${req.name}" to the Trash? You can restore it from there any time.`, 'Move to Trash')) {
+    if (await confirmBox('Merged. Tidy up the branch?', `Delete the branch "${req.name}"? You can bring it back from Recently deleted on the main menu.`, 'Delete branch')) {
       await fetch('/api/songs?id=' + req.from, { method: 'DELETE' }).catch(() => null);
     }
   }
@@ -2185,7 +2185,6 @@ export class Editor {
         ...(phone ? [item('🎙 Audio → tab', () => this.openDrawer('audio'), 'Turn a recording into tab')] : []),
         item('🎸 Riff bank', () => this.openDrawer('riffs'), 'Riffs, grooves and progressions the band saved'),
         item(this.meta.branchOf ? `🌿 Branches (on "${this.meta.branchName}")` : '🌿 Branches', () => this.openDrawer('branches'), 'Try ideas side by side, compare and merge'),
-        item('📣 Tell the band what I did…', () => void this.postToChat()),
         item(`💬 Comments & changes${this.talk.unread(this.songId) ? ` (${this.talk.unread(this.songId)} new)` : ''}`, () => this.openComments(null)),
         item('⇩ Export…', () => this.exportDialog()),
         item('🎧 HQ render…', () => void this.openHqRender(false), 'Render the song in studio quality, shared with the whole band'),
@@ -2198,17 +2197,6 @@ export class Editor {
       document.addEventListener('pointerdown', outside, true);
     });
     return wrap;
-  }
-
-  /** Post a note to the band chat with a link to this song */
-  private async postToChat() {
-    const t = await promptText('Tell the band (posts in Band chat with a link to this song)', '', 'e.g. "Re-did the bridge, check bar 40"');
-    if (!t || !t.trim()) return;
-    try {
-      const r = await fetch('/api/chat', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text: t.trim(), song: this.songId, songTitle: this.store.snap().title }) });
-      if (!r.ok) throw new Error();
-      toast('Posted to Band chat');
-    } catch { toast("Couldn't post. Try again."); }
   }
 
   private setHq(on: boolean) {

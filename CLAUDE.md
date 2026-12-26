@@ -17,7 +17,7 @@ Code: https://github.com/jfields-commits/band-tab-studio (branch `main`).
 - `src/audio2tab.ts` + `src/riff3.ts`: audio-to-tab transcription (Basic Pitch + riff logic).
 - `src/importers.ts`: Guitar Pro / MusicXML import. `src/themes.ts` + `src/style.css`: themes.
 - `src/sync.ts`: live sync; unsent edits are kept on the device (`src/pending.ts`, IndexedDB) until the server acknowledges them.
-- `src/main.ts`: sign-in, main menu (Songs with search, Setlists `src/setlists.ts`, Band chat `src/chat.ts`, Trash), bug/idea form.
+- `src/main.ts`: sign-in, main menu (songs with search, Recently deleted), bug/idea form.
 - In a song: comments/reactions/recent changes `src/comments.ts` (stored in the song's Yjs doc, outside undo and versions),
   riff bank `src/riffbank.ts`, branches + merge `src/branches.ts`, versions `src/versions.ts`.
 - `src/picky.ts`: Picky, the app-wide helper. Its AI is `netlify/functions/picky.mts` and needs `ANTHROPIC_API_KEY` in Netlify
@@ -46,7 +46,10 @@ Code: https://github.com/jfields-commits/band-tab-studio (branch `main`).
 - iPhone audio must play with the silent switch on (`src/audiounlock.ts`: audioSession "playback" + unlock inside the tap). The cursor must not run when audio failed to start.
   Sound is shared with other apps: only Play takes it, an interruption pauses the song in place, and it is released 3 s after stopping.
 - HQ renders (`src/hq/`) use real recorded CC0 Karoryfer DI samples (Black and Green Guitars, Black and Blue Basses) through the NAM chain, never synthetic plucks; Joe wants Songsterr-like realism. Samples are built by `scripts/prepare-hq-samples.mjs`. Bump `HQ_ENGINE` in `src/hq/hash.ts` when the render sound changes.
-- Deleting a song moves it to the Trash; only "Delete forever" on a trashed song erases it.
+- The main menu has only Import tab, Example song and New song above the search and song list. The Songs / Setlists / Band chat / Trash tabs
+  were removed at Joe's request (unused); don't bring them back. The chat and setlist APIs and their saved data are still there, unused by the app.
+- Deleting a song is a soft delete with an Undo toast. A small "Recently deleted (n)" link under the list shows only when there is something in it;
+  only "Delete forever" there erases a song.
 - Presence must be reliable: a goodbye can't be undone by a late heartbeat (seq), away after 60 s idle (`netlify/lib/presence.ts`).
 - Never fetch from songsterr.com (their policy forbids automated access). Import works from Guitar Pro files.
 

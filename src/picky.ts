@@ -41,8 +41,7 @@ const TIPS = [
   'Trying a different chorus? Make a branch, then compare it with the main song while it plays.',
   'Save a riff you love to the riff bank and drag it into any song later.',
   'Leave a comment on a bar, or react with 🔥 to a bandmate\'s change.',
-  'Deleted a song by mistake? It\'s in the Trash on the main menu.',
-  'Building a set? Setlists on the main menu put songs in order with a Next button.',
+  'Deleted a song by mistake? It\'s under Recently deleted, below the song list.',
 ];
 
 const PICK_SVG = `<svg viewBox="0 0 64 72" width="44" height="50" aria-hidden="true"><defs><linearGradient id="pkg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffb347"/><stop offset="1" stop-color="#e2621b"/></linearGradient></defs>

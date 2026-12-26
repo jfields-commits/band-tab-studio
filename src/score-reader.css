@@ -35,16 +35,6 @@
 }
 [data-theme="score-reader"] .logo { color: #175b55; letter-spacing: -.03em; font-size: 20px; }
 [data-theme="score-reader"] .lib-actions h2 { font-size: 27px; letter-spacing: -.04em; font-weight: 750; }
-[data-theme="score-reader"] .lib-tabs {
-  border-bottom: 1px solid var(--line); gap: 4px;
-}
-[data-theme="score-reader"] .lib-tab {
-  background: transparent; border-color: transparent; border-radius: 6px 6px 0 0;
-}
-[data-theme="score-reader"] .lib-tab.on {
-  border-color: transparent; border-bottom: 3px solid var(--accent);
-  background: #f7faf8; color: var(--accent2);
-}
 [data-theme="score-reader"] .song-list { gap: 2px; }
 [data-theme="score-reader"] .song { border-radius: 5px; padding: 15px 16px; }
 [data-theme="score-reader"] .song:hover { border-color: #82a9a4; background: #fbfdfc; }
@@ -189,12 +179,6 @@
   [data-theme="score-reader"] .score-reader-layout > .transport { gap: 6px; }
   [data-theme="score-reader"] .score-reader-layout .transport > button { padding: 5px 8px; }
   [data-theme="score-reader"] .score-reader-layout .transport .pos { min-width: 0; }
-  [data-theme="score-reader"] .score-reader-layout .transport .setlist-nav {
-    max-width: 100%; overflow: hidden; flex-shrink: 1;
-  }
-  [data-theme="score-reader"] .score-reader-layout .transport .setlist-nav button {
-    overflow: hidden; text-overflow: ellipsis; max-width: 46vw;
-  }
   /* The optional keypad occupies its own row rather than covering the playing deck. */
   [data-theme="score-reader"] .score-reader-layout.keypad-on:not(.previewing) > .transport { padding-bottom: 8px; }
   [data-theme="score-reader"] .score-reader-layout > .keypad {

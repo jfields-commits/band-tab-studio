@@ -38,7 +38,7 @@
 :is([data-theme=aero], [data-theme=evil]) :is(button.on, button.toggle.on, button.mini.on, button[aria-selected=true]):not(.theme-item) { background: var(--fr-on); border-color: var(--fr-on-line); color: var(--fr-on-text); }
 :is([data-theme=aero], [data-theme=evil]) button.primary, :is([data-theme=aero], [data-theme=evil]) button.primary:hover:not(:disabled) { background: var(--fr-gel); border-color: var(--fr-gel-line); color: #fff; text-shadow: 0 1px 2px #000a; box-shadow: inset 0 1px 0 #ffffffa6, 0 2px 8px color-mix(in srgb, var(--fr-gel-glow) 60%, transparent); }
 :is([data-theme=aero], [data-theme=evil]) button.primary:hover:not(:disabled) { filter: brightness(1.08); }
-:is([data-theme=aero], [data-theme=evil]) :is(.lib-top, .lib-actions, .lib-tabs, .modal-actions) button { border-radius: 999px; }
+:is([data-theme=aero], [data-theme=evil]) :is(.lib-top, .lib-actions, .modal-actions) button { border-radius: 999px; }
 :is([data-theme=aero], [data-theme=evil]) .theme-item:not(:hover) { background: transparent; border-color: transparent; box-shadow: none; }
 :is([data-theme=aero], [data-theme=evil]) .theme-item.on { font-weight: 700; }
 :is([data-theme=aero], [data-theme=evil]) .err { color: var(--danger); }

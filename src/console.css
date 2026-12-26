@@ -160,7 +160,7 @@ body.cn-playing .transport .play { animation: cn-beat 1s ease-in-out infinite; }
 @media (max-width: 640px) {
   [data-theme=console] .library { padding-top: 12px; }
   [data-theme=console] .lib-top { border-radius: 18px; padding: 6px 8px 6px 12px; }
-  [data-theme=console] .lib-actions { margin: 18px 0 12px; }
+  [data-theme=console] .lib-actions { margin: 18px 0 12px; flex-wrap: wrap; }
   [data-theme=console] .cn-title { width: 100%; }
   [data-theme=console] .cn-title h2 { font-size: 26px; width: auto; }
   [data-theme=console] .song-list { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }

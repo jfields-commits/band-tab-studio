@@ -63,9 +63,10 @@ export function popupMenu(anchor: HTMLElement, items: { label: string; danger?: 
   btns[0]?.focus();
 }
 
-export function toast(msg: string, ms = 2600) {
+export function toast(msg: string, ms = 2600, action?: { label: string; onClick: () => void }) {
   const wrap = toastWrap();
   const t = h('div', { class: 'toast' }, msg);
+  if (action) t.append(h('button', { class: 'toast-action', onclick: () => { t.remove(); action.onClick(); } }, action.label));
   wrap.append(t);
   setTimeout(() => t.classList.add('out'), ms);
   setTimeout(() => t.remove(), ms + 400);
