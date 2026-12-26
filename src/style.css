@@ -255,20 +255,6 @@ html[data-theme] body { transition: background .3s; }
 
 /* Basement show: worn paper, olive and mustard, typewriter labels */
 
-/* ===== Y2K pack ===== */
-
-/* Blades: 2005 console dashboard, glossy blades, lime glow on graphite */
-
-/* Aqua: early-2000s desktop, pinstripes, blue gel pills, brushed metal */
-
-/* Burned mix CD: CD-R rainbow shimmer, silver, sharpie labels */
-
-/* Warped summer: black tees, checkerboard, neon stickers */
-
-/* LAN party: CRT glow, scanlines, energy-drink green */
-/* Away message: 2000s instant messenger, blue title bars, yellow buddy */
-
-/* Flip phone: chrome shell, pink metallic, blue backlit screen */
 
 .bar-tools { position: absolute; z-index: 25; display: flex; gap: 4px; align-items: center; background: var(--pal-bg); border: 1px solid var(--accent); border-radius: var(--radius); padding: 4px 6px; box-shadow: 0 8px 20px #0006; }
 .bar-tools b { font-size: 12px; margin: 0 6px 0 2px; white-space: nowrap; }
@@ -757,3 +743,4 @@ a.song-info:focus-visible { border-radius: 6px; }
 @media (prefers-reduced-motion: reduce) { .picky.hop .picky-body { animation: none; } }
 .picky-card.stale { opacity: .45; }
 .picky-sep { font-size: 11px; color: var(--muted); text-align: center; border-top: 1px dashed var(--line); padding-top: 4px; }
+.lib-actions button[hidden] { display: none !important; }

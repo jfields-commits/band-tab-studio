@@ -56,7 +56,7 @@
   .song-strip button { max-width: 130px; }
 
   /* thumbs, not mouse pointers: about 44 px */
-  .top .back-btn, .transport > button, .song-strip button, .editor .song-dock .dock-toggle, .editor .song-dock .dock-actions button, .editor .song-dock .corner-btn, .corner-panel .corner-item, .trainer > button, .row-menu .theme-item { min-height: 44px; }
+  .top .back-btn, .transport > button, .song-strip button, .editor .song-dock .dock-actions button, .editor .song-dock .corner-btn, .corner-panel .corner-item, .trainer > button, .row-menu .theme-item { min-height: 44px; }
   .top .back-btn, .transport > button, .song-dock .corner-btn { min-width: 44px; }
   .editor .song-dock .dock-heading button { width: 44px; height: 44px; }
   .song-dock .track button.mini { min-width: 44px; min-height: 40px; font-size: 14px; }

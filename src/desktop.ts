@@ -128,7 +128,7 @@ function menuBar() {
     ['File', [['Export…', () => corner('Export')], ['Close', () => (document.querySelector('.back-btn') as HTMLElement | null)?.click()]]],
     ['Edit', [['Undo', () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, bubbles: true }))], ['Toggle edit mode', () => document.querySelector<HTMLButtonElement>('.edit-toggle')?.click()]]],
     ['Play', [['Play / pause', () => (document.querySelector('.transport .play') as HTMLElement | null)?.click()], ['Metronome', () => clickText('.dock-actions button', 'Metronome')], ['Count in', () => clickText('.dock-actions button', 'Count in')]]],
-    ['Tools', [['Audio → tab', () => clickText('.drawer-tabs button', 'Audio')], ['Versions', () => corner('Versions')], ['Instrument settings', () => (document.querySelector('.track.active .track-head .mini') as HTMLElement | null)?.click() ?? corner('⚙')]]],
+    ['Tools', [['Audio → tab', () => clickText('.drawer-tabs button', 'Audio')], ['Versions', () => corner('Versions')], ['Instrument settings', () => (document.querySelector('.track.active .track-head .mini') as HTMLElement | null)?.click()]]],
     ['Help', [['Keyboard shortcuts', () => clickText('.drawer-tabs button', 'Shortcuts')], ['Ask Picky', () => picky(nextTip())], ['About Tabulous', about]]],
   ];
   let open: HTMLElement | null = null;
