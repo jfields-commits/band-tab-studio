@@ -31,6 +31,8 @@
    fixed to the top edge, so this one fills the header's top padding. It must stay opaque. */
 .ios-top { display: none; }
 [data-theme=aero] { --top-solid: #dff3fd; } [data-theme=evil] { --top-solid: #3a0a10; } [data-theme=console] { --top-solid: #0b1030; }
+[data-theme=mac] { --top-solid: #f6f6f8; }
+@media (prefers-color-scheme: dark) { [data-theme=mac] { --top-solid: #323234; } }
 @media (max-width: 640px) {
   body:has(.editor) .ios-top { display: block; position: fixed; top: 0; left: 0; right: 0; height: max(6px, env(safe-area-inset-top)); z-index: 25; background-color: var(--top-solid, var(--panel)); pointer-events: none; }
 }

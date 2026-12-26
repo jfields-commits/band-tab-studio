@@ -1,0 +1,145 @@
+/* Mac theme (mac.ts adds the traffic-light dots). The tab paper stays white in light and dark. */
+[data-theme=mac] {
+  --bg: #ececef; --panel: #ffffff; --panel2: #ffffff; --line: #d9d9de; --text: #1d1d1f; --muted: #6e6e73;
+  --accent: #007aff; --accent2: #0062cc; --blue: #0a84ff; --danger: #d70015; --ok: #28a745;
+  --input-bg: #efeff1; --score-bg: #ffffff; --panel-alt: #f6f6f8; --pal-bg: #fbfbfd; --on-accent: #ffffff;
+  --radius: 7px; --hover: #f0f0f3; --sel: #007aff2b;
+  --bar: #f6f6f8d9; --push: #ffffff; --push-edge: #00000026; --well: #e6e6ea; --raised: #ffffff; --stripe: #f7f7f9;
+  --win-shadow: 0 0 0 .5px #0003, 0 24px 60px #1b1f4a40, 0 4px 14px #0000001f;
+  --mac-wall: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1600 900' preserveAspectRatio='xMidYMid slice'%3E%3Cdefs%3E%3ClinearGradient id='s' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%23cfe3fb'/%3E%3Cstop offset='0.55' stop-color='%23e7dcf6'/%3E%3Cstop offset='1' stop-color='%23fbe3dc'/%3E%3C/linearGradient%3E%3C/defs%3E%3Cpath fill='url%28%23s%29' d='M0 0h1600v900H0z'/%3E%3Cpath d='M0 300C240 190 520 390 820 260S1300 60 1600 190V330C1300 220 1100 340 820 420S260 320 0 440z' fill='%23ffffff' opacity='.45'/%3E%3Cpath d='M0 520C260 400 470 640 760 520S1220 300 1600 420V900H0z' fill='%23a9c8f5' opacity='.8'/%3E%3Cpath d='M0 640C300 520 520 790 860 660S1330 500 1600 600V900H0z' fill='%238fb0ee' opacity='.8'/%3E%3Cpath d='M0 770C280 690 560 880 900 790S1360 660 1600 750V900H0z' fill='%237c96e2' opacity='.8'/%3E%3C/svg%3E");
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, "Segoe UI", Roboto, sans-serif;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  [data-theme=mac] {
+    --bg: #1e1e20; --panel: #2a2a2c; --panel2: #38383b; --line: #46464a; --text: #f5f5f7; --muted: #a1a1a6;
+    --accent: #0a84ff; --accent2: #6cb4ff; --danger: #ff6961; --input-bg: #1c1c1e; --panel-alt: #262628; --pal-bg: #2c2c2e;
+    --hover: #454549; --sel: #0a84ff4d;
+    --bar: #323234d9; --push: #4a4a4e; --push-edge: #00000066; --well: #1c1c1e; --raised: #5c5c61; --stripe: #2f2f31;
+    --win-shadow: 0 0 0 .5px #000c, 0 0 0 1px #ffffff1f inset, 0 24px 60px #0009;
+    --mac-wall: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1600 900' preserveAspectRatio='xMidYMid slice'%3E%3Cdefs%3E%3ClinearGradient id='s' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%23111a38'/%3E%3Cstop offset='0.55' stop-color='%23251c48'/%3E%3Cstop offset='1' stop-color='%2343243f'/%3E%3C/linearGradient%3E%3C/defs%3E%3Cpath fill='url%28%23s%29' d='M0 0h1600v900H0z'/%3E%3Cpath d='M0 300C240 190 520 390 820 260S1300 60 1600 190V330C1300 220 1100 340 820 420S260 320 0 440z' fill='%235560b0' opacity='.45'/%3E%3Cpath d='M0 520C260 400 470 640 760 520S1220 300 1600 420V900H0z' fill='%2328386e' opacity='.8'/%3E%3Cpath d='M0 640C300 520 520 790 860 660S1330 500 1600 600V900H0z' fill='%231d2a58' opacity='.8'/%3E%3Cpath d='M0 770C280 690 560 880 900 790S1360 660 1600 750V900H0z' fill='%23141d42' opacity='.8'/%3E%3C/svg%3E");
+    color-scheme: dark;
+  }
+}
+/* keeps the windows' margins inside the page, so the wallpaper reaches the top edge */
+[data-theme=mac] #app { display: flow-root; }
+[data-theme=mac] body { background: var(--mac-wall) center / cover fixed, var(--bg); overflow: hidden; }
+
+/* ---- controls. :where keeps these below the components' own classes ---- */
+:where([data-theme=mac]) button { background: var(--push); border-color: var(--push-edge); box-shadow: 0 .5px 1.5px #0000001f; }
+:where([data-theme=mac]) button:hover { background: var(--hover); border-color: var(--push-edge); }
+:where([data-theme=mac]) button:active { filter: brightness(.93); }
+[data-theme=mac] button.primary, [data-theme=mac] .transport .play { background: var(--accent); border-color: transparent; color: #fff; }
+[data-theme=mac] button.primary:hover, [data-theme=mac] .transport .play:hover { background: var(--accent); filter: brightness(1.08); }
+[data-theme=mac] button.ghost { background: transparent; border-color: transparent; box-shadow: none; }
+[data-theme=mac] button.ghost:hover { background: #8883; }
+[data-theme=mac] button.danger { color: var(--danger); }
+[data-theme=mac] button.danger:not(.theme-item) { border-color: var(--push-edge); }
+[data-theme=mac] button.toggle.on, [data-theme=mac] button.mini.on { background: var(--accent); border-color: transparent; color: #fff; }
+[data-theme=mac] button.mini.on.solo { background: #ffd60a; color: #1d1d1f; }
+[data-theme=mac] :is(input:not([type=range], [type=checkbox]), select, textarea) { border-color: transparent; }
+[data-theme=mac] :is(input:not([type=range], [type=checkbox]), select, textarea):focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--sel); }
+[data-theme=mac] .err, [data-theme=mac] .status.offline { color: var(--danger); }
+[data-theme=mac] .hint.warn { color: var(--text); background: color-mix(in srgb, #ffcc00 22%, var(--panel)); border-color: #ffcc0088; }
+[data-theme=mac] input[type=range] { -webkit-appearance: none; appearance: none; background: transparent; border: 0; height: 22px; }
+[data-theme=mac] input[type=range]::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: #8885; }
+[data-theme=mac] input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 18px; height: 18px; margin-top: -7px; border-radius: 50%; background: #fff; border: .5px solid #0003; box-shadow: 0 1px 4px #0005; }
+[data-theme=mac] input[type=range]::-moz-range-track { height: 4px; border-radius: 2px; background: #8885; }
+[data-theme=mac] input[type=range]::-moz-range-thumb { width: 18px; height: 18px; border-radius: 50%; background: #fff; border: .5px solid #0003; box-shadow: 0 1px 4px #0005; }
+
+/* ---- traffic lights ---- */
+.mac-dots { display: flex; flex: none; margin-left: -4px; }
+[data-theme=mac] .mac-dot { width: 20px; height: 28px; padding: 0; display: grid; place-items: center; background: none; border: 0; border-radius: 4px; box-shadow: none; filter: none; }
+.mac-dot::before { content: ''; width: 12px; height: 12px; border-radius: 50%; box-shadow: 0 0 0 .5px #0004 inset; font: 700 11px/12px system-ui, sans-serif; color: #0000008c; text-align: center; }
+.mac-close::before { background: #ff5f57; }
+.mac-min::before { background: #febc2e; }
+.mac-full::before { background: #28c840; }
+@media (hover: hover) {
+  .mac-dots:hover .mac-close::before { content: '\00d7'; }
+  .mac-dots:hover .mac-min::before { content: '\2212'; }
+  .mac-dots:hover .mac-full::before { content: '+'; }
+}
+.mac-dots:focus-within .mac-close::before { content: '\00d7'; }
+.mac-dots:focus-within .mac-min::before { content: '\2212'; }
+.mac-dots:focus-within .mac-full::before { content: '+'; }
+
+/* ---- sign-in ---- */
+[data-theme=mac] .card { border-radius: 12px; border: 0; box-shadow: var(--win-shadow); padding-top: 12px; max-width: 100%; }
+[data-theme=mac] .card > .mac-dots { margin-left: -16px; }
+
+/* ---- main menu window ---- */
+[data-theme=mac] .library { width: calc(100% - 48px); max-width: 880px; height: calc(100% - 56px); margin: 28px auto; padding: 0 20px 60px; overflow: auto; overscroll-behavior: contain; background: var(--panel); border-radius: 12px; box-shadow: var(--win-shadow); }
+[data-theme=mac] .lib-top { position: sticky; top: 0; z-index: 5; margin: 0 -20px; padding: 10px 16px; min-height: 52px; background: var(--bar); -webkit-backdrop-filter: saturate(1.8) blur(20px); backdrop-filter: saturate(1.8) blur(20px); border-bottom: 1px solid var(--line); }
+[data-theme=mac] .lib-actions { margin: 18px 0 12px; }
+[data-theme=mac] .lib-actions h2 { font-size: 22px; letter-spacing: -.02em; }
+[data-theme=mac] .lib-search { border-radius: 9px; padding-left: 34px; background: var(--input-bg) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%238e8e93' stroke-width='2.4' stroke-linecap='round'%3E%3Ccircle cx='10' cy='10' r='6.5'/%3E%3Cpath d='m15 15 5.5 5.5'/%3E%3C/svg%3E") 11px center / 15px no-repeat; }
+[data-theme=mac] .song-list { gap: 0; }
+[data-theme=mac] .song { border: 0; border-radius: 7px; background: transparent; padding: 10px 12px; position: relative; }
+[data-theme=mac] .song:nth-child(odd) { background: var(--stripe); }
+[data-theme=mac] .song:hover { background: color-mix(in srgb, var(--accent) 11%, var(--panel)); }
+[data-theme=mac] .song:is(:active, :has(.song-info:focus-visible)) { background: #0064e1; color: #fff; }
+[data-theme=mac] .song:is(:active, :has(.song-info:focus-visible)) :is(small, .song-hit) { color: #ffffffd9 !important; }
+[data-theme=mac] .song b { font-weight: 600; }
+[data-theme=mac] .song.branch { padding-left: 34px; }
+[data-theme=mac] .song-actions .mini { border-radius: 7px; color: var(--text); }
+[data-theme=mac] .empty { border-style: solid; background: var(--stripe); }
+
+/* ---- song window ---- */
+[data-theme=mac] .editor { width: calc(100% - 20px); height: calc(100% - 20px); margin: 10px auto; overflow: hidden; background: var(--panel); border-radius: 12px; box-shadow: var(--win-shadow); }
+[data-theme=mac] .top { background: var(--top-solid); border-color: var(--line); }
+[data-theme=mac] .title-input { background: transparent; font-weight: 600; font-size: 15px; letter-spacing: -.01em; }
+[data-theme=mac] .title-input:hover { background: var(--input-bg); }
+[data-theme=mac] .transport { background: var(--panel-alt); }
+[data-theme=mac] .transport .play { border-radius: 9px; }
+[data-theme=mac] .drawer-tabs button.on { background: var(--well); color: var(--text); border-color: transparent; }
+/* segmented controls for instruments and sections */
+[data-theme=mac] .song-strip { gap: 10px; background: var(--panel-alt); }
+[data-theme=mac] .song-strip :is(.strip-tracks, .strip-sections):not(:empty) { gap: 2px; padding: 2px; margin: 0; border: 0; border-radius: 9px; background: var(--well); }
+[data-theme=mac] .song-strip button { border: 0; border-radius: 7px; background: transparent; box-shadow: none; color: var(--text); font-weight: 500; }
+[data-theme=mac] .song-strip .reader-track[aria-pressed=true] { background: var(--raised); color: var(--text); font-weight: 600; box-shadow: 0 1px 4px #00000033; }
+[data-theme=mac] .song-strip .strip-section.here { background: var(--raised); box-shadow: 0 1px 4px #00000033; }
+[data-theme=mac] .song-strip .strip-section.looping { background: var(--accent); color: #fff; }
+
+/* ---- panels, menus, dialogs: solid, so the tab never shows through ---- */
+[data-theme=mac] :is(.song-dock, .song-dock .dock-panel, .corner-panel, .theme-menu) { background: var(--panel); border-color: var(--line); border-radius: 12px; box-shadow: 0 0 0 .5px #0003, 0 12px 36px #00000038; }
+[data-theme=mac] .corner-btn { background: var(--panel); color: var(--text); }
+[data-theme=mac] .corner-btn.on { background: var(--accent); color: #fff; }
+[data-theme=mac] :is(.corner-item, .theme-item) { background: transparent; border-color: transparent; box-shadow: none; }
+[data-theme=mac] :is(.corner-item, .theme-item):hover { background: var(--accent); color: #fff; }
+[data-theme=mac] .theme-item.on { border-color: var(--accent); }
+[data-theme=mac] .row-menu .danger:hover { background: var(--danger); color: #fff; }
+[data-theme=mac] .corner-group { text-transform: none; letter-spacing: 0; font-weight: 600; }
+[data-theme=mac] .corner-item .sw { width: 42px; height: 26px; border-radius: 13px; background: #8886; }
+[data-theme=mac] .corner-item .sw::after { width: 22px; height: 22px; box-shadow: 0 1px 4px #0006; }
+[data-theme=mac] .corner-item.on .sw { background: #34c759; }
+[data-theme=mac] .corner-item.on .sw::after { left: 18px; }
+[data-theme=mac] :is(.modal, .palette:not(.compact-tools), .picky-panel) { background: var(--panel); -webkit-backdrop-filter: none; backdrop-filter: none; border-color: var(--line); border-radius: 12px; box-shadow: var(--win-shadow); }
+[data-theme=mac] .modal-back { background: #0005; }
+[data-theme=mac] .drawer { background: var(--panel-alt); }
+[data-theme=mac] .drawer:has(> .tone-panel) { background: var(--panel); }
+[data-theme=mac] .toast { background: var(--panel); color: var(--text); border-color: var(--line); box-shadow: 0 8px 28px #0004; }
+[data-theme=mac] .preview-banner { background: #e5f1ff; border-color: #b8d6ff; color: #0a3d7a; }
+
+/* ---- phones: the window fills the screen ---- */
+@media (max-width: 640px) {
+  [data-theme=mac] .library { width: 100%; max-width: none; height: 100%; margin: 0; border-radius: 0; box-shadow: none; padding: 0 max(14px, env(safe-area-inset-right)) calc(76px + env(safe-area-inset-bottom)) max(14px, env(safe-area-inset-left)); }
+  [data-theme=mac] .lib-top { margin: 0 calc(-1 * max(14px, env(safe-area-inset-right))) 0 calc(-1 * max(14px, env(safe-area-inset-left))); padding: max(6px, env(safe-area-inset-top)) max(10px, env(safe-area-inset-right)) 6px max(10px, env(safe-area-inset-left)); gap: 4px; }
+  [data-theme=mac] .lib-top > button, [data-theme=mac] .lib-top .theme-pick > button { min-width: 40px; min-height: 44px; }
+  [data-theme=mac] .lib-top .who { display: none; }
+  [data-theme=mac] .lib-top .theme-pick > button { background: transparent; border-color: transparent; box-shadow: none; }
+  [data-theme=mac] .lib-top .logo { font-size: 16px; }
+  [data-theme=mac] .lib-actions button, [data-theme=mac] .lib-search { min-height: 44px; }
+  [data-theme=mac] .lib-actions button { font-size: 13px; }
+  [data-theme=mac] .song-actions .mini { width: 44px; height: 44px; }
+  [data-theme=mac] .editor { width: 100%; height: 100%; margin: 0; border-radius: 0; box-shadow: none; }
+  [data-theme=mac] .top { padding-left: 8px; padding-right: 8px; }
+  .mac-dots { margin-left: -2px; }
+  [data-theme=mac] .mac-dot { width: 15px; height: 44px; }
+  .mac-dot::before { width: 10px; height: 10px; }
+  [data-theme=mac] .top .back-btn { min-width: 36px; padding: 4px; }
+}
+@media print {
+  [data-theme=mac] body { background: #fff; overflow: visible; }
+  [data-theme=mac] .editor { width: auto; height: auto; margin: 0; box-shadow: none; overflow: visible; }
+  .mac-dots { display: none; }
+}
