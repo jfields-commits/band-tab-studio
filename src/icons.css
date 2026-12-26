@@ -9,6 +9,8 @@
   --ic-edit: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M4 20l1-5L15.5 4.5a2 2 0 0 1 2.800 0l1.200 1.200a2 2 0 0 1 0 2.800L9 19z'/%3E%3C/svg%3E");
   --ic-loop: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='none' stroke='%23000' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round' d='M17 3l3.5 3.5L17 10M20 6.5H8a4.5 4.5 0 0 0-4.5 4.5M7 21l-3.5-3.5L7 14M4 17.5h12a4.5 4.5 0 0 0 4.5-4.5'/%3E%3C/svg%3E");
   --ic-menu: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='none' stroke='%23000' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round' d='M4 6.5h16M4 12h16M4 17.5h16'/%3E%3C/svg%3E");
+  --ic-pin: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M7 2h10v2.5h-2l1 7 3 3V17h-6v6l-1 1-1-1v-6H5v-2.500l3-3 1-7H7z'/%3E%3C/svg%3E");
+  --ic-next: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='none' stroke='%23000' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round' d='m9 5 7 7-7 7'/%3E%3C/svg%3E");
   --logo-mark: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill-rule='evenodd' d='M12 1.800c5.300 0 10 1.5 10 5.300 0 5-6 15.1-10 15.1S2 12.1 2 7.1c0-3.800 4.700-5.300 10-5.300zM6 6.6v1.400h12V6.6zm1 3.700v1.400h10v-1.400zm2 3.700v1.400h6V14z'/%3E%3C/svg%3E");
 }
 .ic { display: inline-block; width: 1.15em; height: 1.15em; vertical-align: -.2em; background: currentColor; -webkit-mask: var(--shape) center / contain no-repeat; mask: var(--shape) center / contain no-repeat; flex: none; }
@@ -21,6 +23,8 @@
 .ic-edit { --shape: var(--ic-edit); }
 .ic-loop { --shape: var(--ic-loop); }
 .ic-menu { --shape: var(--ic-menu); }
+.ic-pin { --shape: var(--ic-pin); }
+.ic-next { --shape: var(--ic-next); }
 .logo { display: inline-flex; align-items: center; gap: .4em; }
 .logo-mark { width: 1.1em; height: 1.1em; flex: none; background: var(--accent); -webkit-mask: var(--logo-mark) center / contain no-repeat; mask: var(--logo-mark) center / contain no-repeat; }
 .transport .play { display: inline-grid; place-items: center; }

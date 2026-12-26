@@ -23,52 +23,23 @@ export function applyTheme(id?: string) {
   window.dispatchEvent(new CustomEvent('bts-theme', { detail: t }));
   return t;
 }
-/** Theme menu: a button that opens a panel above everything else (the tab cursor can't show through it) */
-export function themePicker(): HTMLElement {
-  const wrap = document.createElement('div');
-  wrap.className = 'theme-pick';
-  const btn = document.createElement('button');
-  btn.type = 'button';
-  btn.title = 'Theme';
-  btn.setAttribute('aria-label', 'Theme');
-  const label = () => {
-    btn.textContent = '🎨';
-    const n = document.createElement('span'); n.className = 'theme-name'; n.textContent = ' ' + currentTheme().label + ' ▾';
-    btn.append(n);
-  };
-  label();
-  let panel: HTMLDivElement | null = null;
-  const close = () => {
-    panel?.remove(); panel = null;
-    document.removeEventListener('pointerdown', outside, true);
-    document.removeEventListener('keydown', esc, true);
-  };
-  const outside = (e: Event) => { if (panel && !panel.contains(e.target as Node) && e.target !== btn) close(); };
-  const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); close(); } };
-  btn.addEventListener('click', () => {
-    if (panel) { close(); return; }
-    panel = document.createElement('div');
-    panel.className = 'theme-menu';
-    for (const t of THEMES) {
-      const item = document.createElement('button');
-      item.type = 'button';
-      item.className = 'theme-item' + (t.id === currentTheme().id ? ' on' : '');
-      const sw = document.createElement('span');
-      sw.className = 'theme-swatch';
-      sw.style.background = `linear-gradient(135deg, ${t.score.bar} 0 50%, ${t.score.staff} 50%)`;
-      item.append(sw, document.createTextNode(t.label));
-      item.addEventListener('click', () => { applyTheme(t.id); label(); close(); });
-      panel.append(item);
-    }
-    const r = btn.getBoundingClientRect();
-    panel.style.top = Math.round(r.bottom + 6) + 'px';
-    const width = 250;
-    panel.style.left = Math.round(Math.max(8, Math.min(window.innerWidth - width - 8, r.right - width))) + 'px';
-    document.body.append(panel);
-    document.addEventListener('pointerdown', outside, true);
-    document.addEventListener('keydown', esc, true);
-  });
-  window.addEventListener('bts-theme', label);
-  wrap.append(btn);
-  return wrap;
+/** The themes as a list of menu buttons with colour swatches; picking one applies it, then calls onPick */
+export function themeList(onPick: (t: Theme) => void): HTMLElement {
+  const list = document.createElement('div');
+  list.className = 'theme-list';
+  for (const t of THEMES) {
+    const item = document.createElement('button');
+    item.type = 'button';
+    const on = t.id === currentTheme().id;
+    item.setAttribute('role', 'menuitemradio');
+    item.setAttribute('aria-checked', String(on));
+    item.className = 'theme-item' + (on ? ' on' : '');
+    const sw = document.createElement('span');
+    sw.className = 'theme-swatch';
+    sw.style.background = `linear-gradient(135deg, ${t.score.bar} 0 50%, ${t.score.staff} 50%)`;
+    item.append(sw, document.createTextNode(t.label));
+    item.addEventListener('click', () => onPick(applyTheme(t.id)));
+    list.append(item);
+  }
+  return list;
 }

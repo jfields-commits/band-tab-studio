@@ -71,7 +71,6 @@ code, kbd { background: var(--input-bg); border: 1px solid var(--line); border-r
 .avatar { width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; font-size: 11px; font-weight: 700; color: #0b0b0b; border: 2px solid var(--panel); }
 .avatar.me { outline: 2px solid #ffffff40; padding: 0; cursor: pointer; }
 .avatar { cursor: pointer; }
-.who { font-size: 12px; color: var(--muted); margin: 0 6px 0 4px; white-space: nowrap; }
 .drawer-tabs { display: flex; gap: 4px; }
 .drawer-tabs button { font-size: 13px; padding: 5px 10px; }
 .drawer-tabs button.on { border-color: var(--accent); color: var(--accent2); }
@@ -212,7 +211,6 @@ table.keys td:first-child { white-space: nowrap; padding-right: 10px; }
 .amp-list .amp { text-align: left; display: flex; flex-direction: column; gap: 2px; padding: 8px 10px; white-space: normal; }
 .amp-list .amp small { color: var(--muted); font-size: 11px; }
 
-.theme-pick > button { padding: 4px 10px; font-size: 13px; }
 .theme-menu { position: fixed; z-index: 10050; width: 250px; max-height: min(70vh, 520px); overflow-y: auto; background: var(--panel2); color: var(--text); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: 0 14px 40px #000a; padding: 6px; display: flex; flex-direction: column; gap: 2px; }
 .theme-menu-group { font-size: 11px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); padding: 6px 8px 2px; }
 .theme-item { display: flex; align-items: center; gap: 10px; text-align: left; background: transparent; border-color: transparent; padding: 7px 8px; color: var(--text); text-transform: none !important; transform: none !important; }
@@ -283,10 +281,7 @@ html[data-theme] body { transition: background .3s; }
   .library { padding: max(12px, env(safe-area-inset-top)) max(14px, env(safe-area-inset-right)) 60px max(14px, env(safe-area-inset-left)); }
   .lib-top { gap: 8px; flex-wrap: nowrap; }
   .lib-top .logo { font-size: 17px; white-space: nowrap; }
-  .lib-top .who { font-size: 13px; white-space: nowrap; max-width: 90px; overflow: hidden; text-overflow: ellipsis; }
-  .who-label, .theme-name, .back-label, .peers-text { display: none; }
-  .theme-pick > button { padding: 5px 9px; font-size: 16px; }
-  .signout { padding: 5px 8px; font-size: 13px; white-space: nowrap; }
+  .back-label, .peers-text { display: none; }
   .lib-actions { margin: 18px 0 10px; gap: 8px; flex-wrap: wrap; }
   .lib-actions h2 { font-size: 22px; width: 100%; }
   .lib-actions .spacer { display: none; }
@@ -343,7 +338,6 @@ html[data-theme] body { transition: background .3s; }
 .fb-item { display: flex; gap: 8px; align-items: flex-start; padding: 6px 8px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel2); }
 .fb-item b { display: block; font-size: 13px; }
 .fb-item small { color: var(--muted); font-size: 11px; }
-@media (max-width: 640px) { .fb-label { display: none; } .feedback-btn { padding: 5px 9px; font-size: 16px; } }
 
 /* ===== corner menu (bottom right of a song) ===== */
 .corner-menu { position: absolute; right: 16px; bottom: 76px; z-index: 32; } /* clear of Netlify's corner badge */
@@ -615,8 +609,21 @@ a.song-info:focus-visible { border-radius: 6px; }
 .track-head button.tname { background: none !important; border: 0 !important; box-shadow: none !important; padding: 0 !important; margin: 0; text-align: left; color: inherit !important; text-transform: none !important; transform: none !important; letter-spacing: normal !important; white-space: normal; font-size: inherit !important; font-weight: inherit; border-radius: 4px !important; cursor: pointer; }
 
 /* ===== #12: search, deleted songs, following ===== */
-.lib-searchrow { margin: 0 0 10px; }
-.lib-search { width: 100%; padding: 9px 12px; font-size: 15px; }
+.lib-searchrow { display: flex; gap: 8px; margin: 0 0 10px; }
+.lib-search { flex: 1; min-width: 0; padding: 9px 12px; font-size: 15px; }
+.lib-sort { flex: none; max-width: 45%; font-size: 14px; }
+.song-tune { display: block; }
+.pin-mark { width: .9em; height: .9em; margin-right: 5px; vertical-align: -.05em; background: var(--accent); }
+.lib-top .account-btn { flex: none; width: 40px; height: 40px; padding: 0; display: grid; place-items: center; border-radius: 50%; font-size: 16px; font-weight: 700; }
+.account-menu .theme-item { flex: none; }
+.account-menu .theme-list { display: flex; flex-direction: column; gap: 2px; }
+.menu-user { padding: 7px 8px 9px; font-size: 13px; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+.menu-value { margin-left: auto; font-size: 12px; opacity: .7; }
+.menu-back { font-weight: 700; }
+@media (max-width: 640px) {
+  .lib-top .account-btn { width: 44px; height: 44px; }
+  .account-menu .theme-item, .lib-actions button, .lib-search, .lib-sort { min-height: 44px; }
+}
 .song-hit { display: block; color: var(--accent2) !important; font-size: 12px; margin-top: 2px; }
 .lib-deleted { text-align: center; margin-top: 12px; }
 .lib-deleted:empty { display: none; }
