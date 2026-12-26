@@ -4,7 +4,7 @@ export interface LibSong {
   index?: { sections?: string[]; texts?: string[]; notes?: string; tempo?: number; tuning?: string };
 }
 export const SORTS = [
-  { id: 'edited', label: 'Recently edited' },
+  { id: 'edited', label: 'Recent' },
   { id: 'name', label: 'Name' },
   { id: 'tempo', label: 'Tempo' },
 ] as const;
