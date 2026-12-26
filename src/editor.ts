@@ -1,3 +1,4 @@
+import { asset, DEMO } from './base';
 import './selection.css';
 import { autoHide, buildDock, buildPlayChips } from './dock';
 import { icon } from './icons';
@@ -181,7 +182,7 @@ export class Editor {
 
   private initAlphaTab() {
     const settings: any = {
-      core: { fontDirectory: '/font/', includeNoteBounds: true, logLevel: 'warning' },
+      core: { fontDirectory: asset('/font/'), includeNoteBounds: true, logLevel: 'warning' },
       display: { layoutMode: alphaTab.LayoutMode.Page, scale: window.innerWidth < 640 ? 0.8 : 1.05, staveProfile: alphaTab.StaveProfile.Default,
         resources: (() => { const c = currentTheme().score; return {
           mainGlyphColor: c.main, secondaryGlyphColor: c.secondary, staffLineColor: c.staff, barSeparatorColor: c.bar,
@@ -1365,7 +1366,7 @@ export class Editor {
   }
 
   private async rename() {
-    const n = await promptText('Your name (shown to your bandmates)', this.userName);
+    const n = await promptText(DEMO ? 'Your name' : 'Your name (shown to your bandmates)', this.userName);
     if (!n || !n.trim() || n.trim() === this.userName) return;
     const r = await fetch('/api/auth/rename', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: n.trim() }) });
     if (!r.ok) return toast('Could not change your name');
@@ -1798,7 +1799,7 @@ export class Editor {
     this.drawer = h('div', { class: 'drawer hidden' });
 
     // tone lives in each instrument's ⚙ settings; export in the corner menu
-    const tabs: [string, string][] = [['audio', 'Audio → tab'], ['keys', 'Shortcuts']];
+    const tabs: [string, string][] = [...(DEMO ? [] : [['audio', 'Audio → tab'] as [string, string]]), ['keys', 'Shortcuts']];
     const tabBtns = h('div', { class: 'drawer-tabs' }, ...tabs.map(([id, label]) => h('button', { 'data-tab': id, onclick: () => this.openDrawer(id) }, label)));
 
     const dock = buildDock({
@@ -1870,8 +1871,8 @@ export class Editor {
         item('Practice', () => this.dock.open('Practice'), 'Speed, loop, metronome and count-in'),
         ...(phone ? [h('label', { class: 'corner-zoom' }, 'Zoom', this.zoomSelect((this.api?.settings.display as any)?.scale ?? 0.8))] : []),
         item('Versions', () => this.openDrawer('versions'), 'Earlier saved versions of this song'),
-        item('Riff bank', () => this.openDrawer('riffs'), 'Riffs, grooves and progressions the band saved'),
-        ...(phone ? [item('Audio → tab', () => this.openDrawer('audio'), 'Turn a recording into tab')] : []),
+        item('Riff bank', () => this.openDrawer('riffs'), DEMO ? 'Riffs, grooves and progressions you saved' : 'Riffs, grooves and progressions the band saved'),
+        ...(phone && !DEMO ? [item('Audio → tab', () => this.openDrawer('audio'), 'Turn a recording into tab')] : []),
         item('Export…', () => this.exportDialog()),
       );
       this.cornerPanel = p;

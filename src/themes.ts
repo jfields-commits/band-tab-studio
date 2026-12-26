@@ -1,7 +1,7 @@
 // Interface themes. Each sets CSS variables (style.css) and the colors used to draw the tab.
 export interface Theme { id: string; label: string; score: { main: string; secondary: string; staff: string; bar: string }; swatch?: string }
 export const THEMES: Theme[] = [
-  { id: 'night', label: 'Night (default)', score: { main: '#e7e9ee', secondary: '#9aa3b2', staff: '#4a5160', bar: '#4a5160' } },
+  { id: 'night', label: 'Night', score: { main: '#e7e9ee', secondary: '#9aa3b2', staff: '#4a5160', bar: '#4a5160' } },
   { id: 'aero', label: 'Frutiger Aero', score: { main: '#06284a', secondary: '#2b5674', staff: '#7fb6d8', bar: '#5c9cc4' } },
   { id: 'evil', label: 'Frutiger Evil', score: { main: '#ffe4df', secondary: '#e09a94', staff: '#7a2c2c', bar: '#c8342a' } },
   { id: 'mac', label: 'Mac', score: { main: '#1d1d1f', secondary: '#6e6e73', staff: '#c7c7cc', bar: '#6c9bd8' } },
@@ -12,9 +12,19 @@ export const THEMES: Theme[] = [
   { id: 'console', label: 'Console dashboard', score: { main: '#e8ffd9', secondary: '#9fc98a', staff: '#3d5a32', bar: '#66ac22' } },
 ];
 const KEY = 'bts-theme';
+/**
+ * The theme for someone who never picked one: Console dashboard on a first visit. People who used the app before
+ * that became the default keep Night, which they were seeing (signing in leaves a name or token on the device).
+ * Saved right away, because a new person has a name too once they have signed in.
+ */
+function firstTheme(): string {
+  const id = localStorage.getItem('bts-name') || localStorage.getItem('bts-token') ? 'night' : 'console';
+  localStorage.setItem(KEY, id);
+  return id;
+}
 export function currentTheme(): Theme {
-  let id = 'night';
-  try { id = localStorage.getItem(KEY) || 'night'; } catch { /* ignore */ }
+  let id = 'console';
+  try { id = localStorage.getItem(KEY) || firstTheme(); } catch { /* ignore */ }
   return THEMES.find((t) => t.id === id) ?? THEMES[0];
 }
 export function applyTheme(id?: string) {

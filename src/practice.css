@@ -73,3 +73,4 @@
   /* song titles on the main menu may take two lines instead of being cut off */
   .song b { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: anywhere; }
 }
+.demo-note { margin: 12px 0 14px; padding: 10px 14px; border: 1px solid var(--border, currentColor); border-radius: 10px; font-size: 14px; line-height: 1.45; }

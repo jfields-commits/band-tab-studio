@@ -1,5 +1,6 @@
 // Main-thread side of Guitab: decode + pitch-shift (needs OfflineAudioContext), run the worker, hand back the result.
 
+import { asset } from '../base';
 import { BEAT_MODEL, CHORD_MODEL, modelUrl, type ModelDef } from './models';
 import { decodeForGuitab, planShift, type ShiftPlan } from './shift';
 import { runGuitabPipeline, type GuitabResult, type PipelineInput, type Stage } from './pipeline';
@@ -19,7 +20,7 @@ export interface TranscribeOpts {
   fakeRun?: (x: Float32Array, win: number, nBins: number) => Promise<{ tab: Float32Array; onset: Float32Array }>;
 }
 export interface TranscribeProgress { stage: Stage; frac: number; text: string }
-export const DSP_URL = '/guitab/dsp.json';
+export const DSP_URL = asset('/guitab/dsp.json');
 
 let worker: Worker | null = null;
 let seq = 0;

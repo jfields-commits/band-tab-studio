@@ -2,12 +2,13 @@
 // prompt ("Want help making this breakdown heavier?") and an action button, and answers questions with
 // Claude (through /api/picky). Every musical suggestion is checked here, can be previewed and played, and
 // is applied as one undoable step. Without an AI key Picky still gives built-in tips.
+import { DEMO } from './base';
 import { h, toast } from './ui';
 import { BeatData, DURATIONS, barTiming, restsToFill } from './model';
 import { currentTheme } from './themes';
 
 function pickyTheme() {
-  return currentTheme().id === 'luna';
+  return !DEMO && currentTheme().id === 'luna'; // his answers need the band's server
 }
 
 export interface PickyAction {

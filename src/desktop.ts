@@ -1,6 +1,7 @@
 // "Desktop 2001": an experimental theme that turns the whole app into an early-2000s PC desktop.
 // Windows with blue title bars, a taskbar with a Start menu and clock, desktop icons, a boot screen,
 // and Picky, a guitar-pick helper with tips. Everything here only exists while the theme is on.
+import { DEMO } from './base';
 import { THEMES, applyTheme, currentTheme } from './themes';
 
 const ID = 'luna';
@@ -128,7 +129,7 @@ function menuBar() {
     ['File', [['Export…', () => corner('Export')], ['Close', () => (document.querySelector('.back-btn') as HTMLElement | null)?.click()]]],
     ['Edit', [['Undo', () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, bubbles: true }))], ['Toggle edit mode', () => document.querySelector<HTMLButtonElement>('.edit-toggle')?.click()]]],
     ['Play', [['Play / pause', () => (document.querySelector('.transport .play') as HTMLElement | null)?.click()], ['Metronome', () => clickText('.dock-actions button', 'Metronome')], ['Count in', () => clickText('.dock-actions button', 'Count in')]]],
-    ['Tools', [['Audio → tab', () => clickText('.drawer-tabs button', 'Audio')], ['Versions', () => corner('Versions')], ['Instrument settings', () => (document.querySelector('.track.active .track-head .mini') as HTMLElement | null)?.click()]]],
+    ['Tools', [...(DEMO ? [] : [['Audio → tab', () => clickText('.drawer-tabs button', 'Audio')] as [string, () => void]]), ['Versions', () => corner('Versions')], ['Instrument settings', () => (document.querySelector('.track.active .track-head .mini') as HTMLElement | null)?.click()]]],
     ['Help', [['Keyboard shortcuts', () => clickText('.drawer-tabs button', 'Shortcuts')], ['Ask Picky', () => picky(nextTip())], ['About Tabulous', about]]],
   ];
   let open: HTMLElement | null = null;
@@ -251,10 +252,10 @@ function toggleStart() {
     b.addEventListener('click', () => { closeStart(); fn(); });
     parent.append(b);
   };
-  item(left, '📁', 'My Songs', 'All the band\'s tabs', () => onLibrary(() => {}));
+  item(left, '📁', 'My Songs', DEMO ? 'All your tabs' : 'All the band\'s tabs', () => onLibrary(() => {}));
   item(left, '📝', 'New song', 'Start a blank tab', () => onLibrary(() => (document.querySelector('.lib-actions .primary') as HTMLElement | null)?.click()));
   item(left, '⇪', 'Import tab', 'Guitar Pro or MusicXML', () => onLibrary(() => clickText('.lib-actions button', 'Import')));
-  item(left, '💬', 'Bug / idea', 'Claude fixes these every evening', () => onLibrary(() => (document.querySelector('.feedback-btn') as HTMLElement | null)?.click()));
+  if (!DEMO) item(left, '💬', 'Bug / idea', 'Claude fixes these every evening', () => onLibrary(() => (document.querySelector('.feedback-btn') as HTMLElement | null)?.click()));
   left.append(el('div', 'xp-sm-sep'));
   item(left, '📎', 'Picky', 'Tips from your guitar pick', () => picky(nextTip()));
   right.append(el('div', 'xp-sm-rhead', 'Display themes'));
@@ -295,7 +296,7 @@ function buildIcons() {
   };
   icon('📁', 'My Songs', () => onLibrary(() => {}));
   icon('🎸', 'Tabulous', () => onLibrary(() => {}));
-  icon('💬', 'Bug or idea', () => onLibrary(() => (document.querySelector('.feedback-btn') as HTMLElement | null)?.click()));
+  if (!DEMO) icon('💬', 'Bug or idea', () => onLibrary(() => (document.querySelector('.feedback-btn') as HTMLElement | null)?.click()));
   icon('🗑️', 'Recycle Bin', () => xpDialog('Recycle Bin', '🗑️', 'The Recycle Bin is empty.\n\nNobody throws away a riff.'));
   icon('📀', 'Burned mix CD', () => applyTheme('burn'));
   document.body.append(icons);
@@ -309,7 +310,7 @@ const TIPS = [
   'Tip: changed a bar that repeats? Look for "Apply to matching bars" in the corner.',
   'Tip: drop a Guitar Pro file on Import tab to bring in a song from Songsterr.',
   'Found a bug? Start → Bug / idea. Claude reads them every evening.',
-  'Did you know? Everyone in the band sees your edits live.',
+  ...(DEMO ? [] : ['Did you know? Everyone in the band sees your edits live.']),
   'Tip: Space plays and pauses. Arrow keys move the cursor.',
 ];
 let tipIdx = 0;
@@ -333,7 +334,7 @@ function picky(text: string, open = true) {
     more.addEventListener('click', () => { msg.textContent = nextTip(); });
     const ask = el('button', 'xp-balloon-more', 'Ask Picky…');
     ask.addEventListener('click', () => window.dispatchEvent(new CustomEvent('bts-picky-open')));
-    bubble.append(close, el('b', '', 'Picky says:'), msg, more, ask);
+    bubble.append(close, el('b', '', 'Picky says:'), msg, more, ...(DEMO ? [] : [ask]));
     const body = el('button', 'xp-picky-body');
     body.title = 'Picky';
     body.innerHTML = PICK_SVG;

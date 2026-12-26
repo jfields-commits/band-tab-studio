@@ -1,4 +1,5 @@
 import type { SongSnap } from './store';
+import { DEMO } from './base';
 import { h, toast, confirmBox } from './ui';
 import { restoreWithBackup } from './restore';
 
@@ -72,7 +73,7 @@ export class Versions {
     const label = h('input', { placeholder: 'Label, like "before new chorus"', 'aria-label': 'Version label' });
     el.append(this.host.drawerHead('Versions'),
       h('div', { class: 'row' }, label, h('button', { class: 'primary', onclick: () => this.save(label.value.trim() || 'Saved version') }, 'Save version')),
-      h('p', { class: 'hint' }, 'A version is also saved automatically every 10 minutes while someone is editing.'));
+      h('p', { class: 'hint' }, 'A version is also saved automatically every 10 minutes while ' + (DEMO ? 'you are' : 'someone is') + ' editing.'));
     const list = h('div', { class: 'versions' }, 'Loading…');
     el.append(list);
     try {
@@ -101,7 +102,7 @@ export class Versions {
     banner.append(
       h('span', null, `Previewing version from ${new Date(v.ts).toLocaleString()}${v.label ? ` – "${v.label}"` : ''}`),
       h('button', { class: 'primary', onclick: async () => {
-        if (!(await confirmBox('Restore this version?', 'The song will be replaced for everyone. You can undo this, and the current state is saved as a version first.', 'Restore'))) return;
+        if (!(await confirmBox('Restore this version?', (DEMO ? 'The song will be replaced.' : 'The song will be replaced for everyone.') + ' You can undo this, and the current state is saved as a version first.', 'Restore'))) return;
         const ok = await restoreWithBackup({
           snap,
           backup: () => this.save('Before restore', true),

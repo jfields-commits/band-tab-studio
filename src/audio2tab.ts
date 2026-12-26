@@ -1,3 +1,4 @@
+import { asset } from './base';
 import { h, toast } from './ui';
 import type { BeatData, NoteData } from './model';
 import type { TrackSnap } from './store';
@@ -21,7 +22,7 @@ interface DetNote { start: number; dur: number; pitch: number; amp: number }
 let modelPromise: Promise<any> | null = null;
 async function loadBasicPitch() {
   const bp = await import('@spotify/basic-pitch');
-  if (!modelPromise) modelPromise = Promise.resolve(new bp.BasicPitch('/basic-pitch/model.json'));
+  if (!modelPromise) modelPromise = Promise.resolve(new bp.BasicPitch(asset('/basic-pitch/model.json')));
   return { bp, model: await modelPromise };
 }
 

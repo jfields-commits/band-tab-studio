@@ -5,3 +5,4 @@ dist
 .local-blobs
 public/guitab-models/
 public/ort/
+dist-demo

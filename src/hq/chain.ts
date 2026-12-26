@@ -3,6 +3,7 @@
 //   source -> hp -> comp -> boost -> pre gain -> [per take: pre-EQ -> NAM amp -> cab IR -> pan] -> palm-mute filter/gain
 //   -> voice EQ -> low cut / mid / high cut -> chorus + delay -> level -> master gain (+ plate room send)
 // so the same tone settings sound the same, only the source (the DI) is better.
+import { asset } from '../base';
 import { NamEngine, IrNode, fetchModel, fetchIr } from 'neural-amp-modeler-wasm';
 import type { ToneData, TrackKind } from '../model';
 import { AMPS, DEFAULT_MASTER, DIV, pmStyleOf, noteRand } from '../studio';
@@ -100,7 +101,7 @@ export async function renderStem(inp: StemInput, onProgress: (frac: number) => v
   else {
     const split = ctx.createChannelSplitter(Math.max(2, takes));
     pre.connect(split);
-    const engine = def?.model ? await NamEngine.attach(ctx, { assetBaseUrl: '/nam/' }) : null;
+    const engine = def?.model ? await NamEngine.attach(ctx, { assetBaseUrl: asset('/nam/') }) : null;
     for (let c = 0; c < takes; c++) {
       aborted();
       let node: AudioNode = ctx.createGain();
@@ -112,13 +113,13 @@ export async function renderStem(inp: StemInput, onProgress: (frac: number) => v
       }
       if (def?.model && engine) {
         const amp = await engine.createNode();
-        await amp.loadModel(await cached(modelCache, def.model, () => fetchModel(`/amps/${def.model}`)));
+        await amp.loadModel(await cached(modelCache, def.model, () => fetchModel(asset(`/amps/${def.model}`))));
         node.connect(amp); node = amp; nodesToDispose.push(amp);
       }
       if (def?.ir && !inp.bypassCab) {
         const ir = new IrNode(ctx);
         const key = def.ir;
-        ir.load(await cached(irCache, key, () => fetchIr(ctx, `/amps/${key}`)), { mix: kind === 'bass' && !def.model ? 0.6 : 1 });
+        ir.load(await cached(irCache, key, () => fetchIr(ctx, asset(`/amps/${key}`))), { mix: kind === 'bass' && !def.model ? 0.6 : 1 });
         node.connect(ir.input); node = ir.output;
       }
       const pan = ctx.createStereoPanner();
@@ -189,7 +190,7 @@ export async function renderStem(inp: StemInput, onProgress: (frac: number) => v
   if (sendAmt > 0) {
     const send = ctx.createGain(); send.gain.value = sendAmt * DEFAULT_MASTER.reverb;
     const room = new IrNode(ctx);
-    room.load(await cached(irCache, 'plate.wav', () => fetchIr(ctx, '/amps/plate.wav')), { mix: 1 });
+    room.load(await cached(irCache, 'plate.wav', () => fetchIr(ctx, asset('/amps/plate.wav'))), { mix: 1 });
     level.connect(send); send.connect(room.input); room.output.connect(ctx.destination);
   }
 

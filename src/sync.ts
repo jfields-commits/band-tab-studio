@@ -1,6 +1,7 @@
 import * as Y from 'yjs';
 import { SongStore, toB64, fromB64 } from './store';
 import { pendingStore } from './pending';
+import { DEMO } from './base';
 
 const getToken = () => { try { return localStorage.getItem('bts-token'); } catch { return null; } };
 
@@ -16,6 +17,21 @@ export function colorFor(name: string) {
   let h = 0;
   for (const c of name.trim().toLowerCase()) h = (h * 31 + c.charCodeAt(0)) >>> 0;
   return COLORS[h % COLORS.length];
+}
+
+/** Someone who hasn't touched the song for this long is away */
+const AWAY_MS = 60_000;
+/**
+ * How often to ask the server for news, in ms (0 = not at all until the person touches the app again).
+ * Every request costs Netlify credits, so be quick only while two or more people are really working together.
+ * `idle` = since this person last did something; `peers` = seconds since each other person did.
+ */
+export function pollEvery(idle: number, peers: number[]): number {
+  if (idle > 30 * 60_000) return 0;
+  const othersActive = peers.some((s) => s * 1000 <= AWAY_MS);
+  if (othersActive) return idle > 5 * 60_000 ? 3000 : 1000;
+  if (peers.length) return idle > AWAY_MS ? 8000 : 3000; // they're away: they may come back
+  return idle > AWAY_MS ? 30_000 : 10_000; // alone
 }
 
 /** Polling sync provider for Netlify Functions + Blobs */
@@ -55,8 +71,10 @@ export class SyncProvider {
       if (origin === 'remote') return;
       this.pending.push(u);
       this.persist();
-      this.lastActivity = Date.now();
-      this.scheduleFlush();
+      this.touch();
+      if (!this.flushFailed) this.onStatus('saving');
+      // alone, a burst of edits goes out as one request (they are already safe on this device)
+      this.scheduleFlush(this.peers.length ? 300 : 1500);
     });
   }
 
@@ -95,9 +113,16 @@ export class SyncProvider {
   }
 
   /** any tap, click, key or scroll counts as being here */
-  private touch = () => { this.lastActivity = Date.now(); };
+  private touch = () => {
+    this.lastActivity = Date.now();
+    // back after a quiet spell: catch up now instead of at the next slow check
+    if (this.loaded && !this.stopped && !this.pulling && !document.hidden && Date.now() - this.lastPullTry > this.every()) this.kick();
+  };
+  private lastPullTry = 0;
+  private pulling = false;
+  private every() { return pollEvery(Date.now() - this.lastActivity, this.peers.map((p) => p.idle ?? 0)); }
   /** The person is still here without touching anything (e.g. listening to playback) */
-  markActive() { this.lastActivity = Date.now(); }
+  markActive() { this.touch(); }
 
   stop() {
     this.stopped = true;
@@ -114,6 +139,7 @@ export class SyncProvider {
   private leave = () => {
     if (this.left) return;
     this.left = true;
+    if (DEMO) return; // nobody to say goodbye to
     const body = JSON.stringify({ song: this.song, leave: this.client, seq: this.seq, token: getToken() ?? undefined });
     try {
       // a beacon survives the page closing but can't carry the sign-in header, so the token rides in the body
@@ -125,7 +151,7 @@ export class SyncProvider {
   // a hidden tab (another tab in front, phone locked or app switched away) is not "here": say goodbye now,
   // and say hello again as soon as it comes back
   private onVis = () => {
-    if (document.hidden) { this.leave(); return; }
+    if (document.hidden) { this.leave(); if (this.pending.length) void this.flush(); return; }
     if (this.stopped) return;
     this.left = false; // back: the next heartbeat has a higher seq than the goodbye
     this.lastActivity = Date.now();
@@ -140,8 +166,8 @@ export class SyncProvider {
     const c = this.cursor;
     if (c.track === track && c.bar === bar && c.beat === beat && c.string === string) return;
     this.cursor = { track, bar, beat, string };
-    this.lastActivity = Date.now();
-    this.scheduleFlush(250);
+    this.touch();
+    if (this.peers.length) this.scheduleFlush(250); // alone, nobody sees the cursor: it goes with the next heartbeat
   }
 
   private scheduleFlush(ms = 300) {
@@ -159,9 +185,10 @@ export class SyncProvider {
     if (updates.length) this.onStatus('saving');
     try {
       const body: any = { song: this.song };
-      if (present) body.presence = { client: this.client, color: this.color, ...this.cursor, idle: Math.round((Date.now() - this.lastActivity) / 1000), seq: ++this.seq };
+      if (present) body.presence = { client: this.client, color: this.color, ...this.cursor, idle: Math.round((Date.now() - this.lastActivity) / 1000), seq: ++this.seq, every: Math.ceil((this.promised = this.beat()) / 1000) };
       if (updates.length) body.update = toB64(Y.mergeUpdates(updates));
-      const r = await fetch('/api/sync', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+      const text = JSON.stringify(body);
+      const r = await fetch('/api/sync', { method: 'POST', headers: { 'content-type': 'application/json' }, body: text, keepalive: document.hidden && text.length < 60_000 });
       if (r.status === 401) {
         this.pending.unshift(...updates);
         this.inflight = [];
@@ -211,9 +238,15 @@ export class SyncProvider {
       }
     }, 'remote');
     this.lastPullOk = Date.now();
+    const alone = !this.peers.length;
     this.peers = (d.presence as Presence[]).filter((p) => p.client !== this.client);
+    if (alone && this.peers.length && this.loaded) this.scheduleFlush(10); // someone joined: show them where we are
     this.onPeers(this.peers);
   }
+
+  /** time between heartbeats: 5 s with others there, else with each (slow) check */
+  private promised = 5000;
+  private beat() { return Math.max(5000, this.every()); }
 
   private kick() {
     if (this.pollTimer) { clearTimeout(this.pollTimer); this.pollTimer = null; }
@@ -221,22 +254,25 @@ export class SyncProvider {
   }
 
   private loop = async () => {
-    if (this.stopped) return;
+    if (this.stopped || this.pulling) return;
+    this.pulling = true;
+    this.lastPullTry = Date.now();
     try {
-      if (!document.hidden) {
+      if (!document.hidden && this.every()) {
         await this.pull();
         this.onStatus(this.unsent ? (this.flushFailed ? 'offline' : 'saving') : 'online');
       }
     } catch (e) {
       if ((e as Error).message !== 'auth') this.onStatus('offline');
     }
+    this.pulling = false;
+    const ms = this.every();
     // can't reach the server: we don't know who's here, so show nobody rather than a frozen list
-    if (this.peers.length && Date.now() - this.lastPullOk > 12_000) { this.peers = []; this.onPeers([]); }
-    // poll every second while people are active, slow down when idle
-    const idle = Date.now() - this.lastActivity > 60_000 && this.peers.length === 0;
-    const ms = document.hidden ? 8000 : idle ? 4000 : this.peers.length ? 700 : 1000;
-    if (!this.stopped) this.pollTimer = window.setTimeout(this.loop, ms);
-    // heartbeat presence
-    if (!document.hidden && !this.gone && Date.now() - this.lastPresenceSent > 5000) this.scheduleFlush(10);
+    if (this.peers.length && (!ms || Date.now() - this.lastPullOk > 12_000)) { this.peers = []; this.onPeers([]); }
+    // hidden or left alone for half an hour: no checks at all; onVis and touch start them again
+    if (this.pollTimer) clearTimeout(this.pollTimer);
+    this.pollTimer = !this.stopped && !document.hidden && ms ? window.setTimeout(this.loop, ms) : null;
+    // heartbeat, if the next check would come later than the last one promised
+    if (!document.hidden && !this.gone && Date.now() - this.lastPresenceSent + ms > this.promised + 500) this.scheduleFlush(10);
   };
 }

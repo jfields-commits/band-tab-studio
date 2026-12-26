@@ -1,6 +1,7 @@
 // Web Worker: ONNX Runtime Web (lazy), models from Hugging Face with Cache Storage, then the pipeline.
 // Guitab code is MIT (see LICENSE-guitab.txt); the model weights are CC BY-NC-SA 4.0.
 
+import { asset } from '../base';
 import { runGuitabPipeline, type GuitabResult, type PipelineInput, type Stage } from './pipeline';
 import { MODEL_CACHE, type ModelDef } from './models';
 import type { DspConsts } from './vendor/dsp.js';
@@ -28,7 +29,7 @@ async function loadOrt(): Promise<Ort> {
   if (ort) return ort;
   // lazy: only the first transcription pulls ORT in. Its wasm is served from our own build (/ort/), never a CDN.
   const m: Ort = await import('onnxruntime-web/webgpu');
-  m.env.wasm.wasmPaths = { mjs: '/ort/ort-wasm-simd-threaded.jsep.mjs', wasm: '/ort/ort-wasm-simd-threaded.jsep.wasm' };
+  m.env.wasm.wasmPaths = { mjs: asset('/ort/ort-wasm-simd-threaded.jsep.mjs'), wasm: asset('/ort/ort-wasm-simd-threaded.jsep.wasm') };
   m.env.wasm.numThreads = 1; // no cross-origin isolation, so no threads
   m.env.logLevel = 'error';
   ort = m;

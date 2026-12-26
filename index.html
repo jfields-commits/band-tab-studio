@@ -12,7 +12,7 @@
       (function () {
         var id = 'console', all = ['console', 'night', 'aero', 'evil', 'metro', 'cottage', 'mac', 'luna'];
         try { var s = localStorage.getItem('bts-icon'); if (all.indexOf(s) >= 0) id = s; } catch (e) {}
-        var l = document.createElement('link'); l.rel = 'apple-touch-icon'; l.href = '/icons/' + id + '.png'; document.head.appendChild(l);
+        var l = document.createElement('link'); l.rel = 'apple-touch-icon'; l.href = '%BASE_URL%icons/' + id + '.png'; document.head.appendChild(l);
       })();
     </script>
   </head>

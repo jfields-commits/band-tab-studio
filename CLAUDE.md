@@ -36,6 +36,7 @@ Code: https://github.com/jfields-commits/band-tab-studio (branch `main`).
   everything else: Mixer, Practice, Versions, Riff bank, Export (phones: Zoom, Audio → tab). Tone, tuning and name are behind ⚙ on each track in the Mixer.
   A strip above the tab has the instruments and sections (tap = go there, hold = loop). Loop and Speed chips show by Play only while active.
   On phones the header and strip slide away while playing; a tap on the tab brings them back. No tuning chart above the tab, just the tuning name.
+- Console dashboard is the theme on someone's first visit (Joe's pick); people from before that keep Night (`firstTheme` in `src/themes.ts`).
 - Themes: Night, Frutiger Aero, Evil and Metro, Cottagecore, Mac, Desktop 2001, Console dashboard. The Y2K pack, Arcade rock, Basement show, Desktop 98,
   Platinum, Amp rig and Score Reader were removed at Joe's request; don't bring them back. Theme code only adds UI while its theme is on and must fully clean up.
   No emoji for the logo or player buttons; each theme has its own.
@@ -60,6 +61,10 @@ Code: https://github.com/jfields-commits/band-tab-studio (branch `main`).
 - Deleting a song is a soft delete with an Undo toast. A small "Recently deleted (n)" link under the list shows only when there is something in it;
   only "Delete forever" there erases a song.
 - Presence must be reliable: a goodbye can't be undone by a late heartbeat (seq), away after 60 s idle (`netlify/lib/presence.ts`).
+- Joe wants low Netlify credit use. `pollEvery` in `src/sync.ts` decides how often a song asks the server: 1 s only while someone else is active,
+  10 s alone, 30 s alone and idle, never when hidden or after 30 min idle. Don't add faster or always-on polling. Heartbeats carry `every`, so the
+  server knows how long to wait before calling someone gone (`ttlOf`). Test site builds count as production deploys (15 credits): push `staging`
+  with `[skip netlify]` unless Joe asks for a test build.
 - Never fetch from songsterr.com (their policy forbids automated access). Import works from Guitar Pro files.
 
 ## Supervisor and subagents (every change)
@@ -88,6 +93,14 @@ first decide in a line whether to hand work to a cheaper subagent in `.claude/ag
 - Test and push completed changes to main with [skip netlify] unless Joe requests a different branch or local-only work.
 - The Windows preview follows main. Only publish to Netlify when Joe explicitly requests a live deployment.
 - Bump the audio cache key in `src/studio.ts` (`RENDER_CACHE_VERSION`, now `v16`) whenever a change alters how tracks render.
+
+## The friends-and-family demo ("Try Tabulous")
+- A separate copy with no passcode and no server: `npm run build:demo` -> `dist-demo/`, for GitHub Pages at `/band-tab-studio/` (branch `gh-pages`), never Netlify.
+- **Update or publish it only when Joe says so.** Finishing a change to the app is not a reason to update the demo.
+- `src/base.ts` has `DEMO` and `asset()`. Load files from `public/` through `asset()`, or they break in the demo.
+- `src/demo/server.ts` answers every `/api/*` call from the visitor's own IndexedDB. If an API the app uses changes, change it there too (`tests/demo.test.ts`).
+- `src/demo/songs.ts` has two songs written for it. Never put the band's songs in the demo: it is public.
+- Left out on purpose: sign-in, live co-editing, Audio → tab (Guitab's weights are non-commercial, private use), Picky's AI, the bug/idea form.
 
 ## Bug reports and ideas from the band
 - Submitted from the main menu; stored in Netlify Forms (form `band-feedback`) and in the app (`/api/feedback`).
