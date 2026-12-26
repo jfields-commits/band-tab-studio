@@ -48,6 +48,7 @@ Code: https://github.com/jfields-commits/band-tab-studio (branch `main`).
 - Undo/Redo buttons show next to Editing, in edit mode only. Song rows have a ⋯ menu. The screen stays on while playing.
 - Bar numbers on every bar. Phone layout only applies under 640 px; the desktop layout stays as is.
 - The ⚙ dock sits in the lower LEFT corner because Netlify's free-plan badge is in the lower right (don't hide the badge).
+  The badge doesn't always show. On phones the Desktop 2001 clock sits at the right edge and moves over only while the badge is there (`badgeWidth` in `src/desktop.ts`).
 - iPhone audio must play with the silent switch on (`src/audiounlock.ts`: audioSession "playback" + unlock inside the tap). The cursor must not run when audio failed to start.
   Sound is shared with other apps: only Play takes it, an interruption pauses the song in place, and it is released 3 s after stopping.
 - Live guitars (`src/hq/`) use real recorded DI samples through the NAM chain, never synthetic plucks; Joe wants Songsterr-like realism. Samples are built by `scripts/prepare-hq-samples.mjs`.

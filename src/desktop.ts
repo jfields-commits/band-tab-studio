@@ -166,6 +166,24 @@ function restore(w: HTMLElement) { w.classList.remove('xp-minimized'); minimized
 // ---------- taskbar ----------
 let taskbar: HTMLElement | null = null;
 let startMenu: HTMLElement | null = null;
+let badgeObserver: MutationObserver | null = null;
+/** How much of the taskbar's right end Netlify's "Powered by Netlify" badge covers, in px (0 = no badge: it doesn't always show) */
+export function badgeWidth(bar: DOMRect, screenWidth: number): number {
+  const isBadge = (e: Element) => e.tagName === 'IFRAME' || /netlify/i.test(`${e.tagName} ${e.id} ${e.getAttribute('class') ?? ''}`);
+  const found = [...document.querySelectorAll('iframe'), ...(document.elementsFromPoint?.(screenWidth - 100, bar.top + bar.height / 2) ?? []).filter(isBadge)];
+  let room = 0;
+  for (const e of found) {
+    const r = e.getBoundingClientRect(), st = getComputedStyle(e);
+    if (r.width < 20 || r.height < 10 || r.width > screenWidth * 0.8 || st.visibility === 'hidden' || st.display === 'none' || st.opacity === '0') continue;
+    if (r.bottom > bar.top && r.top < bar.bottom && r.right > screenWidth / 2) room = Math.max(room, screenWidth - r.left);
+  }
+  return Math.ceil(room);
+}
+/** Phones: the clock sits at the right edge, and steps aside only while the badge is there */
+function clearBadge() {
+  taskbar?.style.setProperty('--xp-badge', (narrow() ? badgeWidth(taskbar.getBoundingClientRect(), innerWidth) : 0) + 'px');
+}
+const clearBadgeSoon = () => { clearBadge(); setTimeout(clearBadge, 700); };
 function buildTaskbar() {
   taskbar = el('div', 'xp-taskbar');
   const start = el('button', 'xp-start');
@@ -185,6 +203,7 @@ function buildTaskbar() {
   const tick = () => {
     const now = new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
     clock.textContent = narrow() ? now.replace(/\s?[AP]\.?M\.?$/i, '') : now; // no room for AM/PM on phones
+    clearBadge();
   };
   tick(); clockTimer = window.setInterval(tick, 15000);
   clock.title = new Date().toLocaleDateString([], { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' });
@@ -192,6 +211,12 @@ function buildTaskbar() {
   taskbar.append(start, quick, tasks, tray);
   document.body.append(taskbar);
   document.addEventListener('pointerdown', closeStartOutside, true);
+  // the badge is added to the page after it loads, and can be taken away again
+  badgeObserver = new MutationObserver(clearBadgeSoon);
+  badgeObserver.observe(document.documentElement, { childList: true });
+  badgeObserver.observe(document.body, { childList: true });
+  window.addEventListener('resize', clearBadgeSoon);
+  clearBadgeSoon();
 }
 function renderTasks() {
   const tasks = taskbar?.querySelector('.xp-tasks');
@@ -352,6 +377,8 @@ function unmount() {
   if (!mounted) return;
   mounted = false;
   observer?.disconnect(); observer = null;
+  badgeObserver?.disconnect(); badgeObserver = null;
+  window.removeEventListener('resize', clearBadgeSoon);
   clearInterval(clockTimer); clearTimeout(pickyTimer);
   closeStart();
   document.removeEventListener('pointerdown', closeStartOutside, true);

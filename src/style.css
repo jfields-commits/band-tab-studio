@@ -562,9 +562,9 @@ html[data-theme] body { transition: background .3s; }
   [data-theme=luna] .library.xp-window > .lib-top { padding-left: 8px; padding-right: 8px; }
   [data-theme=luna] .lib-top button:not(.account-btn) { padding: 4px 8px; min-height: 44px; min-width: 40px; white-space: nowrap; }
   [data-theme=luna] .lib-top .who { max-width: 56px; margin: 0 2px; }
-  /* taskbar: Start, the window's button, the clock; the right 193px is under Netlify's badge */
+  /* taskbar: Start, the window's button, the clock at the right edge. --xp-badge is the room Netlify's badge takes, set by desktop.ts only while it shows */
   .xp-quick, .xp-tray-ic { display: none; }
-  .xp-taskbar { padding-right: max(193px, env(safe-area-inset-right, 0px)); }
+  .xp-taskbar { padding-right: max(var(--xp-badge, 0px), env(safe-area-inset-right, 0px)); }
   .xp-start { gap: 3px; font-size: 14px !important; padding: 0 9px 0 6px !important; }
   .xp-tasks { padding: 0 3px; }
   .xp-task { flex: 1; height: 36px; padding: 0 4px !important; }
