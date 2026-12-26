@@ -1,6 +1,7 @@
 import './selection.css';
 import { buildDock } from './dock';
-import { setScoreReaderLayout, renderReaderTracks } from './score-reader';
+import { icon } from './icons';
+import { renderReaderTracks } from './trackstrip';
 import * as alphaTab from '@coderline/alphatab';
 import { SongStore, SongSnap } from './store';
 import './tone-panel.css';
@@ -63,7 +64,6 @@ export class Editor {
   private statusEl!: HTMLSpanElement;
   private peersEl!: HTMLDivElement;
   private trackList!: HTMLDivElement;
-  private readerTracks!: HTMLElement;
   private drawer!: HTMLDivElement;
   private drawerTab = '';
   private titleInput!: HTMLInputElement;
@@ -106,7 +106,6 @@ export class Editor {
     this.sync.color = colorFor(userName);
     this.palette = new Palette(this.host(), () => { this.palette.hide(); this.drawOverlay(); });
     this.root = this.buildUI();
-    setScoreReaderLayout(this.root, currentTheme().id === 'score-reader');
     this.versions = new Versions({
       songId,
       snap: () => this.store.snap(),
@@ -224,7 +223,6 @@ export class Editor {
   }
 
   private onTheme = (e: CustomEvent<Theme>) => {
-    setScoreReaderLayout(this.root, e.detail.id === 'score-reader');
     const c = e.detail.score;
     const r: any = this.api.settings.display.resources;
     const C = alphaTab.model.Color;
@@ -1223,7 +1221,7 @@ export class Editor {
     // a moment after stopping (the last notes ring out first) the phone's sound is free for other apps again
     clearTimeout(this.releaseTimer);
     if (!playing) this.releaseTimer = window.setTimeout(() => { if (!this.starting && !this.studio?.sounding && this.api?.playerState !== alphaTab.synth.PlayerState.Playing) releaseAudio(this.studio?.ctx); }, 3000);
-    if (this.playBtn) { this.playBtn.textContent = playing ? '❚❚' : '▶'; this.playBtn.title = playing ? 'Pause (Space)' : 'Play (Space)'; }
+    if (this.playBtn) { this.playBtn.classList.toggle('playing', playing); this.playBtn.replaceChildren(icon(playing ? 'pause' : 'play')); this.playBtn.setAttribute('aria-label', playing ? 'Pause' : 'Play'); this.playBtn.title = playing ? 'Pause (Space)' : 'Play (Space)'; }
   }
   /** Loop the selection (or the whole song). `fresh` false: the score was redrawn, keep looping the same bars. */
   private applyLoop(fresh = true) {
@@ -1698,8 +1696,8 @@ export class Editor {
     });
     this.titleInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') this.titleInput.blur(); });
 
-    this.playBtn = h('button', { class: 'play', title: 'Play (Space)', onclick: () => this.togglePlay() }, '▶');
-    const stop = h('button', { title: 'Stop', 'aria-label': 'Stop', onclick: () => this.api?.stop() }, '■');
+    this.playBtn = h('button', { class: 'play', title: 'Play (Space)', 'aria-label': 'Play', onclick: () => this.togglePlay() }, icon('play'));
+    const stop = h('button', { title: 'Stop', 'aria-label': 'Stop', onclick: () => this.api?.stop() }, icon('stop'));
     const speedVal = h('span', { class: 'val' }, '100%');
     const speed = h('input', { type: 'range', min: '25', max: '150', step: '5', value: '100', title: 'Playback speed' });
     this.setSpeed = (v) => { this.speedNow = v; speed.value = String(v); speedVal.textContent = v + '%'; if (this.api) this.api.playbackSpeed = v / 100; };
@@ -1757,8 +1755,8 @@ export class Editor {
     for (const s of [from, by]) s.addEventListener('change', () => { if (this.trainer) startTrainer(); });
     this.onTrainer();
     const trainer = h('div', { class: 'trainer' }, trainBtn, h('div', { class: 'trainer-row' }, h('label', null, 'Start at', from), h('label', null, 'Each pass', by)), trainNote);
-    this.undoBtn = h('button', { class: 'undo-btn', title: 'Undo (Ctrl+Z)', 'aria-label': 'Undo', disabled: true, onclick: () => this.action('undo') }, '↶');
-    this.redoBtn = h('button', { class: 'undo-btn', title: 'Redo (Ctrl+Shift+Z)', 'aria-label': 'Redo', disabled: true, onclick: () => this.action('redo') }, '↷');
+    this.undoBtn = h('button', { class: 'undo-btn', title: 'Undo (Ctrl+Z)', 'aria-label': 'Undo', disabled: true, onclick: () => this.action('undo') }, icon('undo'));
+    this.redoBtn = h('button', { class: 'undo-btn', title: 'Redo (Ctrl+Shift+Z)', 'aria-label': 'Redo', disabled: true, onclick: () => this.action('redo') }, icon('redo'));
     for (const ev of ['stack-item-added', 'stack-item-popped', 'stack-cleared'] as const) this.store.undo.on(ev, this.updateUndo);
     window.addEventListener('resize', this.fitTitle);
     this.titleInput.addEventListener('input', this.fitTitle);
@@ -1777,7 +1775,6 @@ export class Editor {
     const zoom = this.zoomSelect(window.innerWidth < 640 ? 0.8 : 1.05);
 
     this.trackList = h('div', { class: 'tracks' });
-    this.readerTracks = h('nav', { class: 'reader-tracks', 'aria-label': 'Score tracks', hidden: true });
     this.drawer = h('div', { class: 'drawer hidden' });
 
     // tone lives in each instrument's ⚙ settings; export in the corner menu
@@ -1793,7 +1790,6 @@ export class Editor {
         this.peersEl,
         tabBtns,
       ),
-      this.readerTracks,
       h('div', { class: 'transport' },
         this.playBtn, stop, this.posEl, (this.busyEl = h('span', { class: 'busy' })),
         palBtn, this.undoBtn, this.redoBtn,
@@ -1827,7 +1823,7 @@ export class Editor {
   // ======================= corner menu (bottom right) =======================
   private cornerPanel: HTMLDivElement | null = null;
   private buildCornerMenu(): HTMLElement {
-    const btn = h('button', { class: 'corner-btn', title: 'Sound, export and song options', 'aria-label': 'Song settings' }, '⚙');
+    const btn = h('button', { class: 'corner-btn', title: 'Sound, export and song options', 'aria-label': 'Song settings' }, icon('gear'));
     const wrap = h('div', { class: 'corner-menu' }, btn);
     const close = () => { this.cornerPanel?.remove(); this.cornerPanel = null; btn.classList.remove('on'); document.removeEventListener('pointerdown', outside, true); };
     const outside = (e: Event) => { if (this.cornerPanel && !wrap.contains(e.target as Node)) close(); };
@@ -1908,7 +1904,6 @@ export class Editor {
   }
 
   private renderTrackControls(tracks: SongSnap['tracks']) {
-    renderReaderTracks(this.readerTracks, tracks, this.track, (i) => this.selectTrack(i));
     this.trackList.innerHTML = '';
     this.trackList.append(h('div', { class: 'side-title' }, 'Tracks'));
     tracks.forEach((t, i) => {

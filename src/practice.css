@@ -7,7 +7,6 @@
 .song-strip::-webkit-scrollbar { display: none; }
 .song-strip[hidden] { display: none; }
 .song-strip :is(.strip-tracks, .strip-sections) { display: flex; align-items: center; gap: 6px; flex: none; }
-.song-strip .reader-tracks-label { display: none; }
 .song-strip button { flex: none; max-width: 180px; overflow: hidden; text-overflow: ellipsis; padding: 5px 12px; font-size: 13px; border-radius: 16px; touch-action: manipulation; }
 .song-strip .reader-track[aria-pressed=true] { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 700; }
 .strip-sections:not(:empty) { border-left: 1px solid var(--line); padding-left: 10px; margin-left: 4px; }
@@ -17,9 +16,6 @@
 .strip-section.looping { background: color-mix(in srgb, var(--accent) 24%, var(--panel2)); border-color: var(--accent); color: var(--text); font-weight: 700; }
 .strip-section.looping::before { content: '⟲ '; }
 /* Score Reader has its own instrument row */
-[data-theme=score-reader] .strip-tracks { display: none; }
-[data-theme=score-reader] .strip-sections { border-left: 0; padding-left: 8px; margin: 0; }
-[data-theme=score-reader] .song-strip:not(:has(.strip-section)) { display: none; }
 
 /* Speed trainer, in the Practice panel */
 .trainer { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: 8px; }

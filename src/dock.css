@@ -76,7 +76,7 @@
 }
 .song-dock .dock-actions button { min-height: 38px; padding: 5px; white-space: normal; }
 /* Picky stands in that corner in these two themes */
-[data-theme=luna] .song-dock, [data-theme=win98] .song-dock { left: 84px; }
+[data-theme=luna] .song-dock { left: 84px; }
 @media (max-width: 720px) {
   .main:has(> .drawer:not(.hidden)) .song-dock { display: none; }
 }
@@ -84,8 +84,8 @@
   .song-dock { left: 8px; bottom: calc(8px + env(safe-area-inset-bottom, 0px)); padding: 4px; gap: 4px; }
   /* Netlify's badge takes the right 193 px, which leaves 182 px on the narrowest current iPhones */
   .song-dock .dock-toggle { padding: 6px 5px; font-size: 12.5px; }
-  [data-theme=luna] .song-dock, [data-theme=win98] .song-dock { left: 70px; bottom: 40px; }
-  :is([data-theme=luna], [data-theme=win98]) .song-dock :is(.dock-panel, .corner-panel) { left: -60px; }
+  [data-theme=luna] .song-dock { left: 70px; bottom: 40px; }
+  [data-theme=luna] .song-dock :is(.dock-panel, .corner-panel) { left: -60px; }
   body:has(.editor) #toasts { bottom: calc(76px + env(safe-area-inset-bottom, 0px)); }
 }
 @media print { .song-dock { display: none; } }

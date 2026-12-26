@@ -7,8 +7,7 @@ import { BeatData, DURATIONS, barTiming, restsToFill } from './model';
 import { currentTheme } from './themes';
 
 function pickyTheme() {
-  const id = currentTheme().id;
-  return id === 'luna' || id === 'win98';
+  return currentTheme().id === 'luna';
 }
 
 export interface PickyAction {
