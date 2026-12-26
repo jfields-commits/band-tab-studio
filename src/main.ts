@@ -1,6 +1,5 @@
 import { importAccept } from './import-accept';
 import './style.css';
-import './score-reader.css';
 import { setToken } from './auth-fetch';
 import { applyTheme, themePicker } from './themes';
 import * as Y from 'yjs';
@@ -11,18 +10,13 @@ startUpdateCheck();
 import { initDesktopTheme } from './desktop';
 initDesktopTheme();
 import { initPicky } from './picky';
-import { initDesktop98Theme } from './desktop98';
-initDesktop98Theme();
-import { initPlatinumTheme } from './platinum';
-initPlatinumTheme();
-import { initRigTheme } from './rig';
-initRigTheme();
 import { initConsoleTheme } from './console';
 initConsoleTheme();
 import { initFrutigerTheme } from './frutiger';
 initFrutigerTheme();
 import { h, toast, promptText, confirmBox, modal, popupMenu } from './ui';
 import './practice.css';
+import { logo } from './icons';
 import './hq/hq.css';
 import type { Editor } from './editor';
 
@@ -54,7 +48,7 @@ async function boot() {
 function showSetup() {
   app.innerHTML = '';
   app.append(h('div', { class: 'center' }, h('div', { class: 'card wide' },
-    h('div', { class: 'logo' }, '🎸 ', h('span', { class: 'logo-text' }, 'Tabulous')),
+    logo(),
     h('h2', null, 'One more setup step'),
     h('p', null, 'The band passcode isn’t set yet. In Netlify, open this project → Project configuration → Environment variables, and add:'),
     h('ul', null,
@@ -83,7 +77,7 @@ function showLogin() {
   };
   pass.addEventListener('keydown', (e) => { if (e.key === 'Enter') void go(); });
   app.append(h('div', { class: 'center' }, h('div', { class: 'card' },
-    h('div', { class: 'logo' }, '🎸 Tabulous'),
+    logo(),
     h('p', { class: 'muted' }, 'Write and play your band’s songs together.'),
     name, pass, err,
     h('button', { class: 'primary big', onclick: go }, 'Enter'),
@@ -139,7 +133,7 @@ async function showLibrary() {
   const search = h('input', { class: 'lib-search', type: 'search', placeholder: 'Search songs, sections, notes…', 'aria-label': 'Search songs', value: libQuery });
   app.append(h('div', { class: 'library' }, importInput,
     h('header', { class: 'lib-top' },
-      h('div', { class: 'logo' }, '🎸 Tabulous'),
+      logo(),
       h('div', { class: 'spacer' }),
       h('button', { class: 'ghost feedback-btn', title: 'Report a bug or suggest a feature', onclick: () => openFeedback(songsCache) }, '💬', h('span', { class: 'fb-label' }, ' Bug / idea')),
       themePicker(),
