@@ -22,6 +22,7 @@
 //   - release noise (the real string noise recorded for each key) when a long note is lifted off
 // Pick and string noise only come from the recordings; nothing is synthesised.
 import { ROOT } from '../base';
+import contacts from './legato.json';
 import { scheduleTake, techniqueCurve, rng, DI_RMS_REF, type NoteEvent, type TakeOpts, type Scheduled } from './schedule';
 
 export type SampleSetId = 'guitar-dist' | 'guitar-clean' | 'bass';
@@ -181,6 +182,19 @@ export function layersFor(vel: number, dyns: Dynamic[]): { layers: Layer[]; trim
 /** velocity of a note as played: ghost notes soft, accents hard */
 export const playedVel = (ev: NoteEvent, humanize = 1) => Math.max(0.05, Math.min(1, ev.vel * (ev.ghost ? 0.5 : 1) * (ev.acc ? 1.22 : 1) * humanize));
 
+// Two players at each of three positions. Borrow only the first few
+// milliseconds of nearby picks to keep the timbre and decay of the
+// correct fret. Resolve the same key before and after worker transfer.
+function alternateAttack(bank: SampleBank, ev: NoteEvent, art: Articulation, key: number) {
+  if (!bank.manifest.samples[0]?.string || !ev.pickIndex || ev.pickIndex % 3 === 0 ||
+      (art !== 'palm' && art !== 'sustain')) return [];
+  // Guitar-TECHS covers frets 0..22, with string 6 also covering extended ranges.
+  const open = [0, 64, 59, 55, 50, 45, 40][Math.min(6, ev.string)];
+  const near = key === open + 22 ? -1 : 1;
+  const other = key === open ? 2 : key === open + 22 ? -2 : -1;
+  return bank.rrList(art, key + (ev.pickIndex % 3 === 1 ? near : other), 'mf');
+}
+
 /** Which articulation, key and layers play a note */
 export function planNote(bank: SampleBank, ev: NoteEvent, vel: number, ctx: PlanCtx = {}): NotePlan | null {
   let art: Articulation = 'sustain';
@@ -212,6 +226,7 @@ export function requiredEntries(source: SampleBank, events: NoteEvent[]): Sample
       const p = planNote(bank, ev, playedVel(ev, h), { prevPitch: prev });
       if (!p) continue;
       for (const l of p.layers) add(p.art, p.key, l.dyn);
+      for (const alternate of alternateAttack(bank, ev, p.art, p.key)) need.set(alternate.file, alternate);
       if (p.releaseKey !== null && ev.dur >= RELEASE_MIN_DUR) add('release', p.releaseKey, null);
     }
     if (ev.legato) {
@@ -285,6 +300,13 @@ function bodyNote(pitch: number) {
   return { file: `fsbs1/${key}.mp3`, pitch: key + cents / 100 };
 }
 
+// Only the finger contact is borrowed. Sustain, tuning and techniques still
+// come from the original string. Slides never get a finger attack.
+function contactFor(ev: NoteEvent) {
+  if (!ev.legato || !ev.finger || ev.pm || ev.dead || ev.stacc) return undefined;
+  return contacts[ev.finger].reduce((a, b) => Math.abs(a.pitch - ev.pitch) <= Math.abs(b.pitch - ev.pitch) ? a : b);
+}
+
 function decodeOnce(url: string, io: SampleIO) {
   let p = decoded.get(url);
   if (!p) { p = io.pcm(url); p.catch(() => decoded.delete(url)); decoded.set(url, p); }
@@ -309,10 +331,14 @@ export async function loadInstrument(set: SampleSetId, events: NoteEvent[], io: 
       const manifest = await pending;
       if (manifest.set !== set || !manifest.samples.length) throw new Error('Invalid DI bank');
       const bank = await decodeBank(set, events, io, ROOT, manifest);
-      const body = new Set(events.filter(e => !e.dead).map(e => bodyNote(e.pitch).file));
-      await Promise.all([...body].map(async file => {
+      const layers = new Set(events.filter(e => !e.dead).map(e => bodyNote(e.pitch).file));
+      for (const ev of events) {
+        const contact = contactFor(ev);
+        if (contact) layers.add(contact.file);
+      }
+      await Promise.all([...layers].map(async file => {
         try { bank.data.set(file, await decodeOnce(sampleUrl(set, file), io)); }
-        catch (error) { console.warn('FreePats layer unavailable, keeping Guitar-TECHS', file, error); }
+        catch (error) { console.warn('Optional guitar layer unavailable, keeping Guitar-TECHS', file, error); }
       }));
       return bank;
     } catch (error) {
@@ -362,6 +388,8 @@ export function bankFromPayload(p: BankPayload): SampleBank {
 export interface SampleTakeOpts extends Pick<TakeOpts, 'sr' | 'seed' | 'tuning' | 'loose' | 'length'> {
   /** 0 for the first take, 1 for the second of a double-tracked part: they start on different round robins */
   takeIndex?: number;
+  /** 0 = even picking, 1 = strongest variation. */
+  human?: number;
   /**
    * Palm-mute treatment. default: the HQ render (a closing low-pass and a fast fade). 'punch': live playback into the heavy
    * amp chain: a brighter pick that closes faster, a quicker fade and a hard stop after ~150 ms, so chugs stop dead
@@ -406,6 +434,7 @@ export function renderSampleTake(events: NoteEvent[], source: SampleBank, o: Sam
   const out = new Float32Array(Math.max(1, o.length));
   const sched = scheduleTake(events, o);
   const take = o.takeIndex ?? 0;
+  const human = Math.min(1, Math.max(0, o.human ?? 0.5));
   const sr = o.sr;
   const lastRr = new Map<string, number>();
 
@@ -428,7 +457,12 @@ export function renderSampleTake(events: NoteEvent[], source: SampleBank, o: Sam
     if (start >= out.length) continue;
     const prev = prevOf.get(sc);
     const touching = prev && sc.start - prev.stop < 0.05; // the previous note is still ringing or was just stopped
-    const vel = playedVel(ev, 0.94 + 0.12 * r());
+    // On the single-dynamic DI bank vary both stroke weight and attack.
+    // Preserve the explicit dynamics, including accents and ghost notes.
+    const stroke = bank.manifest.samples[0]?.string && ev.pickUp !== undefined
+      ? (ev.pickUp ? -0.095 : 0.055) + (ev.onBeat && !ev.acc && !ev.ghost ? 0.055 : 0) : 0;
+    const variation = bank.manifest.samples[0]?.string ? human : 0.5;
+    const vel = playedVel(ev, 1 + variation * ((r() - 0.5) * 0.24 + stroke));
     const plan = planNote(bank, ev, vel, { prevPitch: touching ? prev!.ev.pitch : undefined });
     if (!plan) continue;
     const art = plan.art;
@@ -452,12 +486,19 @@ export function renderSampleTake(events: NoteEvent[], source: SampleBank, o: Sam
     const body = pick.string && !ev.dead ? bodyNote(ev.pitch) : undefined;
     const layer = body && bank.data.get(body.file);
     if (layer && body) names.push(body.file);
+    const alternatives = alternateAttack(bank, ev, art, plan.key);
+    const alternate = alternatives.find(e => e.rr === pick.rr) ?? alternatives[0];
+    const pickPcm = alternate && bank.pcm(alternate);
+    if (pickPcm) names.push(alternate.file);
+    const contact = touching && pick.string ? contactFor(ev) : undefined;
+    const finger = contact && bank.data.get(contact.file);
+    if (finger && contact) names.push(contact.file);
     if (!skip) log?.push({ index: sc.index, art, key: plan.key, file: names[0], rr: pick.rr, layers: names });
 
     const legatoSoft = ev.legato && art === 'sustain'; // no pick: start after the pick transient
     const curve = techniqueCurve(ev);
     const moving = !!(ev.bend?.length || ev.vib || ev.slideIn || ev.slideOut);
-    const detune = (r() * 2 - 1) * 0.012;
+    const detune = (r() * 2 - 1) * 0.024 * human;
     const baseSemis = ev.pitch - plan.key - (pick.tune ?? bank.tuneOf(art, plan.key)) / 100 + detune;
     const kRate = bank.manifest.sampleRate / sr;
     let rate = Math.pow(2, baseSemis / 12) * kRate;
@@ -466,19 +507,31 @@ export function renderSampleTake(events: NoteEvent[], source: SampleBank, o: Sam
     if (pick.string) gain *= art === 'palm' ? 0.30 : 0.50;
     const pmx = art === 'palm' ? PM : ev.pm && ev.connectedPick ? PM_RUN : ev.pm && o.pm === 'punch' ? PM_PUNCH : PM;
     const pmTau = pmx.ampTau * (0.85 + 0.3 * r());
-    const dampSec = nextLegato.has(sc) ? Math.max(sc.damp, 0.04) : ev.connectedPick ? Math.max(sc.damp, 0.032) : sc.damp;
+    // The pre-amp fade must leave some string for the post-cab gate to
+    // release. Keep it inside the first third of a written rest.
+    const tail = ev.pm && !ev.dead && !ev.stacc ? Math.min(0.03, Math.max(0, (ev.restAfter ?? 0) / 3 - sc.damp)) : 0;
+    const dampSec = nextLegato.has(sc) ? Math.max(sc.damp, 0.04) : ev.connectedPick ? Math.max(sc.damp, 0.032) : sc.damp + tail;
     const total = skip ? 0 : Math.min(out.length - start, Math.round((Math.min(sc.stop - sc.start, 12) + dampSec) * sr));
     const dampStart = Math.min((sc.stop - sc.start) * sr, pmx === PM_PUNCH ? PM_PUNCH.hold * sr : Infinity), dampLen = Math.max(8, dampSec * sr);
-    const fadeIn = Math.round((legatoSoft || art === 'hammer' ? 0.012 : ev.connectedPick ? 0.004 : 0.0015) * sr);
+    const attack = (ev.connectedPick ? 0.004 : 0.0015) * (1 - 2 * human * stroke);
+    const fadeIn = Math.round((finger ? 0.002 : legatoSoft || art === 'hammer' ? 0.012 : attack) * sr);
     let pos = legatoSoft ? LEGATO_OFFSET * bank.manifest.sampleRate : 0;
     // A recorded mute already contains the pick, hand damping and natural decay.
     // Follow bends, vibrato and slides with the same rate ratio. Ease the second
     // pick in behind the real attack, then damp it under a palm or let it ring.
     const ratio = body ? 2 ** ((ev.pitch + detune - body.pitch - baseSemis) / 12) : 1;
     let layerPos = pos;
-    const layerLevel = ev.pm ? 0.38 : 0.48;
-    const layerDecay = ev.pm ? Math.exp(-1 / (sr * (ev.connectedPick ? 0.16 : 0.105))) : 1;
+    // Higher fretted mutes need less of the sustained second guitar.
+    const pressure = Math.min(1, Math.max(0, ev.fret) / 8);
+    const layerLevel = ev.pm ? 0.38 - 0.20 * pressure : 0.48;
+    const layerDecay = ev.pm ? Math.exp(-1 / (sr * (ev.connectedPick ? 0.16 : 0.105) * (1 - 0.30 * pressure))) : 1;
     let layerGain = layerLevel;
+    const transient = finger ?? pickPcm;
+    const transientPitch = contact?.pitch ?? (alternate && alternate.keycenter + (alternate.tune ?? 0) / 100);
+    const transientRatio = transientPitch ? 2 ** ((ev.pitch + detune - transientPitch - baseSemis) / 12) : 1;
+    let transientPos = 0;
+    const blendEnd = sr * (finger ? 0.085 : 0.041);
+    const blendFade = sr * (finger ? 0.065 : 0.024);
     const lpOn = ev.dead || (ev.pm && art !== 'palm');
     const lp = ev.dead ? DEAD : pmx;
     let y = 0, a = 1;
@@ -497,6 +550,13 @@ export function renderSampleTake(events: NoteEvent[], source: SampleBank, o: Sam
           layerGain *= layerDecay;
           ended = false;
         }
+      }
+      if (transient && i < blendEnd && transientPos < transient.length - 4) {
+        // Crossfade the real pick or finger contact into the original string.
+        const mix = Math.min(1, (blendEnd - i) / blendFade, (transient.length - 4 - transientPos) / 1200);
+        v = v * (1 - 0.78 * mix) + read(transient, transientPos) * (0.84 * mix);
+        transientPos += rate * transientRatio;
+        ended = false;
       }
       if (ended) break;
       v *= gain;

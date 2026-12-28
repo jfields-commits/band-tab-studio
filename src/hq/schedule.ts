@@ -17,6 +17,11 @@ export interface NoteEvent {
   pm?: boolean;
   /** Playback only: a picked single note directly followed by another note. */
   connectedPick?: boolean;
+  /** Performance metadata computed from the score, before splitting playback into windows. */
+  onBeat?: boolean;
+  pickIndex?: number;
+  pickUp?: boolean;
+  restAfter?: number;
   dead?: boolean;
   ghost?: boolean;
   acc?: boolean;
@@ -24,6 +29,8 @@ export interface NoteEvent {
   stacc?: boolean;
   /** hammer-on, pull-off or legato slide arrival: no pick */
   legato?: boolean;
+  /** A fretting-hand transition, distinct from an unpicked slide. */
+  finger?: 'hammer-on' | 'pull-off';
   slideIn?: 'below' | 'above';
   /** 'shift' and 'legato' glide to the next note (slideTo semitones away); 'down' / 'up' fall off the end */
   slideOut?: 'down' | 'up' | 'shift' | 'legato';
@@ -145,23 +152,65 @@ export function scheduleTake(events: NoteEvent[], o: Pick<TakeOpts, 'seed' | 'lo
 /** Level of the DI: root-mean-square of a loud reference riff, matched to the soundfont DI that the NAM gain staging was set against */
 export const DI_RMS_REF = 0.085;
 
-/** onsets with palm-mute flags, for the palm-mute filter automation after the cab */
-export function pmOnsets(events: NoteEvent[]): { t: number; pm: boolean; n: number; dur: number; connectedPick?: boolean }[] {
-  const groups = new Map<number, { t: number; all: boolean; n: number; dur: number; connectedPick?: boolean }>();
-  for (const e of events) {
-    const g = groups.get(e.chord);
-    if (!g) groups.set(e.chord, { t: e.t, all: !!e.pm, n: 1, dur: e.dur, connectedPick: e.connectedPick });
-    else { g.t = Math.min(g.t, e.t); g.all = g.all && !!e.pm; g.n++; g.dur = Math.max(g.dur, e.dur); }
-  }
-  return [...groups.values()].sort((a, b) => a.t - b.t).map((g) => ({ t: g.t, pm: g.all, n: g.n, dur: g.dur, ...(g.connectedPick ? { connectedPick: true } : {}) }));
+interface MuteOnset {
+  t: number;
+  pm: boolean;
+  n: number;
+  dur: number;
+  connectedPick?: boolean;
+  shortStop?: boolean;
+  fret?: number;
 }
 
+/** One gate per stroke, including any explicit short stop in the chord. */
+export function pmOnsets(events: NoteEvent[]): MuteOnset[] {
+  const groups = new Map<number, MuteOnset>();
+  for (const e of events) {
+    let g = groups.get(e.chord);
+    if (!g) {
+      g = { t: e.t, pm: !!e.pm, n: 1, dur: e.dur };
+      if (e.connectedPick) {
+        g.connectedPick = true;
+        if (e.pm && e.fret > 0) g.fret = e.fret;
+      }
+      groups.set(e.chord, g);
+    } else {
+      g.t = Math.min(g.t, e.t);
+      g.pm = g.pm && !!e.pm;
+      g.n++;
+      g.dur = Math.max(g.dur, e.dur);
+    }
+    if (e.dead || e.stacc) g.shortStop = true;
+  }
+  return [...groups.values()].sort((a, b) => a.t - b.t);
+}
 
 /** Keep the body of successive picked notes. Compare score times, before
  * humanization, so the two takes agree about rests and articulations. */
 export function connectPicks(events: NoteEvent[]): NoteEvent[] {
   const ordered = [...events].sort((a, b) => a.t - b.t);
-  return ordered.map((e, i) => {
+  const counts = new Map<string, number>();
+  let lastTime = -Infinity, lastEnd = -Infinity, pickUp = false;
+  let nextIndex = 0;
+  return ordered.map((note, i) => {
+    // One motion across the strings. Restart on a downstroke after a rest,
+    // and respect explicit pick directions in the score.
+    if (note.t !== lastTime) {
+      pickUp = note.up ?? (!note.legato && note.t - lastEnd < 0.012 && note.t - lastTime < 0.32 && !pickUp);
+      lastTime = note.t;
+      lastEnd = note.t + note.dur;
+      nextIndex = i + 1;
+      while (ordered[nextIndex]?.t === note.t) nextIndex++;
+    }
+    lastEnd = Math.max(lastEnd, note.t + note.dur);
+    const e = { ...note };
+    if (!e.legato && !e.dead && !e.stacc) {
+      const id = e.string + '/' + e.pitch + '/' + !!e.pm;
+      e.pickIndex = counts.get(id) ?? 0;
+      counts.set(id, e.pickIndex + 1);
+      e.pickUp = e.up ?? pickUp;
+      if (e.pm) e.restAfter = Math.max(0, (ordered[nextIndex]?.t ?? Infinity) - e.t - e.dur);
+    }
     const next = ordered[i + 1];
     if (!next || e.dead || e.stacc || e.letRing || e.legato || e.acc || e.ghost ||
         ordered[i - 1]?.chord === e.chord || next.chord === e.chord ||

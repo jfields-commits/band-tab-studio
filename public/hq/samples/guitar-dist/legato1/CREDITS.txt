@@ -1,0 +1,11 @@
+Finger transitions adapted from EG-IPT Dataset (Electric Guitar Instrumental
+Playing Techniques), Marco Fiorini, Nicolas Brochec, Joakim Borg and
+Riccardo Pasini, 2025. https://doi.org/10.5281/zenodo.15205644
+Creative Commons Attribution 4.0 International
+https://creativecommons.org/licenses/by/4.0/
+
+Selected individual bridge direct-input hammer-ons and pull-offs were cut
+around finger contact, filtered, resampled, level matched, faded and encoded
+as mono MP3s. The player retunes and blends them with its own sustain layer.
+See scripts/prepare-legato.py for original file identifiers and cut positions.
+No endorsement is implied.

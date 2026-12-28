@@ -70,13 +70,23 @@ export function buildTightener(ctx: BaseAudioContext, d: TightenerDef): Chunk {
 export const PLAY_SAMPLED_AMPS = ['clean', 'crunch', 'highgain', 'tightRhythm', 'scoopedRhythm', 'midLead'];
 export const isSampledAmp = (amp: string) => PLAY_SAMPLED_AMPS.includes(amp);
 
-// ---------- palm mutes: darken, lift, ease off, and stop dead ----------
-export interface PlayPmEvent { connectedPick?: boolean; t: number; pm: boolean; n?: number; /** sounding length of the chord, s */ dur?: number }
+// ---------- palm mutes: darken, lift, ease off, and gate ----------
+export interface PlayPmEvent {
+  connectedPick?: boolean;
+  fret?: number;
+  /** Dead or staccato articulation keeps the quick gate release. */
+  shortStop?: boolean;
+  t: number;
+  pm: boolean;
+  n?: number;
+  /** Sounding length of the chord in seconds. */
+  dur?: number;
+}
 
 /**
  * Joe's rules stay: palm mutes are darker (the low-pass closes fast after the pick) and fade, and sit about 1.5 dB above
  * the other notes. On top of that the chug gets a noise-gate-like release: the level eases to `gainEnd` and, after
- * `gateAfter` seconds (or most of a short note), drops to `gateFloor` so it stops dead instead of ringing on.
+ * `gateAfter` seconds (or most of a short note), drops to `gateFloor`. A rest gives an isolated chug room to fade a little longer.
  */
 export const PLAY_PM = {
   liftDb: 1.5,
@@ -110,15 +120,30 @@ export function schedulePlayPm(f: AudioParam, g: AudioParam, ev: PlayPmEvent[] |
       f.setTargetAtTime(P.endHz * (0.9 + 0.2 * rand(i, 6)), tt + 0.004, P.tau * (0.85 + 0.35 * rand(i, 7)));
       const top = lift * (0.97 + 0.06 * rand(i, 8));
       g.setTargetAtTime(top, tt, e.connectedPick ? 0.004 : 0.001);
-      // Keep a short note's decay and gate out of the next pick, even after a seek.
+      // Give the gain time to recover before the next note starts its attack automation.
       const next = ev[i + 1];
       const attack = next ? when + next.t - at - (next.pm ? P.lead : 0) : Infinity;
-      const len = Math.min(P.gateAfter, (e.dur ?? P.gateAfter) * P.gateFrac);
-      const close = P.gate && !e.connectedPick ? when + e.t - at + len : Infinity;
+      const recoverAt = attack - 0.006;
+      const onset = when + (e.t - at);
+      const dur = e.dur ?? P.gateAfter;
+      const gateAt = onset + Math.min(P.gateAfter, dur * P.gateFrac);
+      const restHold = 0.012;
+      const restTau = P.gateTau + 0.006;
+      // Let the longer release complete at least 95% of its drop before recovery begins.
+      const restRelease = !e.shortStop && onset + dur < recoverAt && gateAt + restHold + 3 * restTau <= recoverAt;
+      const close = P.gate && !e.connectedPick && gateAt < recoverAt ? gateAt + (restRelease ? restHold : 0) : Infinity;
       if (tt + P.decayDelay < Math.min(attack, close)) {
-        g.setTargetAtTime((e.connectedPick ? 0.86 : P.gainEnd) * lift, tt + P.decayDelay, e.connectedPick ? 0.085 : P.decayTau);
+        // Keep the initial lift. Ease the extra ringing of fretted runs
+        // after the pick without shortening their written duration.
+        const pressure = P.gate && e.connectedPick ? Math.min(1, (e.fret ?? 0) / 8) : 0;
+        const end = e.connectedPick ? 0.86 - 0.25 * pressure : P.gainEnd;
+        const tau = e.connectedPick ? 0.085 - 0.03 * pressure : P.decayTau;
+        g.setTargetAtTime(end * lift, tt + P.decayDelay, tau);
       }
-      if (close < attack) g.setTargetAtTime(P.gateFloor, close, P.gateTau);
+      if (close < recoverAt) {
+        g.setTargetAtTime(P.gateFloor, close, restRelease ? restTau : P.gateTau);
+        if (next) g.setTargetAtTime(1, recoverAt, 0.001);
+      }
     } else {
       f.setValueAtTime(20000, tt);
       g.setTargetAtTime(1, tt, 0.001);

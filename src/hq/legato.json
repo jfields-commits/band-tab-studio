@@ -1,0 +1,78 @@
+{
+  "hammer-on": [
+    {
+      "pitch": 48.96,
+      "file": "legato1/contact.bin#0:2732"
+    },
+    {
+      "pitch": 52.0,
+      "file": "legato1/contact.bin#2732:2732"
+    },
+    {
+      "pitch": 55.04,
+      "file": "legato1/contact.bin#5464:2732"
+    },
+    {
+      "pitch": 58.0,
+      "file": "legato1/contact.bin#8196:2732"
+    },
+    {
+      "pitch": 61.08,
+      "file": "legato1/contact.bin#10928:2732"
+    },
+    {
+      "pitch": 64.12,
+      "file": "legato1/contact.bin#13660:2732"
+    },
+    {
+      "pitch": 68.21,
+      "file": "legato1/contact.bin#16392:2732"
+    },
+    {
+      "pitch": 71.04,
+      "file": "legato1/contact.bin#19124:2732"
+    },
+    {
+      "pitch": 76.17,
+      "file": "legato1/contact.bin#21856:2732"
+    }
+  ],
+  "pull-off": [
+    {
+      "pitch": 49.08,
+      "file": "legato1/contact.bin#24588:2732"
+    },
+    {
+      "pitch": 50.96,
+      "file": "legato1/contact.bin#27320:2732"
+    },
+    {
+      "pitch": 53.04,
+      "file": "legato1/contact.bin#30052:2732"
+    },
+    {
+      "pitch": 56.12,
+      "file": "legato1/contact.bin#32784:2732"
+    },
+    {
+      "pitch": 60.04,
+      "file": "legato1/contact.bin#35516:2732"
+    },
+    {
+      "pitch": 68.0,
+      "file": "legato1/contact.bin#38248:2732"
+    },
+    {
+      "pitch": 69.92,
+      "file": "legato1/contact.bin#40980:2732"
+    },
+    {
+      "pitch": 75.04,
+      "file": "legato1/contact.bin#43712:2732"
+    },
+    {
+      "pitch": 77.04,
+      "file": "legato1/contact.bin#46444:2732"
+    }
+  ]
+}

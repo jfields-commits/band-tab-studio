@@ -70,11 +70,13 @@ export function trackEvents(score: alphaTab.model.Score, settings: alphaTab.Sett
           ? n.bendPoints.map((p) => [p.offset / 60, p.value / 2] as [number, number]) : undefined;
         const ev: NoteEvent = {
           t: t0, dur, pitch: n.realValue, string: nStrings - n.string + 1, fret: n.fret,
-          vel: DYN_VEL[n.dynamics] ?? 0.8, chord,
+          vel: DYN_VEL[n.dynamics] ?? 0.8, chord, onBeat: beat.playbackStart % 960 === 0,
           pm: n.isPalmMute || undefined, dead: n.isDead || undefined, ghost: n.isGhost || undefined,
           acc: n.accentuated !== alphaTab.model.AccentuationType.None || undefined,
           letRing: n.isLetRing || undefined, stacc: n.isStaccato || undefined,
           legato: (!!n.hammerPullOrigin && !n.isTieDestination) || (!!n.slideOrigin && n.slideOrigin.slideOutType === S.Legato) || undefined,
+          finger: n.hammerPullOrigin && !n.isTieDestination && n.realValue !== n.hammerPullOrigin.realValue
+            ? (n.realValue > n.hammerPullOrigin.realValue ? 'hammer-on' : 'pull-off') : undefined,
           slideIn: n.slideInType === alphaTab.model.SlideInType.IntoFromBelow ? 'below' : n.slideInType === alphaTab.model.SlideInType.IntoFromAbove ? 'above' : undefined,
           slideOut, slideTo: n.slideTarget && slideOut && (slideOut === 'shift' || slideOut === 'legato') ? n.slideTarget.realValue - n.realValue : undefined,
           bend, vib: vib || undefined, harm,
@@ -86,7 +88,7 @@ export function trackEvents(score: alphaTab.model.Score, settings: alphaTab.Sett
           const step = 960 / trem; // alphaTab counts the speed in picks per quarter note (tp 16 -> 4)
           const stepSec = Math.max(0.02, sec(tick + step) - t0);
           const count = Math.max(1, Math.floor(dur / stepSec));
-          for (let k = 0; k < count; k++) events.push({ ...ev, t: t0 + k * stepSec, dur: stepSec, vel: ev.vel * (k ? 0.88 : 1), chord: chord + k * 100000, legato: k ? undefined : ev.legato, slideIn: k ? undefined : ev.slideIn });
+          for (let k = 0; k < count; k++) events.push({ ...ev, t: t0 + k * stepSec, dur: stepSec, vel: ev.vel * (k ? 0.88 : 1), chord: chord + k * 100000, onBeat: (beat.playbackStart + k * step) % 960 === 0, legato: k ? undefined : ev.legato, slideIn: k ? undefined : ev.slideIn });
         } else events.push(ev);
         end = Math.max(end, t0 + dur);
       }
