@@ -98,11 +98,13 @@ export function songToTex(song: SongSnap): string {
       const meta: string[] = [];
       if (mb.num !== prevNum || mb.den !== prevDen) meta.push(`\\ts (${mb.num} ${mb.den})`);
       prevNum = mb.num; prevDen = mb.den;
-      if (mb.tempo && bi > 0) meta.push(`\\tempo ${mb.tempo}`);
-      if (mb.section) meta.push(`\\section ${q(mb.section)}`);
+      // Arguments go in parentheses: without them alphaTab takes a drum hit right after the tag
+      // ("Kick (hit)") as the optional second argument, and the whole song fails to draw.
+      if (mb.tempo && bi > 0) meta.push(`\\tempo (${mb.tempo})`);
+      if (mb.section) meta.push(`\\section (${q(mb.section)})`);
       if (mb.ro) meta.push('\\ro');
-      if (mb.rc) meta.push(`\\rc ${mb.rc}`);
-      if (mb.alt) meta.push(`\\ae ${mb.alt}`);
+      if (mb.rc) meta.push(`\\rc (${mb.rc})`);
+      if (mb.alt) meta.push(`\\ae (${mb.alt})`);
       if (mb.dbl) meta.push('\\db');
       const beats = (tr.bars[bi] ?? []).map((b) => beatTex(tr, b));
       if (!beats.length) beats.push(`r.1`);
