@@ -472,6 +472,8 @@ export const PM_PUNCH = { lpStart: 3600, lpEnd: 340, lpTau: 0.04, ampTau: 0.095,
 // The hand still darkens a muted run, but the sustained sample carries
 // through to the next pick instead of hitting the isolated chug cutoff.
 const PM_RUN = { lpStart: 2900, lpEnd: 650, lpTau: 0.063, ampTau: 0.215 };
+/** how much of a chug's bottom end (below ~170 Hz) is held back before the amp: 0..1 */
+const CHUG_TIGHT = 0.6;
 const DEAD = { lpStart: 1100, lpEnd: 260, lpTau: 0.02, ampTau: 0.035, gain: 0.7 };
 /** longest a note can be before release noise is added when it is lifted off */
 export const RELEASE_MIN_DUR = 0.3;
@@ -607,6 +609,10 @@ export function renderSampleTake(events: NoteEvent[], source: SampleBank, o: Sam
     const lpOn = ev.dead || (ev.pm && art !== 'palm');
     const lp = ev.dead ? DEAD : pmx;
     let y = 0, a = 1;
+    // chugs go into the amp with less bottom, so the gain grinds on the string instead of booming on the fundamental
+    const tight = art === 'palm' && !ev.connectedPick && !ev.dead ? CHUG_TIGHT : 0;
+    const tightA = 1 - Math.exp((-2 * Math.PI * 170) / sr);
+    let bottom = 0;
 
     for (let i = 0; i < total; i++) {
       if (moving && (i & 7) === 0) rate = Math.pow(2, (baseSemis + curve(i / sr)) / 12) * kRate;
@@ -632,6 +638,7 @@ export function renderSampleTake(events: NoteEvent[], source: SampleBank, o: Sam
       }
       if (ended) break;
       v *= gain;
+      if (tight) { bottom += tightA * (v - bottom); v = (v - tight * bottom) * (1 + 0.6 * tight); }
       if (i < fadeIn) v *= 0.5 - 0.5 * Math.cos((Math.PI * i) / fadeIn);
       if (lpOn) {
         const t = i / sr;

@@ -88,17 +88,24 @@ export interface PlayPmEvent {
  * the other notes. On top of that the chug gets a noise-gate-like release: the level eases to `gainEnd` and, after
  * `gateAfter` seconds (or most of a short note), drops to `gateFloor`. A rest gives an isolated chug room to fade a little longer.
  */
+interface Chug { startHz: number; endHz: number; tau: number; delay: number; decayTau: number; gainEnd: number; liftDb: number }
 export const PLAY_PM = {
   liftDb: 1.5,
   // after the amp: darker than open notes, but the crunch (1-4 kHz) stays so a chug still has bite and thump
   startHz: 6000, endHz: 2050, tau: 0.043, lead: 0.008,
   decayDelay: 0.032, decayTau: 0.085, gainEnd: 0.76,
   gateAfter: 0.235, gateFrac: 0.9, gateTau: 0.021, gateFloor: 0.02,
+  /**
+   * Chugs (chords and separate hits, not single-note runs). High gain flattens the recorded mute: without this a chug stays at full
+   * level until the next one, louder than the open notes. Punch first, then die away, with a brighter pick.
+   * The lift is higher because of the fade: measured over the whole hit, a chug lands about 1 dB above the same chord played open.
+   */
+  chug: { startHz: 9000, endHz: 2500, tau: 0.055, delay: 0.03, decayTau: 0.06, gainEnd: 0.34, liftDb: 2.8 } as Chug | null,
   /** false = no gate (clean guitars: the chug just fades) */
   gate: true,
 };
 /** palm mutes on a clean amp: the same darkening and lift, a softer fade, no gate */
-export const PLAY_PM_CLEAN = { ...PLAY_PM, endHz: 1200, tau: 0.028, decayDelay: 0.02, decayTau: 0.09, gainEnd: 0.72, gate: false };
+export const PLAY_PM_CLEAN = { ...PLAY_PM, endHz: 1200, tau: 0.028, decayDelay: 0.02, decayTau: 0.09, gainEnd: 0.72, gate: false, chug: null };
 
 const rand = (i: number, salt: number) => { let x = (i * 374761393 + salt * 668265263) >>> 0; x = (x ^ (x >>> 13)) * 1274126177 >>> 0; return ((x ^ (x >>> 16)) >>> 0) / 4294967296; };
 
@@ -110,14 +117,15 @@ export function schedulePlayPm(f: AudioParam, g: AudioParam, ev: PlayPmEvent[] |
   f.cancelScheduledValues(0); g.cancelScheduledValues(0);
   f.setValueAtTime(20000, when); g.setValueAtTime(1, when);
   if (!ev?.length) return;
-  const lift = dbToLin(P.liftDb);
   for (let i = 0; i < ev.length; i++) {
     const e = ev[i];
     if (e.t < at) continue;
     const tt = Math.max(when, when + (e.t - at) - (e.pm ? P.lead : 0));
     if (e.pm) {
-      f.setValueAtTime(P.startHz * (0.85 + 0.27 * rand(i, 5)), tt);
-      f.setTargetAtTime(P.endHz * (0.9 + 0.2 * rand(i, 6)), tt + 0.004, P.tau * (0.85 + 0.35 * rand(i, 7)));
+      const chug = e.connectedPick ? null : P.chug;
+      const lift = dbToLin((chug ?? P).liftDb);
+      f.setValueAtTime((chug ?? P).startHz * (0.85 + 0.27 * rand(i, 5)), tt);
+      f.setTargetAtTime((chug ?? P).endHz * (0.9 + 0.2 * rand(i, 6)), tt + 0.004, (chug ?? P).tau * (0.85 + 0.35 * rand(i, 7)));
       const top = lift * (0.97 + 0.06 * rand(i, 8));
       g.setTargetAtTime(top, tt, e.connectedPick ? 0.004 : 0.001);
       // Give the gain time to recover before the next note starts its attack automation.
@@ -132,13 +140,14 @@ export function schedulePlayPm(f: AudioParam, g: AudioParam, ev: PlayPmEvent[] |
       // Let the longer release complete at least 95% of its drop before recovery begins.
       const restRelease = !e.shortStop && onset + dur < recoverAt && gateAt + restHold + 3 * restTau <= recoverAt;
       const close = P.gate && !e.connectedPick && gateAt < recoverAt ? gateAt + (restRelease ? restHold : 0) : Infinity;
-      if (tt + P.decayDelay < Math.min(attack, close)) {
+      const decayDelay = chug?.delay ?? P.decayDelay;
+      if (tt + decayDelay < Math.min(attack, close)) {
         // Keep the initial lift. Ease the extra ringing of fretted runs
         // after the pick without shortening their written duration.
         const pressure = P.gate && e.connectedPick ? Math.min(1, (e.fret ?? 0) / 8) : 0;
-        const end = e.connectedPick ? 0.86 - 0.25 * pressure : P.gainEnd;
-        const tau = e.connectedPick ? 0.085 - 0.03 * pressure : P.decayTau;
-        g.setTargetAtTime(end * lift, tt + P.decayDelay, tau);
+        const end = e.connectedPick ? 0.86 - 0.25 * pressure : chug?.gainEnd ?? P.gainEnd;
+        const tau = e.connectedPick ? 0.085 - 0.03 * pressure : chug?.decayTau ?? P.decayTau;
+        g.setTargetAtTime(end * lift, tt + decayDelay, tau);
       }
       if (close < recoverAt) {
         g.setTargetAtTime(P.gateFloor, close, restRelease ? restTau : P.gateTau);
