@@ -1,4 +1,5 @@
 import { asset } from './base';
+import { SmoothClock } from './playline';
 import { exclusive } from './renderlock';
 import { audioReady } from './audiounlock';
 import { guideEvents } from './guide';
@@ -156,18 +157,18 @@ export const AMPS: Record<ToneData['amp'], AmpDef> = {
       ['peaking', 85, -8.0, 1.4], ['peaking', 200, 6.2, 1.4], ['peaking', 420, -5.8, 0.85], ['peaking', 1500, -3.3, 1.4], ['peaking', 3200, -3.8, 1.16], ['peaking', 6200, -7.6, 1.4],
       ['peaking', 3000, -3, 0.6], ['peaking', 6000, -4, 1.4], ['peaking', 400, -3, 1.2], ['peaking', 2000, -1.5, 1.2],
       ['lowshelf', 20000, (globalThis as any).__trim ?? -6, 0.7]], // last one: level trim so the boosts keep headroom
-    // sampled DI: screamer-style tightener into the 5153, then tight lows, a chug bump and less fizz
+    // Keep the pick transient through the boost, then ease 750–1100 Hz after the cabinet.
     // The `voice` EQ above was fitted to the GM synth; on the recorded DI it stacked into a 140 Hz-4.5 kHz band-pass
     // (-30 dB at Drop D's 73 Hz, -28 dB at 7 kHz). The sampled path skips it: the amp + cab already sound like an amp,
     // so the post EQ only keeps the low end tight (low D stays), adds chug depth near 100 Hz, trims mud and opens the top.
-    play: { inHp: 80, trimDb: 2, ts: { hp: 115, low: [300, -4], hump: [760, 9, 0.9], driveDb: 20, clip: 3, outDb: 6.5, lp: 7000 },
-      post: [['highpass', 70, 0, 0.7], ['peaking', 105, 2, 1.1], ['peaking', 420, -2, 1.1], ['peaking', 1100, 2.5, 1.2], ['highshelf', 4500, 3, 0.7], ['lowpass', 11000, 0, 0.7]], makeupDb: -0.5 } },
+    play: { inHp: 80, trimDb: 2, ts: { hp: 115, low: [300, -4], hump: [760, 8, 0.9], driveDb: 17, clip: 3, outDb: 5, lp: 7000 },
+      post: [['highpass', 70, 0, 0.7], ['peaking', 105, 2, 1.1], ['peaking', 420, -2, 1.1], ['peaking', 920, -1.2, 1.2], ['peaking', 1100, 1.2, 1.2], ['highshelf', 4500, 3, 0.7], ['lowpass', 11000, 0, 0.7]], makeupDb: -0.5 } },
   tightRhythm: { label: 'Tight rhythm (EVH 5153)', kinds: ['guitar'], program: 27, model: '5153.nam', ir: 'mesa.wav', gain: 4, hp: 115, reverb: 0.04, double: true, note: 'Focused low end for fast palm-muted riffs',
     preVoice: [['peaking', 850, 3, 0.9]], voice: [['peaking', 300, -3, 0.9], ['peaking', 1700, 2, 1], ['lowpass', 6300, 0, 0.7]],
-    play: { inHp: 100, trimDb: 0, ts: { hp: 140, low: [320, -5], hump: [850, 8, 0.9], driveDb: 20, clip: 3, outDb: 4, lp: 7000 }, post: [['highpass', 80, 0, 0.7], ['peaking', 110, 2, 1.1], ['peaking', 300, -3, 0.9], ['peaking', 1700, 2, 1], ['highshelf', 4500, 2, 0.7], ['lowpass', 10500, 0, 0.7]], makeupDb: 3.8 } },
+    play: { inHp: 100, trimDb: 0, ts: { hp: 140, low: [320, -5], hump: [850, 7, 0.9], driveDb: 17, clip: 3, outDb: 2.5, lp: 7000 }, post: [['highpass', 80, 0, 0.7], ['peaking', 110, 2, 1.1], ['peaking', 300, -3, 0.9], ['peaking', 930, -2, 1.3], ['peaking', 1700, 2, 1], ['highshelf', 4500, 2, 0.7], ['lowpass', 10500, 0, 0.7]], makeupDb: 3.9 } },
   scoopedRhythm: { label: 'Scooped rhythm (EVH 5153)', kinds: ['guitar'], program: 27, model: '5153.nam', ir: 'mesa.wav', gain: 3, hp: 85, reverb: 0.06, double: true, note: 'Heavy low end with a wider mid scoop',
     voice: [['peaking', 135, 2, 0.8], ['peaking', 720, -5, 0.9], ['peaking', 2350, 2, 0.9], ['lowpass', 6800, 0, 0.7]],
-    play: { inHp: 80, trimDb: 0, ts: { hp: 120, low: [260, -3], hump: [800, 6, 0.9], driveDb: 20, clip: 3, outDb: 4, lp: 8000 }, post: [['highpass', 70, 0, 0.7], ['peaking', 100, 3, 1.0], ['peaking', 720, -5, 0.9], ['peaking', 2400, 3, 0.9], ['highshelf', 4500, 3, 0.7], ['lowpass', 11000, 0, 0.7]], makeupDb: 1.8 } },
+    play: { inHp: 80, trimDb: 0, ts: { hp: 120, low: [260, -3], hump: [800, 5, 0.9], driveDb: 17, clip: 3, outDb: 2.5, lp: 8000 }, post: [['highpass', 70, 0, 0.7], ['peaking', 100, 3, 1.0], ['peaking', 720, -5, 0.9], ['peaking', 1000, -1.6, 1.3], ['peaking', 2400, 3, 0.9], ['highshelf', 4500, 3, 0.7], ['lowpass', 11000, 0, 0.7]], makeupDb: 1.85 } },
   midLead: { label: 'Mid-forward lead (Marshall JCM800)', kinds: ['guitar'], program: 27, model: 'jcm.nam', ir: 'celestion.wav', gain: 6, hp: 85, reverb: 0.14, double: true, note: 'Saturated mids for leads and harmonies',
     voice: [['peaking', 260, -2, 0.8], ['peaking', 1100, 3, 0.9], ['peaking', 2400, 2, 1.2], ['lowpass', 7100, 0, 0.7]],
     play: { inHp: 80, trimDb: 3, ts: { hp: 150, low: [250, -2], hump: [1300, 6, 0.9], driveDb: 0, clip: 1, outDb: 0, lp: 8000 }, post: [['highpass', 90, 0, 0.7], ['peaking', 1100, 3, 0.9], ['peaking', 2400, 2, 1.2], ['peaking', 2800, 3.5, 0.9], ['peaking', 5000, 1.5, 0.9], ['lowpass', 9000, 0, 0.7]], makeupDb: -2.9 } },
@@ -265,7 +266,7 @@ export function preGainDb(tone: ToneData, def: AmpDef | null | undefined, src: P
   return (tone.gain ?? 0) + (def?.gain ?? 0) + (src === 'samples' ? def?.play?.trimDb ?? 0 : 0);
 }
 /** The audio cache key of the live renders. Bump it whenever a change alters how tracks render. */
-export const RENDER_CACHE_VERSION = 'v19';
+export const RENDER_CACHE_VERSION = 'v22';
 /**
  * Try the recorded samples first and fall back to the soundfont when they cannot be loaded or play nothing.
  * `onFallback` hears why (for the error log).
@@ -569,15 +570,16 @@ export class StudioEngine implements alphaTab.synth.IExternalMediaHandler {
   private loopGen = 0;
   private runLoop() {
     cancelAnimationFrame(this.raf);
+    const smooth = new SmoothClock();
     const gen = ++this.loopGen;
     let lastFix = 0;
-    const tick = () => {
+    const tick = (frame: number) => {
       if (!this.playing || gen !== this.loopGen) return;
       try {
         if (this.clock) {
           const now = this.clockPos();
           this.pendingPos = now;
-          this.output?.updatePosition(now * 1000);
+          this.output?.updatePosition(smooth.at(now, frame) * 1000);
           if (now * 1000 >= this.durationMs) { this.stopClock(); this.playing = false; for (const el of this.elements()) el.currentTime = now; return; }
           // out of rendered audio (a long song on a slow device): wait for it instead of running on in silence
           if (this.coveredEnd() - now < 0.15) { this.stall(now); return; }
@@ -600,7 +602,7 @@ export class StudioEngine implements alphaTab.synth.IExternalMediaHandler {
               if (Math.abs(el.currentTime - now) > 0.05) el.currentTime = now;
             }
           }
-          this.output?.updatePosition(now * 1000);
+          this.output?.updatePosition(smooth.at(now, frame, this._rate) * 1000);
           if (els.every((el) => el.ended)) { this.playing = false; return; }
         }
       } catch (e) { this.errors.push('cursor: ' + (e as Error)?.message); }
@@ -1470,7 +1472,7 @@ export class StudioEngine implements alphaTab.synth.IExternalMediaHandler {
       const last = used.reduce((m, e) => Math.max(m, e.t + e.dur), 0);
       // a window: the notes before it still take their turn in the dice, but only the last few seconds before it are played
       const skipBefore = from > 6 ? from - 6 : 0;
-      const takes = await renderPlayTakes({ events: used, kind: 'guitar', amp: t.tone.amp, tuning: w.tuning, sr, seconds: last + 2, takes: n, seedBase: ti, priority, skipBefore: skipBefore || undefined });
+      const takes = await renderPlayTakes({ events: used, kind: 'guitar', amp: t.tone.amp, human: t.tone.human, tuning: w.tuning, sr, seconds: last + 2, takes: n, seedBase: ti, priority, skipBefore: skipBefore || undefined });
       mark(`${t.id} sampler takes done (${part})`);
       const first = Math.floor(skipBefore * sr);
       const cut = skipBefore > 0 && first < takes[0].length - sr ? takes.map((x) => x.subarray(first)) : takes;

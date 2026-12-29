@@ -17,6 +17,8 @@ export interface NoteData {
   dead?: boolean;
   ghost?: boolean;
   harm?: 'natural' | 'artificial' | 'pinch' | 'tap';
+  /** where the string is touched for an imported artificial, pinch or tapped harmonic, in frets above the note (it sets how high it rings) */
+  hv?: number;
   acc?: boolean;
   hacc?: boolean;
   stacc?: boolean;

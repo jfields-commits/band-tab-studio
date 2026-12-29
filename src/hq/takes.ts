@@ -137,6 +137,8 @@ export interface PlayTakesRequest {
   takes: number;
   /** track index, so two tracks do not play the same dice */
   seedBase: number;
+  /** Strength of picked dynamics and timing variation on distorted guitars. */
+  human?: number;
   /** make audio only for notes starting at or after this second (a window of the song; the earlier notes still keep the dice in step) */
   skipBefore?: number;
   /** 0 = the player is waiting for it, 1 = background */
@@ -169,10 +171,16 @@ export async function renderPlayTakes(req: PlayTakesRequest, deps: PlayTakesDeps
   req.onStatus?.('Playing the recordings…');
   const length = Math.max(1, Math.ceil(req.seconds * req.sr));
   const n = Math.max(1, req.takes);
-  const out = await Promise.all(Array.from({ length: n }, (_, k) => deps.take(req.events, bank, {
-    sr: req.sr, tuning: req.tuning, length, takeIndex: k, seed: (req.seedBase + 1) * 1013 + k * 7919,
-    loose: n > 1 ? PLAY_LOOSE[k % PLAY_LOOSE.length] : SINGLE_LOOSE, pm: 'punch', skipBefore: req.skipBefore,
-  }, req.priority ?? 1)));
+  const human = set === 'guitar-dist' ? Math.min(1, Math.max(0, req.human ?? 0.5)) : 0.5;
+  const out = await Promise.all(Array.from({ length: n }, (_, k) => {
+    const loose = n > 1 ? PLAY_LOOSE[k % PLAY_LOOSE.length] : SINGLE_LOOSE;
+    return deps.take(req.events, bank, {
+      sr: req.sr, tuning: req.tuning, length, takeIndex: k, seed: (req.seedBase + 1) * 1013 + k * 7919,
+      // Keep the double's separation. Only its timing scatter follows the knob.
+      loose: { base: loose.base, spread: loose.spread * Math.min(1.4, human * 2) },
+      human, pm: 'punch', skipBefore: req.skipBefore,
+    }, req.priority ?? 1);
+  }));
   let sum = 0;
   for (const t of out) for (let i = 0; i < t.length; i += 97) sum += Math.abs(t[i]);
   if (!(sum > 0)) throw new Error('The recordings played silence');

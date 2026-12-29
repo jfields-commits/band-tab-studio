@@ -91,8 +91,8 @@ describe('which source plays', () => {
 });
 
 describe('audio cache key', () => {
-  it('refreshes cached takes after replacing the flat D3 attack', () => {
-    expect(RENDER_CACHE_VERSION).toBe('v19');
+  it('refreshes cached takes for the revised palm-mute release', () => {
+    expect(RENDER_CACHE_VERSION).toBe('v22');
     const src = readFileSync('src/studio.ts', 'utf8');
     expect(src).not.toContain("'v13|'");
     expect(src).toContain("RENDER_CACHE_VERSION + '|'");
@@ -194,22 +194,31 @@ describe('palm-mute gate and lift on the audio clock', () => {
   it('lifts palm mutes ~1.5 dB, closes the low-pass, and shuts the gate after the chug', () => {
     const f = param(), g = param();
     schedulePlayPm(f.p, g.p, ev, 0, 0);
-    const lift = dbToLin(PLAY_PM.liftDb);
-    expect(lift).toBeCloseTo(1.189, 2);
+    expect(dbToLin(PLAY_PM.liftDb)).toBeCloseTo(1.189, 2);
+    const lift = dbToLin(PLAY_PM.chug!.liftDb); // separate hits
     const tops = g.calls.filter((c) => c[0] === 'target' && Math.abs(c[1] - lift) < 0.06 * lift && c[3] === 0.001);
     expect(tops.length).toBe(2);
     const gates = g.calls.filter((c) => c[0] === 'target' && c[1] === PLAY_PM.gateFloor);
     expect(gates).toHaveLength(2);
-    // the gate for a 200 ms chug closes after the capped time; for a 50 ms note it closes sooner
-    expect(gates[0][2]).toBeCloseTo(1 - PLAY_PM.lead + PLAY_PM.lead + Math.min(PLAY_PM.gateAfter, 0.2 * PLAY_PM.gateFrac), 3);
+    // The first gap is tight enough to keep the usual release. The shorter chug still gates sooner.
+    expect(gates[0][2]).toBeCloseTo(1 + Math.min(PLAY_PM.gateAfter, 0.2 * PLAY_PM.gateFrac), 3);
+    expect(gates[0][3]).toBe(PLAY_PM.gateTau);
     expect(gates[1][2] - 1.25).toBeLessThan(gates[0][2] - 1);
     // the filter closes toward the dark end for each palm mute
-    expect(f.calls.filter((c) => c[0] === 'target' && c[1] <= PLAY_PM.endHz * 1.1)).toHaveLength(2);
+    expect(f.calls.filter((c) => c[0] === 'target' && c[1] <= PLAY_PM.chug!.endHz * 1.1)).toHaveLength(2);
     // darker, but the crunch stays: the palm closes the tone to 1-2.5 kHz, not to a thud
     expect(PLAY_PM.endHz).toBeGreaterThanOrEqual(1000); expect(PLAY_PM.endHz).toBeLessThanOrEqual(2500);
     // the open note puts everything back: bright, full level, no gate
     expect(f.calls.some((c) => c[0] === 'set' && c[1] === 20000 && c[2] === 2)).toBe(true);
     expect(g.calls.some((c) => c[0] === 'target' && c[1] === 1 && c[2] === 2)).toBe(true);
+  });
+  it('chugs punch and then die away; single-note runs keep their body', () => {
+    const chord = param(), run = param();
+    schedulePlayPm(param().p, chord.p, [{ t: 0, pm: true, dur: 0.2, n: 2 }, { t: 0.2, pm: true, dur: 0.2, n: 2 }], 0, 0);
+    schedulePlayPm(param().p, run.p, [{ t: 0, pm: true, dur: 0.2, connectedPick: true }, { t: 0.2, pm: true, dur: 0.2 }], 0, 0);
+    const fade = (g: ReturnType<typeof param>) => g.calls.find((c) => c[0] === 'target' && c[2] > 0 && c[2] < 0.1 && c[1] > PLAY_PM.gateFloor)![1];
+    expect(fade(chord)).toBeLessThan(0.5);
+    expect(fade(run)).toBeGreaterThan(0.8);
   });
   it('keeps the body of an isolated chug without gating the next open note', () => {
     const g = param();
@@ -220,6 +229,30 @@ describe('palm-mute gate and lift on the audio clock', () => {
     expect(gates).toHaveLength(1);
     expect(gates[0][2]).toBeGreaterThan(0.2);
     expect(gates[0][2]).toBeLessThan(0.3);
+  });
+  it.each([false, true])('extends a chug into a rest and recovers before the next pick (pm = %s)', (pm) => {
+    const relaxed = param(), short = param();
+    const next = { t: 0.45, pm, dur: 0.2 };
+    schedulePlayPm(param().p, relaxed.p, [{ t: 0, pm: true, dur: 0.2 }, next], 0, 0);
+    schedulePlayPm(param().p, short.p, [{ t: 0, pm: true, dur: 0.2, shortStop: true }, next], 0, 0);
+    const gate = relaxed.calls.find(c => c[1] === PLAY_PM.gateFloor)!;
+    const shortGate = short.calls.find(c => c[1] === PLAY_PM.gateFloor)!;
+    expect(shortGate[2]).toBeCloseTo(0.18, 3);
+    expect(shortGate[3]).toBe(PLAY_PM.gateTau);
+    expect(gate[2]).toBeGreaterThan(shortGate[2]);
+    expect(gate[3]).toBeGreaterThan(shortGate[3]!);
+    const tailEnd = gate[2] + 3 * gate[3]!;
+    expect(tailEnd - (shortGate[2] + 3 * shortGate[3]!)).toBeCloseTo(0.03, 3);
+    const attack = next.t - (pm ? PLAY_PM.lead : 0);
+    const recovery = relaxed.calls.find(c => c[0] === 'target' && c[1] === 1 && c[2] < attack)!;
+    expect(recovery[2]).toBeGreaterThan(tailEnd);
+    expect(attack - recovery[2]).toBeGreaterThanOrEqual(5 * recovery[3]!);
+  });
+  it('skips a gate that would close immediately before the next open pick', () => {
+    const g = param();
+    schedulePlayPm(param().p, g.p, [{ t: 0, pm: true, dur: 0.1 }, { t: 0.094, pm: false }], 0, 0);
+    expect(g.calls.some(c => c[1] === PLAY_PM.gateFloor)).toBe(false);
+    expect(g.calls).toContainEqual(['target', 1, 0.094, 0.001]);
   });
   it('keeps the gate open between muted picks including at playback start', () => {
     const g = param(), f = param();

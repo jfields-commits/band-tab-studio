@@ -4,6 +4,8 @@ import { readFileSync, rmSync } from 'node:fs';
 
 // Each build gets an id. The app checks /version.json now and then and offers a reload when a newer build is live.
 const BUILD_ID = new Date().toISOString().replace(/[-:.TZ]/g, '').slice(0, 14);
+// The version people see (sign-in screen, main menu). Set it in package.json.
+const VERSION = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')).version as string;
 const versionFile = () => ({
   name: 'bts-version',
   generateBundle(this: any) { this.emitFile({ type: 'asset', fileName: 'version.json', source: JSON.stringify({ build: BUILD_ID }) }); },
@@ -42,7 +44,7 @@ const demoPage = (): Plugin => ({
 export default defineConfig(({ mode }) => ({
   base: mode === 'demo' ? '/band-tab-studio/' : '/',
   plugins: [alphaTab(), versionFile(), mode === 'demo' ? demoPage() : ortWasm()],
-  define: { __BUILD_ID__: JSON.stringify(BUILD_ID), 'import.meta.env.VITE_DEMO': JSON.stringify(mode === 'demo' ? '1' : '') },
+  define: { __BUILD_ID__: JSON.stringify(BUILD_ID), 'import.meta.env.VITE_VERSION': JSON.stringify(VERSION), 'import.meta.env.VITE_DEMO': JSON.stringify(mode === 'demo' ? '1' : '') },
   build: { target: 'es2022', outDir: mode === 'demo' ? 'dist-demo' : 'dist', chunkSizeWarningLimit: 4000 },
   // 'onnxruntime-web-use-extern-wasm': ORT's JS without its wasm inlined or emitted again; the wasm + glue come from /ort/
   resolve: { conditions: ['onnxruntime-web-use-extern-wasm'] },

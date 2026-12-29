@@ -640,6 +640,7 @@ a.song-info:focus-visible { border-radius: 6px; }
 .song-tune { display: block; }
 .pin-mark { width: .9em; height: .9em; margin-right: 5px; vertical-align: -.05em; background: var(--accent); }
 .lib-top .account-btn { flex: none; width: 40px; height: 40px; padding: 0; display: grid; place-items: center; border-radius: 50%; font-size: 16px; font-weight: 700; }
+.app-version { text-align: center; font-size: 12px; opacity: .7; padding: 6px 0 2px; }
 .account-menu .theme-item { flex: none; }
 .account-menu .theme-list { display: flex; flex-direction: column; gap: 2px; }
 .menu-user { padding: 7px 8px 9px; font-size: 13px; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }

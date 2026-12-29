@@ -6,7 +6,7 @@ import { SORTS, SortKey, loadPins, loadSort, matchSong, savePins, saveSort, sort
 import * as Y from 'yjs';
 import { SongStore, toB64 } from './store';
 applyTheme();
-import { DEMO } from './base';
+import { DEMO, VERSION } from './base';
 import { startUpdateCheck } from './update-check';
 startUpdateCheck();
 import { initDesktopTheme } from './desktop';
@@ -88,6 +88,7 @@ function showLogin() {
     name, pass, err,
     h('button', { class: 'primary big', onclick: go }, 'Enter'),
     !installed() && h('button', { type: 'button', class: 'ghost', onclick: openIconPicker }, 'Choose an app icon'),
+    h('div', { class: 'app-version' }, VERSION),
   )));
   if (!document.querySelector('.modal-back')) setTimeout(() => (name.value ? pass : name).focus(), 30);
 }
@@ -256,7 +257,8 @@ function openAccountMenu(anchor: HTMLElement, onFeedback: () => void, onSignOut:
       item('App icon', () => { close(); openIconPicker(); }),
       ...(DEMO ? [item('Sound credits', () => { close(); openCredits(); }), item('Start over', () => { close(); void startOver(); })] : [
         item('Bug / idea', () => { close(); onFeedback(); }),
-        item('Sign out', () => { close(); onSignOut(); })]));
+        item('Sign out', () => { close(); onSignOut(); })]),
+      h('div', { class: 'app-version' }, 'Tabulous ' + VERSION));
   };
   showMain();
   document.body.append(back, menu);

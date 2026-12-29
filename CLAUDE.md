@@ -13,6 +13,10 @@ Code: https://github.com/jfields-commits/band-tab-studio (branch `main`).
   then the heavy chain in `src/playchain.ts` (screamer-style tightener, post EQ, palm-mute gate; per-preset `play` voicing in `AMPS`).
   The GM synth is the fallback when the recordings fail (`sampledOrFallback`) and still plays bass, drums and acoustic.
   `localStorage['bts-play-src'] = 'gm'` forces the old GM path for A/B. Each preset's `play.makeupDb` keeps its level equal to the GM path (measured, LUFS).
+- `src/playline.ts`: the play line, placed on every frame from the song position (alphaTab's own per-beat animation stutters).
+- Pinch, artificial and tapped harmonics: `harmonicOf` in `src/hq/sampler.ts` filters the recorded string down to the partials that ring. Palm mutes use one
+  player's recordings only (`evenMutes`); the two players' low strings sound too different to alternate.
+  Chugs (chords and separate hits) get their punch-then-die shape from `PLAY_PM.chug` in `src/playchain.ts`; high gain flattens the recorded mute.
 - `src/drums.ts`: drum engine (records one-shots, sequences hits with humanize, buses, room).
 - `src/audio2tab.ts` + `src/riff3.ts`: audio-to-tab transcription (Basic Pitch + riff logic).
 - `src/importers.ts`: Guitar Pro / MusicXML import. `src/themes.ts` + `src/style.css`: themes.
@@ -92,7 +96,8 @@ first decide in a line whether to hand work to a cheaper subagent in `.claude/ag
 - Check GitHub main for other contributors' changes before starting and pushing. Preserve their work.
 - Test and push completed changes to main with [skip netlify] unless Joe requests a different branch or local-only work.
 - The Windows preview follows main. Only publish to Netlify when Joe explicitly requests a live deployment.
-- Bump the audio cache key in `src/studio.ts` (`RENDER_CACHE_VERSION`, now `v16`) whenever a change alters how tracks render.
+- The version shown on the sign-in screen and at the bottom of the main menu comes from `package.json` (1.0.0 since Dec 29, 2026, Joe's call). Change it only for a live release.
+- Bump the audio cache key in `src/studio.ts` (`RENDER_CACHE_VERSION`, now `v22`) whenever a change alters how tracks render.
 
 ## The friends-and-family demo ("Try Tabulous")
 - A separate copy with no passcode and no server: `npm run build:demo` -> `dist-demo/`, for GitHub Pages at `/band-tab-studio/` (branch `gh-pages`), never Netlify.
