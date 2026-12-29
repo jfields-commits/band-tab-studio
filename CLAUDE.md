@@ -96,6 +96,7 @@ first decide in a line whether to hand work to a cheaper subagent in `.claude/ag
 - Check GitHub main for other contributors' changes before starting and pushing. Preserve their work.
 - Test and push completed changes to main with [skip netlify] unless Joe requests a different branch or local-only work.
 - The Windows preview follows main. Only publish to Netlify when Joe explicitly requests a live deployment.
+- The version shown on the sign-in screen and at the bottom of the main menu comes from `package.json` (1.0.0 since Dec 29, 2026, Joe's call). Change it only for a live release.
 - Bump the audio cache key in `src/studio.ts` (`RENDER_CACHE_VERSION`, now `v22`) whenever a change alters how tracks render.
 
 ## The friends-and-family demo ("Try Tabulous")

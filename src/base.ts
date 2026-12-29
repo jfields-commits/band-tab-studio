@@ -6,3 +6,5 @@ export const ROOT = BASE.replace(/\/$/, '');
 export const DEMO: boolean = import.meta.env.VITE_DEMO === '1';
 /** A file from public/ by its absolute path, wherever the app is served from */
 export const asset = (path: string) => BASE + path.replace(/^\//, '');
+/** The version from package.json, e.g. "v1.0.0" */
+export const VERSION = 'v' + (import.meta.env.VITE_VERSION ?? '');
