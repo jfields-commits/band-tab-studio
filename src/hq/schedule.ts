@@ -40,6 +40,8 @@ export interface NoteEvent {
   /** 1 = slight, 2 = wide */
   vib?: 0 | 1 | 2;
   harm?: 'natural' | 'artificial' | 'pinch' | 'tap';
+  /** artificial, pinch and tapped harmonics: which partial of the fretted note rings (2 = an octave up). `pitch` is then the fretted note */
+  partial?: number;
   /** events with the same chord id were struck together */
   chord: number;
   up?: boolean;
@@ -68,7 +70,7 @@ const hashRand = (seed: number, i: number, salt: number) => {
   x = Math.imul(x ^ (x >>> 13), 1274126177) >>> 0;
   return ((x ^ (x >>> 16)) >>> 0) / 4294967296;
 };
-const midiHz = (m: number) => 440 * Math.pow(2, (m - 69) / 12);
+export const midiHz = (m: number) => 440 * Math.pow(2, (m - 69) / 12);
 const smooth = (x: number) => { const c = Math.min(1, Math.max(0, x)); return c * c * (3 - 2 * c); };
 
 /** how the pitch moves during a note because of the tab (bends, vibrato, slides), in semitones; no randomness */

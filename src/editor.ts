@@ -8,6 +8,7 @@ import { SongStore, SongSnap } from './store';
 import './tone-panel.css';
 import { SyncProvider, Presence, colorFor } from './sync';
 import { songToTex } from './tex';
+import { PlayLine } from './playline';
 import { Palette, ToolHost, ToolCtx } from './palette';
 import './editing.css';
 import { LoopPasses, ScreenAwake, nextSpeed, sectionList, type Section } from './practice';
@@ -216,7 +217,9 @@ export class Editor {
     attach();
     this.api.playerReady.on(() => { attach(); this.playerReady = true; this.applyMixer(); this.updateTransport(); });
     this.api.playerStateChanged.on(() => this.updateTransport());
+    const playLine = new PlayLine(this.api);
     this.api.playerPositionChanged.on((e) => {
+      playLine.follow(e.currentTick);
       this.posEl.textContent = fmtTime(e.currentTime) + ' / ' + fmtTime(e.endTime);
       this.trainerTick(e.currentTick, e.endTick);
       if (this.api.playerState === alphaTab.synth.PlayerState.Playing) this.sync.markActive(); // listening counts as here
@@ -711,7 +714,10 @@ export class Editor {
         self.editBeat((b) => {
           const targets = hasSel ? b.notes : b.notes.filter((n) => n.s === target);
           const list = targets.length ? targets : b.notes; // whole chord if cursor string is empty
-          for (const n of list) { if (on) (n as any)[key] = value; else delete (n as any)[key]; }
+          for (const n of list) {
+            if (on) (n as any)[key] = value; else delete (n as any)[key];
+            if (key === 'harm') delete n.hv; // the touch point belonged to the imported harmonic
+          }
         });
       },
       toggleRest() {

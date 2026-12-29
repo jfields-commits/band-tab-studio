@@ -1,4 +1,5 @@
 import { asset } from './base';
+import { SmoothClock } from './playline';
 import { exclusive } from './renderlock';
 import { audioReady } from './audiounlock';
 import { guideEvents } from './guide';
@@ -265,7 +266,7 @@ export function preGainDb(tone: ToneData, def: AmpDef | null | undefined, src: P
   return (tone.gain ?? 0) + (def?.gain ?? 0) + (src === 'samples' ? def?.play?.trimDb ?? 0 : 0);
 }
 /** The audio cache key of the live renders. Bump it whenever a change alters how tracks render. */
-export const RENDER_CACHE_VERSION = 'v20';
+export const RENDER_CACHE_VERSION = 'v21';
 /**
  * Try the recorded samples first and fall back to the soundfont when they cannot be loaded or play nothing.
  * `onFallback` hears why (for the error log).
@@ -569,15 +570,16 @@ export class StudioEngine implements alphaTab.synth.IExternalMediaHandler {
   private loopGen = 0;
   private runLoop() {
     cancelAnimationFrame(this.raf);
+    const smooth = new SmoothClock();
     const gen = ++this.loopGen;
     let lastFix = 0;
-    const tick = () => {
+    const tick = (frame: number) => {
       if (!this.playing || gen !== this.loopGen) return;
       try {
         if (this.clock) {
           const now = this.clockPos();
           this.pendingPos = now;
-          this.output?.updatePosition(now * 1000);
+          this.output?.updatePosition(smooth.at(now, frame) * 1000);
           if (now * 1000 >= this.durationMs) { this.stopClock(); this.playing = false; for (const el of this.elements()) el.currentTime = now; return; }
           // out of rendered audio (a long song on a slow device): wait for it instead of running on in silence
           if (this.coveredEnd() - now < 0.15) { this.stall(now); return; }
@@ -600,7 +602,7 @@ export class StudioEngine implements alphaTab.synth.IExternalMediaHandler {
               if (Math.abs(el.currentTime - now) > 0.05) el.currentTime = now;
             }
           }
-          this.output?.updatePosition(now * 1000);
+          this.output?.updatePosition(smooth.at(now, frame, this._rate) * 1000);
           if (els.every((el) => el.ended)) { this.playing = false; return; }
         }
       } catch (e) { this.errors.push('cursor: ' + (e as Error)?.message); }

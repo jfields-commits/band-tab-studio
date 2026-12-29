@@ -61,6 +61,9 @@ export function trackEvents(score: alphaTab.model.Score, settings: alphaTab.Sett
           : n.harmonicType === alphaTab.model.HarmonicType.Artificial ? 'artificial'
           : n.harmonicType === alphaTab.model.HarmonicType.Pinch ? 'pinch'
           : n.harmonicType === alphaTab.model.HarmonicType.Tap ? 'tap' : undefined;
+        // a harmonic without a touch point (typed in here): a pinch squeals two octaves up, the others ring an octave up
+        const up = harm && harm !== 'natural' ? n.harmonicPitch || (harm === 'pinch' ? 24 : 12) : 0;
+        const partial = up ? Math.round(2 ** (up / 12)) : undefined;
         const so = n.slideOutType;
         const S = alphaTab.model.SlideOutType;
         const slideOut = so === S.OutDown || so === S.PickSlideDown ? 'down' : so === S.OutUp || so === S.PickSlideUp ? 'up' : so === S.Shift ? 'shift' : so === S.Legato ? 'legato' : undefined;
@@ -69,7 +72,7 @@ export function trackEvents(score: alphaTab.model.Score, settings: alphaTab.Sett
         const bend = n.bendPoints && n.bendPoints.length > 1
           ? n.bendPoints.map((p) => [p.offset / 60, p.value / 2] as [number, number]) : undefined;
         const ev: NoteEvent = {
-          t: t0, dur, pitch: n.realValue, string: nStrings - n.string + 1, fret: n.fret,
+          t: t0, dur, pitch: n.realValue - (up ? n.harmonicPitch : 0), string: nStrings - n.string + 1, fret: n.fret,
           vel: DYN_VEL[n.dynamics] ?? 0.8, chord, onBeat: beat.playbackStart % 960 === 0,
           pm: n.isPalmMute || undefined, dead: n.isDead || undefined, ghost: n.isGhost || undefined,
           acc: n.accentuated !== alphaTab.model.AccentuationType.None || undefined,
@@ -79,7 +82,7 @@ export function trackEvents(score: alphaTab.model.Score, settings: alphaTab.Sett
             ? (n.realValue > n.hammerPullOrigin.realValue ? 'hammer-on' : 'pull-off') : undefined,
           slideIn: n.slideInType === alphaTab.model.SlideInType.IntoFromBelow ? 'below' : n.slideInType === alphaTab.model.SlideInType.IntoFromAbove ? 'above' : undefined,
           slideOut, slideTo: n.slideTarget && slideOut && (slideOut === 'shift' || slideOut === 'legato') ? n.slideTarget.realValue - n.realValue : undefined,
-          bend, vib: vib || undefined, harm,
+          bend, vib: vib || undefined, harm, partial,
           up: beat.pickStroke === alphaTab.model.PickStroke.Up ? true : beat.pickStroke === alphaTab.model.PickStroke.Down ? false : undefined,
         };
         // tremolo picking: the same pitch picked again and again

@@ -92,7 +92,7 @@ describe('which source plays', () => {
 
 describe('audio cache key', () => {
   it('refreshes cached takes for the revised palm-mute release', () => {
-    expect(RENDER_CACHE_VERSION).toBe('v20');
+    expect(RENDER_CACHE_VERSION).toBe('v21');
     const src = readFileSync('src/studio.ts', 'utf8');
     expect(src).not.toContain("'v13|'");
     expect(src).toContain("RENDER_CACHE_VERSION + '|'");

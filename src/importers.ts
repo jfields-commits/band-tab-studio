@@ -123,6 +123,7 @@ export function scoreToSnap(score: alphaTab.model.Score, fallbackTitle: string):
             case M.HarmonicType.Pinch: nd.harm = 'pinch'; break;
             case M.HarmonicType.Tap: nd.harm = 'tap'; break;
           }
+          if (nd.harm && nd.harm !== 'natural' && n.harmonicValue > 0) nd.hv = n.harmonicValue;
           if (n.accentuated === M.AccentuationType.Normal) nd.acc = true;
           if (n.accentuated === M.AccentuationType.Heavy) nd.hacc = true;
           if (n.isStaccato) nd.stacc = true;

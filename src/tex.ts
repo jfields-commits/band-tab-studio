@@ -27,11 +27,12 @@ function noteProps(n: NoteData): string[] {
   if (n.lr) p.push('lr');
   if (n.dead) p.push('x');
   if (n.ghost) p.push('g');
+  const touch = n.hv ? ` ${n.hv}` : '';
   switch (n.harm) {
     case 'natural': p.push('nh'); break;
-    case 'artificial': p.push('ah'); break;
-    case 'pinch': p.push('ph'); break;
-    case 'tap': p.push('th'); break;
+    case 'artificial': p.push('ah' + touch); break;
+    case 'pinch': p.push('ph' + touch); break;
+    case 'tap': p.push('th' + touch); break;
   }
   if (n.acc) p.push('ac');
   if (n.hacc) p.push('hac');
