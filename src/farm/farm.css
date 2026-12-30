@@ -930,3 +930,41 @@ body.farm-open .toast {
   text-shadow: none !important;
   font-weight: 600;
 }
+
+/* messages leave the music button and the season on the right free */
+@media (max-width: 760px) {
+  body.farm-open #toasts { left: calc(env(safe-area-inset-left, 0px) + 10px); transform: none; max-width: calc(100vw - 84px); align-items: flex-start; }
+}
+body.farm-open .update-bar { z-index: 10125; }
+
+/* ---------- the way in, and waiting for the farm ---------- */
+.farm.fr-gate { display: grid; place-items: center; padding: 16px; overflow: auto; background: radial-gradient(120% 80% at 50% 20%, #8fc955, #4d8a2b); }
+.fr-gate-in { width: min(420px, 100%); padding: 18px; display: grid; gap: 12px; background: #fff4d2; border: 4px solid var(--edge); border-radius: 18px; box-shadow: 0 10px 0 #1d0f0733; box-sizing: border-box; }
+.fr-gate-in h2, .fr-gate-in p { margin: 0; }
+.fr-gate-in h2 { font-size: 24px; }
+.fr-gate-in form { display: grid; gap: 12px; }
+.farm.farm label { color: var(--ink); text-transform: none; letter-spacing: 0; font-size: 14px; text-shadow: none;  display: grid; gap: 5px; font-weight: 700; }
+.farm.farm input { font: inherit; font-size: 17px; padding: 10px 12px; min-height: 44px; box-sizing: border-box; width: 100%; color: var(--ink) !important; background: #fff !important; border: 3px solid var(--edge) !important; border-radius: 12px !important; box-shadow: none; text-shadow: none; }
+.farm.farm input:focus-visible { outline: 3px solid var(--gold); outline-offset: 1px; }
+.farm.farm input.fr-pin { width: 132px; font-size: 24px; letter-spacing: 8px; text-align: center; -webkit-text-security: disc; }
+.fr-gate-btns { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; }
+.fr-err { color: #b3261e; font-weight: 700; margin: 0; }
+.fr-err:empty { display: none; }
+.farm button.fr-pickfarm { justify-content: space-between; min-height: 52px; }
+.fr-wait { position: absolute; inset: 0; z-index: 5; display: grid; place-items: center; padding: 16px; background: #1d0f0766; }
+.fr-mine { display: flex; flex-wrap: wrap; align-items: end; gap: 10px; margin: 8px 0; }
+.fr-mine b { font-size: 18px; align-self: center; }
+
+/* ---------- records, legends, festivals ---------- */
+.fr-cover { border-radius: 4px; box-shadow: 0 3px 0 #1d0f0744; }
+.fr-make { display: flex; flex-wrap: wrap; gap: 14px; align-items: center; }
+.fr-make > div { display: grid; gap: 7px; flex: 1 1 190px; }
+.fr-step { display: grid; grid-template-columns: 44px 1fr 44px; align-items: center; gap: 6px; text-align: center; }
+.fr-step small { display: block; }
+.farm .fr-step .fr-btn { padding: 0; min-height: 40px; font-size: 22px; line-height: 1; }
+.fr-shelf { list-style: none; margin: 10px 0 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); gap: 12px; }
+.fr-shelf li { display: grid; justify-items: center; align-content: start; gap: 3px; text-align: center; }
+.fr-shelf b { overflow-wrap: anywhere; line-height: 1.15; }
+.fr-fest { background: #fffaf0; border: 3px solid var(--edge); border-radius: 14px; padding: 12px 14px; margin: 8px 0; display: grid; gap: 7px; justify-items: start; }
+.fr-fest h3, .fr-fest p { margin: 0; }
+.fr-fest.live { background: #ffe9a8; }

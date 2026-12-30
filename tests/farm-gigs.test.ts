@@ -113,7 +113,7 @@ describe('farm jobs', () => {
     expect(setJob(f, a.i, undefined, T)).toBe('');
     expect('job' in a || 'b' in a).toBe(false);
     expect(startGig(f, 'mic', [b.i], T, () => 0.5)).toBe('');
-    expect(setJob(f, b.i, 'water', T)).toMatch(/away/);
+    expect(setJob(f, b.i, 'water', T)).toMatch(/busy/);
     expect(b.job).toBeUndefined();
   });
 });
@@ -195,7 +195,7 @@ describe('gig-only decorations', () => {
     for (const k of ['gold', 'gnome', 'neon'] as DecoId[]) expect(place(f, k, 0, 0)).toMatch(/storage/);
     f.stash.gold = 1;
     expect(place(f, 'gold', 0, 0)).toBe('');
-    expect(f.stash.gold).toBe(0);
+    expect(f.stash.gold ?? 0).toBe(0);
     expect(place(f, 'gold', 1, 1)).toMatch(/storage/);
     expect(remove(f, f.items[0].i)).toBe('');
     expect(f.stash.gold).toBe(1);
@@ -233,7 +233,7 @@ describe('saved gigs and old saves', () => {
     a.job = 'harvest'; a.b = T;
     f.gig!.crew = [a.i, 999, b.i]; f.gig!.pay = 1e12; f.gig!.fans = 1e12;
     const c = trip(f), v = venueOf('house')!;
-    expect(c.gig).toMatchObject({ crew: [a.i, b.i], pay: v.pay * 5, fans: v.fans * 2 });
+    expect(c.gig).toMatchObject({ crew: [a.i, b.i], pay: v.pay * 5, fans: v.fans * 4 });
     expect('job' in c.zombies[0] || 'b' in c.zombies[0]).toBe(false);
     f.gig!.crew = [999];
     expect(trip(f).gig).toBeUndefined();

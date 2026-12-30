@@ -1,0 +1,667 @@
+{
+ "v": 1,
+ "coins": 123456,
+ "xp": 40000,
+ "size": 16,
+ "seq": 154,
+ "goal": 12,
+ "items": [
+  {
+   "i": 100,
+   "k": "stage",
+   "x": 0,
+   "y": 0
+  },
+  {
+   "i": 101,
+   "k": "ramp",
+   "x": 4,
+   "y": 0
+  },
+  {
+   "i": 102,
+   "k": "house",
+   "x": 7,
+   "y": 0
+  },
+  {
+   "i": 103,
+   "k": "barn",
+   "x": 10,
+   "y": 0,
+   "l": 3
+  },
+  {
+   "i": 104,
+   "k": "studio",
+   "x": 13,
+   "y": 0,
+   "l": 3
+  },
+  {
+   "i": 105,
+   "k": "pond",
+   "x": 4,
+   "y": 2
+  },
+  {
+   "i": 106,
+   "k": "hall",
+   "x": 6,
+   "y": 2
+  },
+  {
+   "i": 107,
+   "k": "garage",
+   "x": 8,
+   "y": 2,
+   "l": 3
+  },
+  {
+   "i": 108,
+   "k": "board",
+   "x": 10,
+   "y": 2
+  },
+  {
+   "i": 109,
+   "k": "pc",
+   "x": 12,
+   "y": 2
+  },
+  {
+   "i": 110,
+   "k": "van",
+   "x": 14,
+   "y": 2
+  },
+  {
+   "i": 111,
+   "k": "wall",
+   "x": 0,
+   "y": 3
+  },
+  {
+   "i": 112,
+   "k": "merch",
+   "x": 2,
+   "y": 3,
+   "l": 3
+  },
+  {
+   "i": 113,
+   "k": "fence",
+   "x": 10,
+   "y": 3
+  },
+  {
+   "i": 114,
+   "k": "vinyl",
+   "x": 11,
+   "y": 3
+  },
+  {
+   "i": 115,
+   "k": "lights",
+   "x": 12,
+   "y": 3
+  },
+  {
+   "i": 116,
+   "k": "amp",
+   "x": 13,
+   "y": 3
+  },
+  {
+   "i": 117,
+   "k": "barrel",
+   "x": 14,
+   "y": 3
+  },
+  {
+   "i": 118,
+   "k": "drums",
+   "x": 15,
+   "y": 3
+  },
+  {
+   "i": 119,
+   "k": "gym",
+   "x": 0,
+   "y": 4
+  },
+  {
+   "i": 120,
+   "k": "gold",
+   "x": 1,
+   "y": 4
+  },
+  {
+   "i": 121,
+   "k": "gnome",
+   "x": 2,
+   "y": 4
+  },
+  {
+   "i": 122,
+   "k": "neon",
+   "x": 3,
+   "y": 4
+  },
+  {
+   "i": 123,
+   "k": "statue",
+   "x": 4,
+   "y": 4,
+   "h": 60
+  },
+  {
+   "i": 124,
+   "k": "boot",
+   "x": 5,
+   "y": 4
+  },
+  {
+   "i": 125,
+   "k": "calavera",
+   "x": 6,
+   "y": 4
+  },
+  {
+   "i": 126,
+   "k": "booth",
+   "x": 7,
+   "y": 4
+  },
+  {
+   "i": 127,
+   "k": "bear",
+   "x": 8,
+   "y": 4
+  },
+  {
+   "i": 128,
+   "k": "ice",
+   "x": 9,
+   "y": 4
+  },
+  {
+   "i": 129,
+   "k": "parrot",
+   "x": 10,
+   "y": 4
+  },
+  {
+   "i": 130,
+   "k": "cat",
+   "x": 11,
+   "y": 4
+  },
+  {
+   "i": 131,
+   "k": "surf",
+   "x": 12,
+   "y": 4
+  },
+  {
+   "i": 132,
+   "k": "plot",
+   "x": 13,
+   "y": 4,
+   "c": {
+    "k": "pick",
+    "t": 1798600000000,
+    "d": 120000,
+    "n": 1,
+    "w": "Sam",
+    "z": 1,
+    "r": 1
+   }
+  },
+  {
+   "i": 133,
+   "k": "plot",
+   "x": 14,
+   "y": 4,
+   "c": {
+    "k": "stick",
+    "t": 1798600000000,
+    "d": 1800000,
+    "n": 1,
+    "w": "Sam",
+    "z": 1,
+    "r": 1
+   }
+  },
+  {
+   "i": 134,
+   "k": "plot",
+   "x": 15,
+   "y": 4,
+   "c": {
+    "k": "string",
+    "t": 1798600000000,
+    "d": 7200000,
+    "n": 3,
+    "w": "Sam",
+    "z": 1,
+    "r": 1
+   }
+  },
+  {
+   "i": 135,
+   "k": "plot",
+   "x": 0,
+   "y": 5,
+   "c": {
+    "k": "cymbal",
+    "t": 1798600000000,
+    "d": 28800000,
+    "n": 1,
+    "w": "Sam",
+    "z": 1,
+    "r": 1
+   }
+  },
+  {
+   "i": 136,
+   "k": "plot",
+   "x": 1,
+   "y": 5,
+   "c": {
+    "k": "vest",
+    "t": 1798600000000,
+    "d": 86400000,
+    "n": 1,
+    "w": "Sam",
+    "z": 1,
+    "r": 1
+   }
+  },
+  {
+   "i": 137,
+   "k": "plot",
+   "x": 2,
+   "y": 5,
+   "c": {
+    "k": "bell",
+    "t": 1798600000000,
+    "d": 2700000,
+    "n": 1,
+    "w": "Sam",
+    "z": 1,
+    "r": 1
+   }
+  },
+  {
+   "i": 138,
+   "k": "plot",
+   "x": 3,
+   "y": 5,
+   "c": {
+    "k": "pumpkin",
+    "t": 1798600000000,
+    "d": 3600000,
+    "n": 1,
+    "w": "Sam",
+    "z": 1,
+    "r": 1
+   }
+  },
+  {
+   "i": 139,
+   "k": "plot",
+   "x": 4,
+   "y": 5,
+   "c": {
+    "k": "keys",
+    "t": 1798600000000,
+    "d": 28800000,
+    "n": 1,
+    "w": "Sam",
+    "z": 1,
+    "r": 1
+   }
+  }
+ ],
+ "zombies": [
+  {
+   "i": 140,
+   "name": "Z0",
+   "look": 0,
+   "part": "guitar",
+   "xp": 0,
+   "g": "thrash",
+   "wear": {
+    "hat": "crown",
+    "axe": "vee"
+   }
+  },
+  {
+   "i": 141,
+   "name": "Z1",
+   "look": 311,
+   "part": "bass",
+   "xp": 40,
+   "g": "black",
+   "wear": {
+    "hat": "crown",
+    "axe": "vee"
+   }
+  },
+  {
+   "i": 142,
+   "name": "Z2",
+   "look": 622,
+   "part": "drums",
+   "xp": 80,
+   "g": "doom",
+   "wear": {
+    "hat": "crown",
+    "axe": "vee"
+   }
+  },
+  {
+   "i": 143,
+   "name": "Z3",
+   "look": 933,
+   "part": "vocals",
+   "xp": 120,
+   "g": "hair",
+   "wear": {
+    "hat": "crown",
+    "axe": "vee"
+   }
+  },
+  {
+   "i": 144,
+   "name": "Z4",
+   "look": 1244,
+   "part": "guitar",
+   "xp": 160,
+   "g": "nu",
+   "wear": {
+    "hat": "crown",
+    "axe": "vee"
+   }
+  },
+  {
+   "i": 145,
+   "name": "Z5",
+   "look": 1555,
+   "part": "bass",
+   "xp": 200,
+   "g": "prog",
+   "n": 3,
+   "wear": {
+    "hat": "crown",
+    "axe": "vee"
+   }
+  },
+  {
+   "i": 146,
+   "name": "Z6",
+   "look": 1866,
+   "part": "drums",
+   "xp": 240,
+   "g": "beat",
+   "wear": {
+    "hat": "crown",
+    "axe": "vee"
+   }
+  },
+  {
+   "i": 147,
+   "name": "Z7",
+   "look": 2177,
+   "part": "vocals",
+   "xp": 280,
+   "g": "hard",
+   "job": "water",
+   "b": 1798600000000,
+   "wear": {
+    "hat": "crown",
+    "axe": "vee"
+   }
+  },
+  {
+   "i": 148,
+   "name": "Z8",
+   "look": 2488,
+   "part": "guitar",
+   "xp": 320,
+   "g": "emo",
+   "job": "roadie",
+   "b": 1798600000000,
+   "wear": {
+    "hat": "crown",
+    "axe": "vee"
+   }
+  },
+  {
+   "i": 149,
+   "name": "Z9",
+   "look": 2799,
+   "part": "bass",
+   "xp": 360,
+   "g": "scene",
+   "job": "harvest",
+   "b": 1798600000000,
+   "wear": {
+    "hat": "crown",
+    "axe": "vee"
+   }
+  }
+ ],
+ "fans": 2400,
+ "stash": {},
+ "found": [
+  "pick",
+  "stick",
+  "string",
+  "cymbal",
+  "bell",
+  "pumpkin",
+  "keys",
+  "thrash",
+  "black",
+  "doom",
+  "hair",
+  "nu",
+  "prog",
+  "beat",
+  "hard",
+  "emo",
+  "scene"
+ ],
+ "luck": 2,
+ "stats": {
+  "combined": 5,
+  "gigs": 40,
+  "planted": 900,
+  "picks": 200,
+  "harvested": 850,
+  "watered": 60,
+  "earned": 900000,
+  "wins": 12,
+  "fests": 2
+ },
+ "albums": [
+  {
+   "i": 153,
+   "name": "Demo",
+   "kind": "demo",
+   "cover": {
+    "bg": 0,
+    "art": 0,
+    "pat": 1
+   },
+   "t": 1798600000000,
+   "q": 3,
+   "total": 3225,
+   "paid": 1000,
+   "fans": 21,
+   "by": [
+    "Z0",
+    "Z1"
+   ],
+   "star": {
+    "name": "Z0",
+    "look": 0,
+    "part": "vocals",
+    "xp": 90,
+    "g": "thrash",
+    "wear": {
+     "hat": "crown"
+    }
+   }
+  }
+ ],
+ "fame": [
+  {
+   "i": 60,
+   "at": 1798600000000,
+   "name": "Old Lenny",
+   "look": 77,
+   "part": "bass",
+   "xp": 460,
+   "g": "doom",
+   "wear": {
+    "hat": "viking"
+   }
+  },
+  {
+   "i": 61,
+   "at": 1798600000000,
+   "name": "Gorb",
+   "look": 4,
+   "part": "drums",
+   "xp": 470
+  }
+ ],
+ "paid": {
+  "abc-1": 1798600000000
+ },
+ "mort": [
+  1798600000000
+ ],
+ "rp": 7,
+ "closet": [
+  "party",
+  "chef",
+  "beret",
+  "cowboy",
+  "viking",
+  "halo",
+  "jester",
+  "crown",
+  "tiedye",
+  "hawaii",
+  "tux",
+  "bones",
+  "varsity",
+  "golden",
+  "corpse",
+  "star",
+  "stache",
+  "shades",
+  "tiger",
+  "mask",
+  "pink",
+  "vee",
+  "keytar",
+  "flame",
+  "battleaxe",
+  "bone"
+ ],
+ "pets": [
+  {
+   "i": 150,
+   "k": "possum",
+   "name": "Trashy",
+   "t": 1798600000000
+  },
+  {
+   "i": 151,
+   "k": "dog",
+   "name": "Tripod",
+   "t": 1798600000000
+  },
+  {
+   "i": 152,
+   "k": "bat",
+   "name": "Echo",
+   "t": 1798600000000
+  }
+ ],
+ "tour": [
+  "nashville",
+  "mexico",
+  "london",
+  "berlin",
+  "bergen",
+  "saopaulo",
+  "tokyo",
+  "sydney"
+ ],
+ "rivals": 4,
+ "fought": [
+  1798600000000,
+  1798600000001
+ ],
+ "book": [
+  {
+   "by": "Sam",
+   "at": 1798600000000,
+   "note": "nice",
+   "got": "combo amp"
+  }
+ ],
+ "mail": {
+  "abcdef123456": 1798600000000
+ },
+ "bag": {
+  "stick": 2,
+  "vest": 1
+ },
+ "till": 1798600000000,
+ "prac": 1798600000000,
+ "met": 1798600000000,
+ "quest": {
+  "from": 840,
+  "n": 8,
+  "until": 1798610000000
+ },
+ "gig": {
+  "v": "tokyo",
+  "crew": [
+   140,
+   141
+  ],
+  "t": 1798600000000,
+  "d": 32400000,
+  "how": "great",
+  "pay": 8000,
+  "fans": 300,
+  "loot": "cat"
+ },
+ "rec": {
+  "kind": "album",
+  "name": "Drop D Forever",
+  "cover": {
+   "bg": 3,
+   "art": 1,
+   "pat": 2
+  },
+  "crew": [
+   142,
+   143,
+   144,
+   145
+  ],
+  "t": 1798600000000,
+  "d": 70000000,
+  "q": 4,
+  "fans": 340
+ }
+}

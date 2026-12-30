@@ -115,7 +115,7 @@ export const rivalZombie = (e?: any, t?: any, o?: any, a?: any, n?: any, r?: any
 export const RIVALS = [
   {
     id: 'moldy',
-    name: 'The Moldy Peaches',
+    name: 'The Soggy Waffles',
     note: 'Their first show ever',
     coins: 300,
     fans: 10,

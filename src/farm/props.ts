@@ -1,3 +1,4 @@
+import { statueIcon, studio } from './lateart';
 import {
   CHROME,
   INK,
@@ -644,6 +645,8 @@ export function building(e?: any, t?: any) {
   if (a === 'barn') barn(e, o);
   else if (a === 'garage') garage(e, o);
   else if (a === 'merch') merchStand(e, o);
+  else if (a === 'studio') studio(e, o);
+  else if (a === 'statue') statueIcon(e);
   else if (a === 'boot') {
     shadow(e, 24, 11);
     shape(
@@ -1087,6 +1090,7 @@ export function building(e?: any, t?: any) {
 export const BUILDING_GLOWS: Record<string, any> = {
   barn: [[10, -50, 44, '#ffc85a']],
   garage: [[-6, -20, 52, '#ffd98a']],
+  studio: [[-26, -22, 48, '#ffd98a']],
   merch: [[0, -30, 46, '#ffd9a0']],
   booth: [[0, -30, 40, '#ffe9a8']],
   ice: [[0, -26, 42, '#7fd8ff']],
@@ -1995,7 +1999,7 @@ export function tourMap(e?: any, t?: any, o?: any) {
 
 export const seasonTint = (e?: any) => (e === 'winter' ? 'snow' : e === 'fall' || e === 'spooky' ? 'fall' : '');
 
-export function recolour(e?: any, t?: any, o = 1) {
+export function snowOver(e?: any, t?: any, o = 1) {
   let a = e.getContext('2d')!,
     n = e.width,
     r = e.height,
@@ -2035,7 +2039,7 @@ export function recolour(e?: any, t?: any, o = 1) {
   a.putImageData(i, 0, 0);
 }
 
-export function snowOn(e?: any, t?: any) {
+export function turnLeaves(e?: any, t?: any) {
   let o = e.getContext('2d')!,
     a = document.createElement('canvas');
   a.width = e.width;

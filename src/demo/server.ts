@@ -1,7 +1,7 @@
 // Stands in for the band's server in the demo build. Same answers as netlify/functions/*.mts for the calls the app makes,
 // but everything is kept in the visitor's own browser. Nothing here goes over the network.
 import * as Y from 'yjs';
-import { cleanFarm } from '../farm/rules';
+import { DATA_V, cleanFarm, newFarm } from '../farm/rules';
 import { SongStore, fromB64, toB64 } from '../store';
 import { KV, openKV } from './kv';
 import { demoSongs } from './songs';
@@ -53,7 +53,12 @@ async function answer(path: string, method: string, raw: unknown): Promise<Respo
   if (route === 'farm') {
     // only your own farm here: there are no friends to visit in the demo
     const cur = await s.get('farm');
-    if (method === 'GET' && !q.has('of')) return json({ me: cur ? { ...cur, waters: [] } : null, key: 'you', friends: [], left: {}, now: Date.now() });
+    if (method === 'GET' && !q.has('of')) {
+      // the farm starts here, as it does on the band's server when someone picks a PIN
+      if (!cur) await s.set('farm', { farm: newFarm(), rev: 1 });
+      const own = cur ?? (await s.get('farm'));
+      return json({ me: { ...own, updated: Date.now(), waters: [], gifts: [] }, key: 'you', name: 'You', dv: DATA_V, friends: [], left: {}, fests: [], now: Date.now() });
+    }
     if (method === 'PUT') {
       const farm = cleanFarm(body.farm);
       if (!farm) return json({ error: 'bad farm' }, 400);

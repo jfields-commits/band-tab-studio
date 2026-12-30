@@ -31,8 +31,13 @@ Code: https://github.com/jfields-commits/band-tab-studio (branch `main`).
 - Themes with code: `src/desktop.ts` (Desktop 2001, id `luna`), `src/console.ts` (Console dashboard, black and green), `src/mac.ts` (Mac).
 - `src/frutiger.ts` + `src/frutiger.css`: Frutiger Aero (`aero`) and its corrupted twin Frutiger Evil (`evil`). One scene builder draws both
   backgrounds behind the app; motion pauses while a song is open.
-- `src/farm/`: Riff Ranch, the chill farm mini game (account menu → Riff Ranch, `#/farm`). `rules.ts` has every price, time, limit and goal and is shared
-  with the server; `art.ts` draws everything with canvas paths; `farm.ts` is the screen, controls and saving. API: `netlify/functions/farm.mts`.
+- `src/farm/`: Riff Ranch, the chill farm mini game (controller button at the top of the main menu, `#/farm`). `rules.ts` has every price, time, limit and
+  goal and is shared with the server; `late.ts` the late game (records, festival day, Hall of Fame); `world.ts` seasons, outfits, pets, rivals, visitors;
+  `art.ts`, `props.ts`, `lateart.ts` draw everything with canvas paths; `farm.ts` is the screen, controls and saving; `lateui.ts` the late-game menus and
+  "My farm"; `gate.ts` + `key.ts` the PIN screens and this device's farm key; `battle.ts` battle of the bands; `music.ts` its music.
+  API: `netlify/functions/farm.mts` + `netlify/lib/farm.ts`.
+  Part of this code was recovered on Dec 29, 2026 from a finished build (the source was only on Joe's PC), so some functions have short local names and `any`
+  types. If the PC's own source turns up, don't push it over this: features, the server and saving moved on from there.
 - `netlify/functions/*.mts`: API (auth, songs incl. Trash, sync + presence, versions, feedback, chat, setlists, riffs, picky, farm).
 
 ## Decisions Joe has made (keep them)
@@ -61,7 +66,7 @@ Code: https://github.com/jfields-commits/band-tab-studio (branch `main`).
 - iPhone audio must play with the silent switch on (`src/audiounlock.ts`: audioSession "playback" + unlock inside the tap). The cursor must not run when audio failed to start.
   Sound is shared with other apps: only Play takes it, an interruption pauses the song in place, and it is released 3 s after stopping.
 - Live guitars (`src/hq/`) use real recorded DI samples through the NAM chain, never synthetic plucks; Joe wants Songsterr-like realism. Samples are built by `scripts/prepare-hq-samples.mjs`.
-- The main menu has the logo, one account button (theme, bug/idea, sign out), Import tab and New song (Example song only when the list is empty),
+- The main menu has the logo, the controller button (Riff Ranch; the shooter later), one account button (theme, bug/idea, sign out), Import tab and New song (Example song only when the list is empty),
   search + sort, and the songs with tuning and tempo; pins and sort are per device. The Songs / Setlists / Band chat / Trash tabs were removed; don't
   bring them back. The chat and setlist APIs and their saved data are still there, unused by the app.
 - Deleting a song is a soft delete with an Undo toast. A small "Recently deleted (n)" link under the list shows only when there is something in it;
@@ -79,8 +84,17 @@ Code: https://github.com/jfields-commits/band-tab-studio (branch `main`).
   (Joe picked this as "B1"; he did not like long hair, a hidden eye or a grungy face). Original designs only, never copies of another game's characters.
   Zombies always have something to do (Joe's rule): gigs (Band menu: lineup, fans, skill, gig-only finds), farm jobs (`runJobs`: worked out from the clock, also while
   away, so it never needs its own save) and using decorations (`spots()` in farm.ts). "Reduce motion" only stops sparkles, swaying and light shows, never what the zombies do. Next, in this order: combining zombies with rare genre zombies and rare crops, then battle of the bands.
-  It never polls: a farm is saved about 12 s after a change and on leaving, and friends' farms load when opened. Planned for version 2: rare crop
-  mutations (like a 7-string tree) and rare zombies in the clothes of different metal genres.
+  It never polls: a farm is saved about 12 s after a change and on leaving, and friends' farms load when opened.
+- Riff Ranch progress must never be lost (Joe's rule), not by closing and reopening and not by an update of Tabulous:
+  - A farm belongs to a permanent id, not to the sign-in name. A device proves it once with a 4-digit farm PIN and then keeps a key (`bts-farm-key`).
+    The first farm ever made is the "farm keeper" (Joe) and can give a bandmate a new PIN.
+  - A farm is on the device and on the server. The game can't be played before the real farm is there, and the server refuses a save with less progress
+    than the one it has, a save from another device that hasn't seen the newest one (the player picks which to keep), and a save from an older version.
+  - **When a farm can hold something new:** add it to `cleanFarm`/`cleanLate`, raise `DATA_V` in `rules.ts`, and add a new fixture to
+    `tests/farm-saves.test.ts`. Never change or delete old fixtures, never remove an id (crop, decoration, outfit, city) that farms may already have.
+  - The server keeps a copy of each farm for the last 7 days played (Friends → My farm → Show saved copies).
+- Riff Ranch multiplayer: everyone who starts a farm is on everybody's friends list by itself. Each person only ever writes their own blobs
+  (list at the top of `farm.mts`). Festival pay is worked out from server data and taken once (`paid` in the farm).
 
 ## Supervisor and subagents (every change)
 Joe wants to save usage without losing quality. For every change request, the main session acts as supervisor:
@@ -107,7 +121,7 @@ first decide in a line whether to hand work to a cheaper subagent in `.claude/ag
 - Check GitHub main for other contributors' changes before starting and pushing. Preserve their work.
 - Test and push completed changes to main with [skip netlify] unless Joe requests a different branch or local-only work.
 - The Windows preview follows main. Only publish to Netlify when Joe explicitly requests a live deployment.
-- The version shown on the sign-in screen and at the bottom of the main menu comes from `package.json` (1.0.0 since Dec 29, 2026, Joe's call). Change it only for a live release.
+- The version shown on the sign-in screen and at the bottom of the main menu comes from `package.json` (1.0.0 on Dec 29, 2026; 1.1.0 brought Riff Ranch). Change it only for a live release.
 - Bump the audio cache key in `src/studio.ts` (`RENDER_CACHE_VERSION`, now `v22`) whenever a change alters how tracks render.
 
 ## The friends-and-family demo ("Try Tabulous")

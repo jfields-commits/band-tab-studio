@@ -26,12 +26,13 @@ import { initIconPicker, installed, openIconPicker } from './appicon';
 import { icon, logo } from './icons';
 import type { Editor } from './editor';
 import type { FarmGame } from './farm/farm';
+import { type FarmKey, farmKey, readyCrops, setFarmKey } from './farm/key';
 
 const app = document.getElementById('app')!;
 let user = '';
 let editor: Editor | null = null;
 let farm: FarmGame | null = null;
-const leaveFarm = () => { farm?.destroy(); farm = null; };
+const leaveFarm = () => { leaveGate(); farm?.destroy(); farm = null; };
 
 async function api(path: string, init?: RequestInit) {
   const r = await fetch(path, { ...init, headers: { 'content-type': 'application/json', ...(init?.headers ?? {}) } });
@@ -104,19 +105,33 @@ function route() {
 }
 window.addEventListener('hashchange', () => { if (user && location.hash !== '#icon') route(); });
 
-/** Riff Ranch, the farm mini game (src/farm/). Loaded only when someone opens it. */
-async function openFarm() {
+/** Riff Ranch, the farm mini game (src/farm/). Loaded only when someone opens it. A farm belongs to a person, not to the name
+    they sign in with: a device without one asks for it first (src/farm/gate.ts). */
+async function openFarm(lost?: FarmKey | null) {
   editor?.destroy(); editor = null;
   leaveFarm();
   app.innerHTML = '';
-  let game: FarmGame;
-  try { game = new (await import('./farm/farm')).FarmGame(user); } catch { toast('Couldn’t open Riff Ranch. Try again.'); location.hash = ''; return; }
-  if (location.hash !== '#/farm' || farm) return; // left again while it was loading
-  farm = game;
-  game.onExit = () => { location.hash = ''; };
-  game.onSignedOut = showLogin;
-  await game.start();
+  const there = () => location.hash === '#/farm' && !farm;
+  try {
+    const [{ FarmGame }, { openGate }] = await Promise.all([import('./farm/farm'), import('./farm/gate')]);
+    if (!there()) return; // left again while it was loading
+    let key = lost ? null : farmKey();
+    if (!key) {
+      const gate = openGate(lost);
+      leaveGate = gate.close;
+      key = await gate.done;
+      leaveGate = () => {};
+      if (!key) { if (location.hash === '#/farm') location.hash = ''; return; }
+      if (!there()) return;
+    }
+    const game = farm = new FarmGame(key.name);
+    game.onExit = () => { location.hash = ''; };
+    game.onSignedOut = showLogin;
+    game.onLostKey = () => { if (farm !== game) return; const old = farmKey(); setFarmKey(null); void openFarm(old); };
+    await game.start();
+  } catch { toast('Couldn’t open Riff Ranch. Try again.'); location.hash = ''; }
 }
+let leaveGate = () => {};
 
 let libQuery = '';
 
@@ -167,6 +182,7 @@ async function showLibrary() {
     h('header', { class: 'lib-top' },
       logo(),
       h('div', { class: 'spacer' }),
+      gamesButton(),
       ...accountControls()),
     DEMO && h('p', { class: 'demo-note' }, 'This is a demo of Tabulous. Play the songs, change them, write your own. Everything stays in this browser, so nobody else sees it.'),
     h('div', { class: 'lib-actions' },
@@ -208,6 +224,15 @@ async function showLibrary() {
   search.addEventListener('keydown', (e) => { if (e.key === 'Enter') (list.querySelector('a.song-info') as HTMLElement | null)?.click(); });
   sort.addEventListener('change', () => { saveSort(sort.value as SortKey); render(); });
   render();
+}
+
+/** The way to Riff Ranch. The dot means crops are ready, worked out from this device's copy of the farm: it never asks the server. */
+function gamesButton(): HTMLElement {
+  const ready = readyCrops(), label = ready ? `Riff Ranch: ${ready} crop${ready === 1 ? '' : 's'} ready` : 'Riff Ranch';
+  const btn = h('button', { type: 'button', class: 'account-btn games-btn', 'aria-label': label, title: label, onclick: () => { location.hash = '#/farm'; } });
+  btn.innerHTML = '<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7.5 7h9a5 5 0 0 1 4.9 4l.9 4.3a2.6 2.6 0 0 1-4.6 2.1L15.8 15H8.2l-1.9 2.4a2.6 2.6 0 0 1-4.6-2.1L2.6 11a5 5 0 0 1 4.9-4Z"/><path d="M8.3 9.6v3M6.8 11.1h3"/><circle cx="15" cy="12.3" r=".7" fill="currentColor"/><circle cx="17.2" cy="10" r=".7" fill="currentColor"/></svg>';
+  if (ready) btn.append(h('i', { class: 'games-dot' }));
+  return btn;
 }
 
 /**
@@ -274,7 +299,6 @@ function openAccountMenu(anchor: HTMLElement, onFeedback: () => void, onSignOut:
       h('div', { class: 'menu-user' }, ...(DEMO ? ['Saved in this browser'] : ['Signed in as ', h('b', null, user)])),
       theme,
       item('App icon', () => { close(); openIconPicker(); }),
-      item('Riff Ranch', () => { close(); location.hash = '#/farm'; }),
       ...(DEMO ? [item('Sound credits', () => { close(); openCredits(); }), item('Start over', () => { close(); void startOver(); })] : [
         item('Bug / idea', () => { close(); onFeedback(); }),
         item('Sign out', () => { close(); onSignOut(); })]),
