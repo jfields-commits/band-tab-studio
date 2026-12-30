@@ -800,7 +800,7 @@ export class FarmGame {
         b('seeds', 'Plant', (c) => { c.translate(22, 34); c.scale(.72, .72); drawCrop(c, 'pick', 3); }),
         b('shop', 'Decorate', (c) => { c.translate(22, 30); c.scale(.7, .7); drawDeco(c, 'amp'); }),
         b('goals', 'Goals', (c) => { c.translate(22, 20); coin(c, 14); }),
-        b('friends', 'Friends', (c) => { c.translate(22, 36); c.scale(.56, .56); drawZombie(c, lookOf(8), { walk: 0, bang: 0, face: 1, back: false, horns: true, blink: false }); }));
+        b('friends', 'Friends', (c) => { c.translate(22, 36); c.scale(.56, .56); drawZombie(c, lookOf(1), { walk: 0, bang: 0, face: 1, back: false, horns: true, blink: false }); }));
       if (had >= 0) (d.children[had] as HTMLElement).focus();
     }
   }

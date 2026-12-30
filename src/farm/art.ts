@@ -457,15 +457,17 @@ export function deco(c: C, id: string) {
 }
 
 // ---------- metalhead zombies ----------
-export interface Look { skin: string[]; hair: string[]; vest: string[]; tee: string; pants: string[]; patch: string[]; key: string }
+export type Gear = 'bald' | 'bandana' | 'cap' | 'beanie' | 'spikes' | 'phones';
+const GEAR: Gear[] = ['bald', 'bandana', 'cap', 'beanie', 'spikes', 'phones'];
+export interface Look { skin: string[]; gear: Gear; cloth: string; vest: string[]; tee: string; pants: string[]; patch: string[]; key: string }
 export function lookOf(n: number): Look {
-  const at = [Math.floor(n) % 3, Math.floor(n / 4) % 5, Math.floor(n / 20) % 3, Math.floor(n / 60) % 3, Math.floor(n / 180) % 3];
+  const at = [Math.floor(n) % 6, Math.floor(n / 6) % 5, Math.floor(n / 30) % 4, Math.floor(n / 120) % 3, Math.floor(n / 360) % 3];
   return {
-    key: at.join(''),
-    skin: [['#d9eea0', '#93bd60', '#4f7639'], ['#cfe9c0', '#85ad7c', '#45644a'], ['#e3eda0', '#a6bd61', '#5e7138']][at[0]],
-    hair: [['#6b6480', '#2f2a3b', '#100d16'], ['#a06a46', '#5b3220', '#28120a'], ['#ffe19a', '#d0943a', '#6d4214'], ['#e8705c', '#a02c2c', '#4c0f16'], ['#86a3d6', '#40598c', '#1b2746']][at[1]],
-    vest: [['#94b7de', '#4c719f', '#22395c'], ['#6d6679', '#3a3442', '#17131c'], ['#b7cde4', '#6f90b4', '#33496a']][at[2]],
-    tee: ['#2b2533', '#6d1f2a', '#3c3a55'][at[3]], pants: [['#6f8fc2', '#3d5688', '#22335c'], ['#6d6679', '#3f394a', '#1b1722'], ['#8d9a76', '#5a6647', '#2f3724']][at[4]],
+    key: at.join(''), gear: GEAR[at[0]],
+    skin: [['#dcf09a', '#93c257', '#4b7a35'], ['#c9ead0', '#7fb592', '#3f6b58'], ['#e9eea4', '#adbd5c', '#626f33'], ['#d5dcec', '#94a0bd', '#525d7c'], ['#c4ec8c', '#6fae4c', '#33662f']][at[1]],
+    cloth: ['#d8342f', '#2f3440', '#7a45b8', '#e8932a'][at[2]],
+    vest: [['#94b7de', '#4c719f', '#22395c'], ['#6d6679', '#3a3442', '#17131c'], ['#b7cde4', '#6f90b4', '#33496a']][at[3]],
+    tee: ['#2b2533', '#6d1f2a', '#3c3a55'][at[4]], pants: [['#6f8fc2', '#3d5688', '#22335c'], ['#6d6679', '#3f394a', '#1b1722'], ['#8d9a76', '#5a6647', '#2f3724']][at[4]],
     patch: [['#e8443f', '#ffd04a', '#4ac2b5'], ['#fff3d8', '#e8443f', '#b46be0'], ['#4ac2b5', '#fff3d8', '#e8443f']][at[3]],
   };
 }
@@ -503,43 +505,65 @@ export function zombie(c: C, L: Look, p: Pose) {
     poly(c, [[-9.7, -21], [-5.9, -21], [-5.9, -17], [-9.7, -17]], L.patch[0], INK, .6); oval(c, 8, -20.5, 2.2, 2.2, L.patch[1], INK, .6); poly(c, [[6, -16], [10, -16], [8, -12.5]], L.patch[2], INK, .6);
     arm(1, p.horns);
   }
-  // the head: big, hung a little, thrown down when headbanging
-  c.translate(.5 + p.bang * 6, -27 + p.bang * 6); c.rotate(p.bang * .72 - .03 + s * .05 * step);
-  const H = L.hair, sway = s * 1.5 * step, fly = p.bang * 11;
-  const lock = (x: number, y: number, x2: number, y2: number, w: number, col: string) => {
-    c.beginPath(); c.moveTo(x, y); c.bezierCurveTo(x - Math.sign(x) * -4, y + (y2 - y) * .4, x2 + Math.sign(x) * 3, y + (y2 - y) * .7, x2 + sway, y2 - fly);
-    c.bezierCurveTo(x2 + w * .7, y + (y2 - y) * .7, x + w, y + (y2 - y) * .4, x + w, y); c.closePath(); c.fillStyle = col; c.fill(); c.strokeStyle = H[2]; c.lineWidth = .9; c.lineJoin = 'round'; c.stroke();
-  };
-  for (const [i, [x, x2, y2]] of [[-16, -17, 13], [-11, -12, 10], [-6, -7, 13], [4, 4, 10], [8, 12, 13], [11, 17, 10]].entries()) lock(x, -20, x2, y2, 8, i % 2 ? H[1] : mix(H[1], H[2], .55));
-  if (!p.back) {
-    shape(c, () => c.ellipse(15.5, -11, 3, 4.3, .2, 0, TAU), rad(c, 15, -11, 5, ...L.skin), E, 1.1);
-    const skull = () => { c.moveTo(-14, -14); c.bezierCurveTo(-15, -35, 15, -35, 15, -14); c.bezierCurveTo(15.5, -6, 12, 2.5, 3, 3); c.bezierCurveTo(-8, 3.2, -14, -4, -14, -14); c.closePath(); };
-    shape(c, skull, rad(c, 1, -14, 21, ...L.skin), E, 1.2);
-    inside(c, skull, () => { for (const [x, y, r] of [[12, -19, 2.6], [-3, 0, 2.2]]) shape(c, () => c.ellipse(x, y, r, r * .75, 0, 0, TAU), L.skin[2] + '55'); shape(c, () => c.ellipse(0, 6, 15, 5, 0, 0, TAU), L.skin[2] + '88'); });
-    shape(c, () => c.ellipse(11.5, -4.5, 2.9, 1.8, 0, 0, TAU), '#f08a7a77'); // a bit of a blush
-    // one big sleepy eye; the other is under the hair
-    shape(c, () => c.ellipse(5.5, -11, 7, 7.3, 0, 0, TAU), L.skin[2] + '77');
-    if (p.blink) { shape(c, () => c.ellipse(5.5, -11, 6, 6.3, 0, 0, TAU), rad(c, 5.5, -12, 7, ...L.skin), E, 1); st(c, [-.3, -9.5, 5.5, -5.8, 11.3, -9.5], E, 1.5); } else {
-      shape(c, () => c.ellipse(5.5, -11, 6, 6.3, 0, 0, TAU), rad(c, 5.5, -11, 7.2, '#ffffff', '#fbf6d8', '#cfc384'), E, 1);
-      shape(c, () => c.ellipse(7, -9, 2.9, 3.1, 0, 0, TAU), rad(c, 7, -9, 3.3, '#d8823a', '#8a3b1c', '#4a1a10')); shape(c, () => c.ellipse(7.1, -8.9, 1.6, 1.8, 0, 0, TAU), '#160a08'); shape(c, () => c.ellipse(6, -10, 1, 1, 0, 0, TAU), '#ffffff');
-      shape(c, () => { c.moveTo(-.7, -10.5); c.bezierCurveTo(-1.3, -19.5, 12.3, -19.5, 11.7, -10.5); c.quadraticCurveTo(5.5, -12.4, -.7, -10.5); c.closePath(); }, lin(c, 0, -18, 0, -10, ...L.skin.slice(0, 2)), E, 1.1); st(c, [1.5, -14.6, 5.5, -15.8, 9.5, -14.6], L.skin[2] + '99', .8);
-    }
-    st(c, [2, -18.7, 6, -20.3, 10.5, -18.3], H[2], 1.9);
-    st(c, [4.6, -3.6, 5.7, -2.9, 6.7, -3.7], L.skin[2], 1.1);
-    // a small crooked smile with one tooth
-    st(c, [.5, -.9, 5, 1.3, 9.3, -1.5], E, 1.3); shape(c, () => { c.moveTo(6, -.1); c.lineTo(6.2, -3); c.lineTo(8.2, -3.2); c.lineTo(8.4, -.9); c.closePath(); }, '#fffbe2', '#6b5b2c', .7);
-    st(c, [10.5, -25, 13, -20.5], E, .9); for (const k of [.2, .75]) st(c, [10.5 + 2.5 * k - 1.5, -25 + 4.5 * k + 1, 10.5 + 2.5 * k + 1.5, -25 + 4.5 * k - 1], E, .8);
-    lock(12, -23, 18, 3, 4.5, H[1]);
-    // the fringe over half the face
-    const cap = () => { c.moveTo(15.5, -16); c.bezierCurveTo(14, -39, -18, -39, -16.5, -12); c.bezierCurveTo(-18, -4, -17 + sway, 4, -14 + sway, 9 - fly * .4); c.lineTo(-11 + sway, 4 - fly * .2); c.lineTo(-7.5 + sway, 9 - fly * .4); c.lineTo(-5 + sway, 3 - fly * .2); c.lineTo(-2.5 + sway * .6, 4 - fly * .2); c.bezierCurveTo(-1.5, -6, -2, -15, 5, -24.5); c.bezierCurveTo(10, -24, 14, -21, 15.5, -16); c.closePath(); };
-    shape(c, cap, lin(c, -10, -36, 6, 6, ...H), H[2], 1.2);
-    inside(c, cap, () => { for (let i = 0; i < 9; i++) st(c, [5, -35, -9 - i * .8 + i * 1.5, -30 + i, -16 + i * 1.9, 8], i % 2 ? H[0] + 'bb' : H[2] + '88', 1.1); st(c, [5, -33, 12, -30, 15, -19], H[0] + 'aa', 1.2); });
-  } else {
-    const cap = () => { c.moveTo(16, -13); c.bezierCurveTo(14, -39, -14, -39, -16, -13); c.bezierCurveTo(-18, 0, -17 + sway, 9, -13 + sway, 14 - fly); for (const [i, x] of [-9, -5, -1, 4, 8, 13].entries()) c.lineTo(x + sway, (i % 2 ? 14 : 9) - fly); c.bezierCurveTo(17, 8, 18, 0, 16, -13); c.closePath(); };
-    shape(c, cap, lin(c, -10, -36, 10, 12, ...H), H[2], 1.2); inside(c, cap, () => { for (let i = 0; i < 11; i++) st(c, [0, -35, -13 + i * 2.6, -24, -15 + i * 3, 13], i % 2 ? H[0] + '99' : H[2] + '88', 1.1); });
-  }
-  st(c, [-8, -29, -3, -32.5, 4, -31.5], '#ffffff66', 1.8);
+  // the head: far too big, hung a little, thrown down when headbanging
+  c.translate(.5 + p.bang * 6, -26 + p.bang * 6); c.rotate(p.bang * .72 - .03 + s * .06 * step); c.scale(1.06, 1.06);
+  head(c, L, p);
   c.restore();
+}
+const SKULL = (c: C) => { c.moveTo(-16.5, -17); c.bezierCurveTo(-18.5, -40, 18.5, -40, 17.5, -17); c.bezierCurveTo(17.5, -9, 13.5, -7, 13.5, -1.5); c.bezierCurveTo(13, 6.5, -9, 7, -10.5, -.5); c.bezierCurveTo(-11.5, -6, -16.5, -8, -16.5, -17); c.closePath(); };
+function head(c: C, L: Look, p: Pose) {
+  const E = dark(L.skin[2], .55), [hi, mid, lo] = L.skin, cloth = L.cloth, clothE = dark(cloth, .65), fold = (q: number[], w = .9) => st(c, q, dark(cloth, .4) + 'aa', w);
+  const ear = (x: number, r: number) => { shape(c, () => c.ellipse(x, -13, 3.8, 5.2, r, 0, TAU), rad(c, x, -13, 6, hi, mid, lo), E, 1.1); shape(c, () => c.ellipse(x + Math.sign(x) * .4, -12.6, 1.7, 2.9, r, 0, TAU), lo + '99'); };
+  const tuft3 = (x: number, y: number, a: number) => { for (const o of [-.45, 0, .4]) { const X = x + Math.cos(a + o) * 6, Y = y + Math.sin(a + o) * 6; st(c, [x, y, (x + X) / 2 + o * 3, (y + Y) / 2, X, Y], E, 1.5); } };
+  if (L.gear === 'cap' && !p.back) shape(c, () => { c.moveTo(-15, -24); c.quadraticCurveTo(-26, -24, -25, -18.5); c.quadraticCurveTo(-19, -17, -14, -19); c.closePath(); }, dark(cloth, .3), clothE, 1.1); // the bill, at the back
+  if (L.gear === 'bandana') for (const [x, y] of [[-24, -14], [-21, -9.5]]) shape(c, () => { c.moveTo(-15, -21); c.quadraticCurveTo(x - 1, -21, x, y); c.quadraticCurveTo(x + 4, y - 3, -14, -17); c.closePath(); }, lin(c, x, -21, -14, -12, light(cloth, .2), dark(cloth, .2)), clothE, .9);
+  ear(-17, -.2); ear(17.8, .2); shape(c, () => c.arc(18.6, -8, 1.7, 0, TAU), null, '#e9ecf5', 1);
+  shape(c, () => SKULL(c), rad(c, 1, -16, 25, hi, mid, lo), E, 1.3);
+  inside(c, () => SKULL(c), () => { for (const [x, y, r] of [[-11, -25, 3.2], [13, -21, 2.4], [-6, 2, 2.4]]) shape(c, () => c.ellipse(x, y, r, r * .75, 0, 0, TAU), lo + '55'); shape(c, () => c.ellipse(1, 8, 15, 5, 0, 0, TAU), lo + '88'); });
+  if (!p.back) {
+    // sunken, sleepy, and not quite a pair
+    for (const [x, y, r, px] of [[-5, -14.2, 7, 1], [9, -13.6, 5.6, .6]] as number[][]) {
+      const eye = () => c.ellipse(x, y, r, r * 1.04, 0, 0, TAU);
+      shape(c, () => c.ellipse(x, y + .8, r + 1.7, r + 1.7, 0, 0, TAU), '#6b4a6e66');
+      if (p.blink) { shape(c, eye, rad(c, x, y - 2, r * 1.2, hi, mid, lo), E, 1); st(c, [x - r, y + .8, x, y + r * .95, x + r, y + .8], E, 1.4); continue; }
+      shape(c, eye, rad(c, x, y, r * 1.2, '#ffffff', '#fdf7cf', '#d3c274'), E, 1.1);
+      shape(c, () => c.ellipse(x + px, y + 1.6, r * .3, r * .34, 0, 0, TAU), '#1a100c'); shape(c, () => c.ellipse(x + px - .8, y + .7, r * .11, r * .11, 0, 0, TAU), '#ffffff');
+      inside(c, eye, () => { shape(c, () => { c.moveTo(x - r - 1, y - r - 2); c.lineTo(x + r + 1, y - r - 2); c.lineTo(x + r + 1, y - r * .16); c.quadraticCurveTo(x, y - r * .5, x - r - 1, y - r * .02); c.closePath(); }, lin(c, 0, y - r, 0, y, light(mid, .25), mid), E, 1.2); });
+      shape(c, eye, null, E, 1.1);
+    }
+    for (const x of [1.4, 4]) shape(c, () => c.ellipse(x, -6.6, .8, 1.1, x > 2 ? -.3 : .3, 0, TAU), E);
+    // a wide droopy mouth, bottom teeth out
+    for (const [x, h, w] of [[-4.4, 3.2, 1.6], [2, 2.3, 1.4], [8.2, 3.6, 1.7]]) shape(c, () => { c.moveTo(x - w, 0); c.lineTo(x - w * .8, -h); c.quadraticCurveTo(x, -h - .7, x + w * .8, -h + .2); c.lineTo(x + w, 0); c.closePath(); }, lin(c, 0, -h, 0, 0, '#fffdec', '#e6d38a'), '#6b5b2c', .7);
+    st(c, [-8.3, 1, 2, -2.5 + 1.6, 11.6, .4], E, 1.7); st(c, [-8.3, 1, -9.3, 0, -9, -.6], E, 1.2); st(c, [-3, 3.4, 2, 4.4, 6.5, 3.2], lo, 1);
+    for (const x of [-10.5, 13.4]) shape(c, () => c.ellipse(x, -5.6, 2.3, 1.4, 0, 0, TAU), '#f08a7a66');
+  }
+  const crown = (d: () => void) => shape(c, d, lin(c, -12, -38, 13, -20, light(cloth, .35), cloth, dark(cloth, .35)), clothE, 1.2);
+  const stitches = (x: number, y: number, x2: number, y2: number) => { st(c, [x, y, x2, y2], E, 1); for (const k of [.12, .4, .68, .95]) { const X = x + (x2 - x) * k, Y = y + (y2 - y) * k; st(c, [X - 1.4, Y - 1.6, X + .6, Y + 1.8], E, .9); } };
+  if (L.gear === 'bald') { tuft3(-3, -33.5, -1.9); tuft3(5, -34, -1.2); if (!p.back) stitches(4, -27, 13, -25); else stitches(-6, -22, 6, -20); }
+  else if (L.gear === 'spikes') {
+    const pts: Pt[] = [[-15.5, -21], [-20, -28], [-13, -28], [-15, -37], [-8, -32.5], [-6, -42], [-1, -34], [4, -43], [6, -34], [13, -39], [12, -30], [19, -31], [16, -22]];
+    shape(c, () => { pts.forEach(([x, y], i) => (i ? c.lineTo(x, y) : c.moveTo(x, y))); if (p.back) c.bezierCurveTo(17, -6, -16, -6, -15.5, -21); else { c.lineTo(11, -25.5); c.lineTo(8, -23); c.lineTo(3.5, -26.5); c.lineTo(-1, -23.5); c.lineTo(-6, -26.5); c.lineTo(-10, -23); } c.closePath(); }, lin(c, -8, -42, 8, -20, light(cloth, .3), cloth, dark(cloth, .45)), clothE, 1.2);
+    for (const [x, y, X, Y] of [[-6, -27, -6, -38], [3, -28, 4, -39], [-11, -26, -13, -34], [10, -27, 12, -36]]) st(c, [x, y, X, Y], light(cloth, .5) + '88', 1);
+  } else if (L.gear === 'phones') {
+    tuft3(-2, -34, -1.7);
+    for (const [w, col] of [[5, '#120d18'], [3.2, '#3a3442']] as [number, string][]) shape(c, () => { c.moveTo(-17.5, -16); c.bezierCurveTo(-19, -43, 19.5, -43, 18.3, -16); }, null, col, w); shape(c, () => { c.moveTo(-14, -30); c.bezierCurveTo(-8, -37, 4, -37.500, 9, -34.500); }, null, '#ffffff66', 1.1);
+    for (const x of [-17.6, 18.2]) { shape(c, () => c.ellipse(x, -13, 4.8, 6.8, 0, 0, TAU), rad(c, x, -13, 8, light(cloth, .5), cloth, dark(cloth, .4)), clothE, 1.2); shape(c, () => c.ellipse(x, -13, 2.4, 3.6, 0, 0, TAU), '#2a2430', '#120d18', .7); }
+  } else if (L.gear === 'bandana') {
+    crown(() => { c.moveTo(-16.6, -18.5); c.bezierCurveTo(-17, -40.5, 17.5, -40.5, 17.6, -18.5); c.quadraticCurveTo(10, -25.5, 1, -25.2); c.quadraticCurveTo(-8, -25, -16.6, -18.5); c.closePath(); });
+    for (const [x, y] of [[-9, -28], [-3, -32], [4, -29], [10, -30], [13.3, -24.5], [-13, -23.5], [1, -36]]) { shape(c, () => c.arc(x, y, 1.2, 0, TAU), '#fff6e0'); shape(c, () => c.arc(x, y, 2.2, 0, TAU), null, '#fff6e077', .6); }
+    fold([-15, -21, 1, -29, 16, -21]); oval(c, -16, -19, 2.7, 2.4, cloth);
+  } else if (L.gear === 'cap') {
+    crown(() => { c.moveTo(-17, -20); c.bezierCurveTo(-17.5, -41, 18, -41, 18, -20); c.quadraticCurveTo(1, -27, -17, -20); c.closePath(); });
+    fold([1, -36, -6, -32, -8, -23.5]); fold([1, -36, 9, -32, 10, -23.5]); oval(c, 1, -36, 1.6, 1, cloth);
+    if (p.back) shape(c, () => { c.moveTo(-14, -22); c.quadraticCurveTo(1, -12, 16, -22); c.quadraticCurveTo(13, -9, 1, -9.5); c.quadraticCurveTo(-11, -9, -14, -22); c.closePath(); }, lin(c, 0, -20, 0, -9, cloth, dark(cloth, .35)), clothE, 1.1);
+    else { shape(c, () => c.ellipse(1, -24.6, 5.6, 3, 0, Math.PI, TAU), rad(c, 1, -26, 6, hi, mid), clothE, 1); st(c, [-4.4, -24, 1, -25, 6.4, -24], clothE, 1.6); }
+  } else {
+    crown(() => { c.moveTo(-16.5, -24); c.bezierCurveTo(-16, -43, 17, -43, 17.5, -24); c.closePath(); });
+    for (const x of [-9, -3, 3.5, 10]) fold([x, -25, x * .85, -32, x * .5 + .4, -38], .8);
+    shape(c, () => { c.moveTo(-17.6, -20.5); c.quadraticCurveTo(0, -27.5, 18.6, -20.5); c.lineTo(18, -26.5); c.quadraticCurveTo(0, -33, -17, -26.5); c.closePath(); }, lin(c, -14, -28, 16, -20, light(cloth, .3), dark(cloth, .1), dark(cloth, .4)), clothE, 1.1);
+    for (let i = -14; i < 18; i += 3.2) { const y = -28.6 + (i * i) / 82; st(c, [i, y, i + .2, y + 4.6], dark(cloth, .5) + '88', .8); }
+    if (!p.back) { reseed(4); pick(c, 1, -27, .3, 0, 0); }
+  }
 }
 
 // ---------- the woods around the farm ----------
