@@ -1,6 +1,8 @@
 import { describe, it, expect } from 'vitest';
 import * as alphaTab from '@coderline/alphatab';
 import { trackEvents } from '../src/hq/events';
+import { techniqueCurve } from '../src/hq/schedule';
+import { scoreToSnap } from '../src/importers';
 import { songToTex } from '../src/tex';
 import { exampleSong, blankSong } from '../src/seed';
 
@@ -74,5 +76,82 @@ describe('hq events: playback order and tempo', () => {
     expect(events[0].dur).toBeCloseTo(2, 1);
     const trem = events.filter((e) => e.fret === 3);
     expect(trem.length).toBeGreaterThan(8);
+  });
+});
+
+describe('pinch harmonic bends', () => {
+  it('round-trips an imported curve with unequal offsets, fractional timing and its written pitch', () => {
+    const settings = new alphaTab.Settings();
+    const source = alphaTab.importer.ScoreLoader.loadAlphaTex('8.4 { ph 5 be (0 0 13.5 6 49.2 6 60 0) }.4 r.2 r.4', settings);
+    const { song } = scoreToSnap(source, 'Imported');
+    const written = song.tracks[0].bars[0][0].notes[0];
+    expect(written.bendPoints).toEqual([[0, 0], [13.5, 6], [49.2, 6], [60, 0]]);
+    expect(written.hv).toBe(5);
+    const { score } = load(song);
+    const [ev] = trackEvents(score, settings, 0).events;
+    expect(ev.bend).toEqual([[0, 0], [13.5 / 60, 3], [49.2 / 60, 3], [1, 0]]);
+    expect(ev.partial).toBe(4);
+    expect(ev.pitch).toBe(song.tracks[0].tuning[3] + 8);
+  });
+
+  it('keeps an explicit rise while giving ordinary legacy pinch bends a late rise', () => {
+    const song = blankSong('pinches');
+    song.tracks[0].bars = [[
+      { d: 4, notes: [{ s: 4, f: 8, harm: 'pinch', bend: 'full', bendPoints: [[0, 0], [21, 0], [60, 4]] }] },
+      { d: 4, notes: [{ s: 4, f: 8, harm: 'pinch', bend: 'full' }] },
+      { d: 4, notes: [{ s: 4, f: 8, harm: 'pinch' }] },
+      { d: 4, notes: [{ s: 4, f: 8, bend: 'half' }] },
+    ]];
+    const { score, settings } = load(song);
+    const [exact, legacy, unbent, plain] = trackEvents(score, settings, 0).events;
+    expect(exact.bend).toEqual([[0, 0], [0.35, 0], [1, 2]]);
+    expect(legacy.bend).toEqual([[0, 0], [0.75, 0], [1, 2]]);
+    expect([exact.partial, legacy.partial, unbent.partial, plain.partial]).toEqual([5, 5, 4, undefined]);
+    expect(plain.bend).toEqual([[0, 0], [1, 1]]);
+  });
+
+  it('places a legacy bend-release on the tied beat across a tempo change', () => {
+    const song = blankSong('tied release');
+    song.tempo = 120;
+    song.master = [{ num: 1, den: 4 }, { num: 1, den: 4, tempo: 60 }];
+    song.tracks[0].bars = [
+      [{ d: 4, notes: [{ s: 4, f: 8, harm: 'pinch' }] }],
+      [{ d: 4, notes: [{ s: 4, f: 8, tie: true, bend: 'fullRelease' }] }],
+    ];
+    const { score, settings } = load(song);
+    const { events } = trackEvents(score, settings, 0);
+    expect(events).toHaveLength(1);
+    const [ev] = events;
+    expect(ev.partial).toBe(6);
+    expect(ev.dur).toBeCloseTo(1.5);
+    const pitch = techniqueCurve(ev);
+    expect(pitch(0.5)).toBeCloseTo(0);
+    expect(pitch(1)).toBeCloseTo(2);
+    expect(pitch(1.5)).toBeCloseTo(0);
+  });
+
+  it('sustains the written pitch over a tie with a bend only on the first beat', () => {
+    const song = blankSong('held bend');
+    song.tracks[0].bars = [[
+      { d: 2, notes: [{ s: 4, f: 8, harm: 'pinch', bend: 'half' }] },
+      { d: 2, notes: [{ s: 4, f: 8, tie: true }] },
+    ]];
+    const { score, settings } = load(song);
+    const { events } = trackEvents(score, settings, 0);
+    expect(events).toHaveLength(1);
+    expect(events[0].bend).toEqual([[0, 0], [0.375, 0], [0.5, 1], [1, 1]]);
+  });
+
+  it('adds a post-repeat tied bend only on the pass that reaches it', () => {
+    const song = blankSong('repeat into bend');
+    song.tempo = 120;
+    song.master = [{ num: 1, den: 4, ro: true, rc: 2 }, { num: 1, den: 4 }];
+    song.tracks[0].bars = [
+      [{ d: 4, notes: [{ s: 4, f: 8, harm: 'pinch' }] }],
+      [{ d: 4, notes: [{ s: 4, f: 8, tie: true, bend: 'fullRelease' }] }],
+    ];
+    const { score, settings } = load(song);
+    const { events } = trackEvents(score, settings, 0);
+    expect(events.map(({ t, dur, partial }) => [t, dur, partial])).toEqual([[0, 0.5, 4], [0.5, 1, 6]]);
   });
 });

@@ -1,7 +1,7 @@
 // First Play: the first seconds of every track are rendered before the rest, and the real tone starts without a stand-in sound.
 import { describe, it, expect } from 'vitest';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
-import { stageLadder, soundFileNames } from '../src/studio';
+import { nextRenderEnd, stageLadder, soundFileNames } from '../src/studio';
 import { headEvents } from '../src/hq/takes';
 import { SampleBank, renderSampleTake, type Manifest, type SampleEntry, type Dynamic } from '../src/hq/sampler';
 import type { NoteEvent } from '../src/hq/schedule';
@@ -10,6 +10,13 @@ describe('stages of a render', () => {
   it('renders a stretch from the playhead first, then a longer one, then the whole song', () => {
     expect(stageLadder(0, 180)).toEqual([8, 38, Infinity]);
     expect(stageLadder(60, 180)).toEqual([68, 98, Infinity]);
+  });
+  it('advances even when the last safe sample falls just before the requested cut', () => {
+    const ladder = stageLadder(0, 180);
+    expect(nextRenderEnd(ladder, 0, 0, 0)).toBe(8);
+    expect(nextRenderEnd(ladder, 7.95, 8, 0)).toBe(38);
+    expect(nextRenderEnd(ladder, 37.95, 38, 0)).toBe(Infinity);
+    expect(nextRenderEnd(ladder, 7.95, 8, 121)).toBe(Infinity);
   });
   it('does not split a short song', () => {
     expect(stageLadder(0, 12)).toEqual([Infinity]);

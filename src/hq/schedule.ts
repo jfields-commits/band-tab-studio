@@ -15,7 +15,7 @@ export interface NoteEvent {
   /** 0..1 */
   vel: number;
   pm?: boolean;
-  /** Playback only: a picked single note directly followed by another note. */
+  /** Playback only: a picked note or muted chord that leads directly into the next pick. */
   connectedPick?: boolean;
   /** Performance metadata computed from the score, before splitting playback into windows. */
   onBeat?: boolean;
@@ -171,10 +171,6 @@ export function pmOnsets(events: NoteEvent[]): MuteOnset[] {
     let g = groups.get(e.chord);
     if (!g) {
       g = { t: e.t, pm: !!e.pm, n: 1, dur: e.dur };
-      if (e.connectedPick) {
-        g.connectedPick = true;
-        if (e.pm && e.fret > 0) g.fret = e.fret;
-      }
       groups.set(e.chord, g);
     } else {
       g.t = Math.min(g.t, e.t);
@@ -182,9 +178,34 @@ export function pmOnsets(events: NoteEvent[]): MuteOnset[] {
       g.n++;
       g.dur = Math.max(g.dur, e.dur);
     }
+    if (e.connectedPick) {
+      g.connectedPick = true;
+      if (e.pm) g.fret = Math.min(g.fret ?? e.fret, e.fret);
+    }
     if (e.dead || e.stacc) g.shortStop = true;
   }
   return [...groups.values()].sort((a, b) => a.t - b.t);
+}
+
+const canConnect = (note: NoteEvent) => !note.dead && !note.stacc && !note.letRing && !note.legato && !note.acc && !note.ghost;
+
+const meetsNextPick = (note: NoteEvent, nextTime: number) => {
+  const gap = nextTime - note.t;
+  return gap <= 0.320001 && Math.abs(gap - note.dur) <= 0.003;
+};
+
+function connectsMutedChord(ordered: NoteEvent[], start: number, nextStart: number) {
+  const first = ordered[start], next = ordered[nextStart];
+  if (nextStart - start < 2 || !next || ordered[nextStart + 1]?.t !== next.t) return false;
+  for (let i = start; i < nextStart; i++) {
+    const note = ordered[i];
+    if (note.chord !== first.chord || !note.pm || !canConnect(note) || !meetsNextPick(note, next.t)) return false;
+  }
+  for (let i = nextStart; ordered[i]?.t === next.t; i++) {
+    const note = ordered[i];
+    if (note.chord !== next.chord || !note.pm || !canConnect(note)) return false;
+  }
+  return true;
 }
 
 /** Keep the body of successive picked notes. Compare score times, before
@@ -193,7 +214,7 @@ export function connectPicks(events: NoteEvent[]): NoteEvent[] {
   const ordered = [...events].sort((a, b) => a.t - b.t);
   const counts = new Map<string, number>();
   let lastTime = -Infinity, lastEnd = -Infinity, pickUp = false;
-  let nextIndex = 0;
+  let nextIndex = 0, chordConnects = false;
   return ordered.map((note, i) => {
     // One motion across the strings. Restart on a downstroke after a rest,
     // and respect explicit pick directions in the score.
@@ -203,6 +224,7 @@ export function connectPicks(events: NoteEvent[]): NoteEvent[] {
       lastEnd = note.t + note.dur;
       nextIndex = i + 1;
       while (ordered[nextIndex]?.t === note.t) nextIndex++;
+      chordConnects = connectsMutedChord(ordered, i, nextIndex);
     }
     lastEnd = Math.max(lastEnd, note.t + note.dur);
     const e = { ...note };
@@ -213,12 +235,12 @@ export function connectPicks(events: NoteEvent[]): NoteEvent[] {
       e.pickUp = e.up ?? pickUp;
       if (e.pm) e.restAfter = Math.max(0, (ordered[nextIndex]?.t ?? Infinity) - e.t - e.dur);
     }
+    if (chordConnects) return { ...e, connectedPick: true };
     const next = ordered[i + 1];
-    if (!next || e.dead || e.stacc || e.letRing || e.legato || e.acc || e.ghost ||
+    if (!next || !canConnect(e) ||
         ordered[i - 1]?.chord === e.chord || next.chord === e.chord ||
         ordered[i - 1]?.t === e.t || next.t === e.t) return e;
-    const gap = next.t - e.t;
-    if (gap > 0.320001 || Math.abs(gap - e.dur) > 0.003) return e;
+    if (!meetsNextPick(e, next.t)) return e;
     return { ...e, connectedPick: true };
   });
 }

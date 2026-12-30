@@ -35,6 +35,37 @@ export function generateMidi(score: alphaTab.model.Score, settings: alphaTab.Set
   return { mf, gen };
 }
 
+type NoteSegment = { note: alphaTab.model.Note; tick: number };
+
+/** Keep each bend on its own beat, carrying the last pitch through any tied beats without a bend. */
+function tiedBend(
+  segments: NoteSegment[], sec: (tick: number) => number, start: number, length: number,
+): NoteEvent['bend'] {
+  if (!segments.some(({ note }) => note.bendPoints?.length)) return undefined;
+  const curve: NonNullable<NoteEvent['bend']> = [];
+  const add = (tick: number, value: number) => {
+    const time = (sec(tick) - start) / length;
+    const last = curve[curve.length - 1];
+    if (last?.[0] !== time || last[1] !== value) curve.push([time, value]);
+  };
+  let heldPitch = 0, endTick = segments[0].tick;
+  for (const { note, tick } of segments) {
+    const points = note.bendPoints;
+    const duration = note.beat.playbackDuration;
+    if (tick > endTick) add(tick, heldPitch);
+    if (points?.length) {
+      add(tick, points[0].value / 2);
+      for (const point of points) {
+        add(tick + (duration * point.offset) / alphaTab.model.BendPoint.MaxPosition, point.value / 2);
+      }
+      heldPitch = points[points.length - 1].value / 2;
+    } else add(tick, heldPitch);
+    endTick = tick + duration;
+    add(endTick, heldPitch);
+  }
+  return curve;
+}
+
 /** Events of one track, in playback order. `seconds` is the time of the last note's end. */
 export function trackEvents(score: alphaTab.model.Score, settings: alphaTab.Settings, ti: number, shared?: SongMidi): { events: NoteEvent[]; seconds: number } {
   const track = score.tracks[ti];
@@ -43,36 +74,56 @@ export function trackEvents(score: alphaTab.model.Score, settings: alphaTab.Sett
   const { mf, gen } = shared ?? generateMidi(score, settings);
   const sec = tempoMap(mf);
   const events: NoteEvent[] = [];
+  const masterBars = gen.tickLookup.masterBars;
+  const sustained = new Map<number, Set<alphaTab.model.Note>>();
   let chord = 0, end = 0;
 
-  for (const mbl of gen.tickLookup.masterBars) {
+  for (const [barIndex, mbl] of masterBars.entries()) {
     const bar = staff.bars[mbl.masterBar.index];
     if (!bar) continue;
     for (const voice of bar.voices) for (const beat of voice.beats) {
       if (beat.isRest || !beat.notes.length) continue;
       const tick = mbl.start + beat.playbackStart; // playbackStart counts from the start of its bar
       for (const n of beat.notes) {
-        if (n.isTieDestination && n.tieOrigin) continue; // sustained by the note it ties to
-        // tied notes sound as one long note
-        let ticks = beat.playbackDuration;
-        for (let d = n; d.isTieOrigin && d.tieDestination; d = d.tieDestination) ticks += d.tieDestination.beat.playbackDuration;
-        const t0 = sec(tick), dur = Math.max(0.02, sec(tick + ticks) - t0);
+        if (sustained.get(barIndex)?.has(n)) continue;
+        const segments: NoteSegment[] = [{ note: n, tick }];
+        let tiedBar = barIndex;
+        for (let dest = n.tieDestination; dest; dest = dest.tieDestination) {
+          const destBar = dest.beat.voice.bar.index;
+          // Follow ties across consecutive score bars in this repeat pass.
+          while (masterBars[tiedBar].masterBar.index < destBar &&
+            masterBars[tiedBar + 1]?.masterBar.index === masterBars[tiedBar].masterBar.index + 1) tiedBar++;
+          if (masterBars[tiedBar].masterBar.index !== destBar) break;
+          segments.push({ note: dest, tick: masterBars[tiedBar].start + dest.beat.playbackStart });
+          let notes = sustained.get(tiedBar);
+          if (!notes) sustained.set(tiedBar, notes = new Set());
+          notes.add(dest);
+        }
+        const last = segments[segments.length - 1];
+        const t0 = sec(tick), length = sec(last.tick + last.note.beat.playbackDuration) - t0;
+        const dur = Math.max(0.02, length);
+        const bend = tiedBend(segments, sec, t0, length || dur);
         const harm = n.harmonicType === alphaTab.model.HarmonicType.Natural ? 'natural'
           : n.harmonicType === alphaTab.model.HarmonicType.Artificial ? 'artificial'
           : n.harmonicType === alphaTab.model.HarmonicType.Pinch ? 'pinch'
           : n.harmonicType === alphaTab.model.HarmonicType.Tap ? 'tap' : undefined;
-        // a harmonic without a touch point (typed in here): a pinch squeals two octaves up, the others ring an octave up
-        const up = harm && harm !== 'natural' ? n.harmonicPitch || (harm === 'pinch' ? 24 : 12) : 0;
-        const partial = up ? Math.round(2 ** (up / 12)) : undefined;
+        // Follow the written touch point when present. With no touch point, give bent pinches a brighter partial.
+        let partial: number | undefined;
+        if (harm && harm !== 'natural') {
+          const harmonicPitch = n.harmonicPitch;
+          partial = harmonicPitch ? Math.round(2 ** (harmonicPitch / 12)) : harm === 'pinch' ? 4 : 2;
+          if (harm === 'pinch' && !n.harmonicValue && bend?.some((point) => point[1] !== 0)) {
+            const release = bend.some((point, i) => i > 0 && point[1] < bend[i - 1][1]);
+            partial = release ? 6 : 5;
+          }
+        }
         const so = n.slideOutType;
         const S = alphaTab.model.SlideOutType;
         const slideOut = so === S.OutDown || so === S.PickSlideDown ? 'down' : so === S.OutUp || so === S.PickSlideUp ? 'up' : so === S.Shift ? 'shift' : so === S.Legato ? 'legato' : undefined;
         const vib = n.vibrato === alphaTab.model.VibratoType.Wide || beat.vibrato === alphaTab.model.VibratoType.Wide ? 2
           : n.vibrato === alphaTab.model.VibratoType.Slight || beat.vibrato === alphaTab.model.VibratoType.Slight ? 1 : 0;
-        const bend = n.bendPoints && n.bendPoints.length > 1
-          ? n.bendPoints.map((p) => [p.offset / 60, p.value / 2] as [number, number]) : undefined;
         const ev: NoteEvent = {
-          t: t0, dur, pitch: n.realValue - (up ? n.harmonicPitch : 0), string: nStrings - n.string + 1, fret: n.fret,
+          t: t0, dur, pitch: partial ? n.realValueWithoutHarmonic : n.realValue, string: nStrings - n.string + 1, fret: n.fret,
           vel: DYN_VEL[n.dynamics] ?? 0.8, chord, onBeat: beat.playbackStart % 960 === 0,
           pm: n.isPalmMute || undefined, dead: n.isDead || undefined, ghost: n.isGhost || undefined,
           acc: n.accentuated !== alphaTab.model.AccentuationType.None || undefined,

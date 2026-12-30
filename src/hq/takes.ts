@@ -51,6 +51,9 @@ function pump() {
     // most urgent first (a stage the player is waiting for goes before the background ones), then in order
     let best = 0;
     for (let i = 1; i < queue.length; i++) if (queue[i].priority < queue[best].priority) best = i;
+    // Leave room for the audio thread and screen recorder on phones. Urgent
+    // startup and seek jobs can still take an idle worker immediately.
+    if (queue[best].priority > 0 && window.innerWidth < 640 && pool.some(w => w.job?.priority)) break;
     const job = queue.splice(best, 1)[0];
     const sendNow = job.files.map((f, i) => {
       const key = job.set + '/' + f;

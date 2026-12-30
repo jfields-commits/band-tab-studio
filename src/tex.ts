@@ -3,6 +3,16 @@ import type { SongSnap, TrackSnap } from './store';
 
 const q = (s: string) => '"' + s.replace(/\\/g, '\\\\').replace(/"/g, '\\"') + '"';
 
+function exactBend(points: NonNullable<NoteData['bendPoints']>): string {
+  // alphaTab can simplify a 3- or 4-point bend and discard its timing. Repeating an
+  // interior point keeps the curve custom without changing its pitch or timing.
+  const kept = [...points];
+  if (kept.length === 3 || kept.length === 4) {
+    while (kept.length < 5) kept.splice(1, 0, kept[1]);
+  }
+  return `be (${kept.flat().join(' ')})`;
+}
+
 function noteProps(n: NoteData): string[] {
   const p: string[] = [];
   if (n.tie) p.push('t');
@@ -15,7 +25,10 @@ function noteProps(n: NoteData): string[] {
     case 'outDown': p.push('sod'); break;
     case 'outUp': p.push('sou'); break;
   }
-  switch (n.bend) {
+  if (n.bendPoints?.length) p.push(exactBend(n.bendPoints));
+  else if (n.harm === 'pinch' && (n.bend === 'half' || n.bend === 'full')) {
+    p.push(exactBend([[0, 0], [45, 0], [60, n.bend === 'half' ? 2 : 4]]));
+  } else switch (n.bend) {
     case 'half': p.push('b (0 2)'); break;
     case 'full': p.push('b (0 4)'); break;
     case 'fullRelease': p.push('b (0 4 0)'); break;

@@ -1,5 +1,5 @@
 import { asset } from './base';
-import { exclusive } from './renderlock';
+import { exclusive, exportScore } from './renderlock';
 // Drum engine: records each kit piece once at a few strengths (from the kit's sound file),
 // then plays the song's drum part from those hits with small human variations, mixed like a
 // record (separate kick, snare, toms and cymbals, room mics, bus compression).
@@ -137,16 +137,10 @@ export async function recordKit(api: alphaTab.AlphaTabApi, kit: KitDef): Promise
   const sf = new Uint8Array(await (await fetch(asset(`/kits/${kit.file}.sf3`))).arrayBuffer());
   const o = new alphaTab.synth.AudioExportOptions();
   o.sampleRate = SR; o.soundFonts = [sf]; o.metronomeVolume = 0; o.masterVolume = 1;
-  // exportAudio builds its MIDI from api.score right away, so swap our hit list in for that call
-  const anyApi = api as any;
   const chunks: Float32Array[] = await exclusive(async () => {
-    const real = anyApi._score;
-    anyApi._score = score;
     const got: Float32Array[] = [];
-    try {
-      const ex = await api.exportAudio(o);
-      try { for (;;) { const c = await ex.render(5000); if (!c) break; got.push(c.samples); } } finally { ex.destroy(); }
-    } finally { if (anyApi._score === score) anyApi._score = real; }
+    const ex = await exportScore(api, score, o);
+    try { for (;;) { const c = await ex.render(5000); if (!c) break; got.push(c.samples); } } finally { ex.destroy(); }
     return got;
   });
   const all = new Float32Array(chunks.reduce((n, c) => n + c.length, 0));
@@ -295,16 +289,18 @@ async function renderDrumsOnce(api: alphaTab.AlphaTabApi, trackIndex: number, ki
   roomIn.connect(roomConv); roomConv.connect(roomComp); roomComp.connect(roomOut); roomOut.connect(drumBus);
   const eq = (type: BiquadFilterType, f: number, g: number, q = 0.8) => { const b = ctx.createBiquadFilter(); b.type = type; b.frequency.value = f; b.gain.value = g; b.Q.value = q; return b; };
   const chain = (nodes: AudioNode[]) => { for (let i = 0; i < nodes.length - 1; i++) nodes[i].connect(nodes[i + 1]); return nodes; };
-  const make = (bus: Bus, nodes: AudioNode[], roomSend: number) => {
+  const make = (bus: Bus, nodes: AudioNode[], roomSend: number, beforeSplit?: AudioNode) => {
     const input = ctx.createGain();
-    const n = chain([input, ...nodes]);
+    const source = beforeSplit ? input.connect(beforeSplit) : input;
+    const n = chain([source, ...nodes]);
     n[n.length - 1].connect(drumBus);
     const room = ctx.createGain(); room.gain.value = roomSend;
-    input.connect(room); room.connect(roomIn);
+    source.connect(room); room.connect(roomIn);
     buses[bus] = { in: input, room };
   };
   const comp = (thr: number, ratio: number, atk: number, rel: number) => { const c = ctx.createDynamicsCompressor(); c.threshold.value = thr; c.ratio.value = ratio; c.attack.value = atk; c.release.value = rel; c.knee.value = 4; return c; };
-  make('kick', [eq('highpass', 30, 0), eq('peaking', 60, kit.kickLow, 1.2), eq('peaking', 380, -5, 1), eq('peaking', 4000, kit.kickClick, 1.4), comp(-16, 4, 0.008, 0.1)], 0.12);
+  // Tame the recorded kick's sub resonance in both mics and put the kit's thump control above it.
+  make('kick', [eq('highpass', 30, 0), eq('peaking', 78, kit.kickLow, 1.2), eq('peaking', 380, -5, 1), eq('peaking', 4000, kit.kickClick, 1.4), comp(-16, 4, 0.008, 0.1)], 0.12, eq('peaking', 48, -5, 1.2));
   make('snare', [eq('highpass', 90, 0), eq('peaking', 200, kit.snareBody, 1.1), eq('peaking', 900, -2, 1), eq('highshelf', 5000, kit.snareCrack), comp(-14, 3, 0.004, 0.12)], 0.55);
   make('toms', [eq('highpass', 55, 0), eq('peaking', 450, -4, 1), eq('peaking', 3500, 2, 1)], 0.4);
   make('cym', [eq('highpass', 280, 0), eq('highshelf', 9000, 1), eq('peaking', 3000, -1.5, 0.8)], 0.3);

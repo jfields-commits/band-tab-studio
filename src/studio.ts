@@ -1,6 +1,6 @@
 import { asset } from './base';
 import { SmoothClock } from './playline';
-import { exclusive } from './renderlock';
+import { exclusive, exportScore } from './renderlock';
 import { audioReady } from './audiounlock';
 import { guideEvents } from './guide';
 // Studio tone engine.
@@ -162,7 +162,7 @@ export const AMPS: Record<ToneData['amp'], AmpDef> = {
     // (-30 dB at Drop D's 73 Hz, -28 dB at 7 kHz). The sampled path skips it: the amp + cab already sound like an amp,
     // so the post EQ only keeps the low end tight (low D stays), adds chug depth near 100 Hz, trims mud and opens the top.
     play: { inHp: 80, trimDb: 2, ts: { hp: 115, low: [300, -4], hump: [760, 8, 0.9], driveDb: 17, clip: 3, outDb: 5, lp: 7000 },
-      post: [['highpass', 70, 0, 0.7], ['peaking', 105, 2, 1.1], ['peaking', 420, -2, 1.1], ['peaking', 920, -1.2, 1.2], ['peaking', 1100, 1.2, 1.2], ['highshelf', 4500, 3, 0.7], ['lowpass', 11000, 0, 0.7]], makeupDb: -0.5 } },
+      post: [['highpass', 70, 0, 0.7], ['peaking', 105, 2, 1.1], ['peaking', 420, -2, 1.1], ['peaking', 920, -1.2, 1.2], ['peaking', 1100, 1.2, 1.2], ['peaking', 2600, 1.8, 1], ['highshelf', 4500, 3, 0.7], ['lowpass', 11000, 0, 0.7]], makeupDb: -0.5 } },
   tightRhythm: { label: 'Tight rhythm (EVH 5153)', kinds: ['guitar'], program: 27, model: '5153.nam', ir: 'mesa.wav', gain: 4, hp: 115, reverb: 0.04, double: true, note: 'Focused low end for fast palm-muted riffs',
     preVoice: [['peaking', 850, 3, 0.9]], voice: [['peaking', 300, -3, 0.9], ['peaking', 1700, 2, 1], ['lowpass', 6300, 0, 0.7]],
     play: { inHp: 100, trimDb: 0, ts: { hp: 140, low: [320, -5], hump: [850, 7, 0.9], driveDb: 17, clip: 3, outDb: 2.5, lp: 7000 }, post: [['highpass', 80, 0, 0.7], ['peaking', 110, 2, 1.1], ['peaking', 300, -3, 0.9], ['peaking', 930, -2, 1.3], ['peaking', 1700, 2, 1], ['highshelf', 4500, 2, 0.7], ['lowpass', 10500, 0, 0.7]], makeupDb: 3.9 } },
@@ -266,7 +266,7 @@ export function preGainDb(tone: ToneData, def: AmpDef | null | undefined, src: P
   return (tone.gain ?? 0) + (def?.gain ?? 0) + (src === 'samples' ? def?.play?.trimDb ?? 0 : 0);
 }
 /** The audio cache key of the live renders. Bump it whenever a change alters how tracks render. */
-export const RENDER_CACHE_VERSION = 'v22';
+export const RENDER_CACHE_VERSION = 'v23';
 /**
  * Try the recorded samples first and fall back to the soundfont when they cannot be loaded or play nothing.
  * `onFallback` hears why (for the error log).
@@ -309,6 +309,12 @@ export function stageLadder(from: number, total: number): number[] {
   }
   out.push(Infinity);
   return out;
+}
+
+// A stage's usable audio ends a little before the first omitted hit, sometimes
+// just short of the requested boundary. Never ask for that same stage again.
+export function nextRenderEnd(ladder: number[], have: number, requested: number, position: number) {
+  return ladder.find(end => end > Math.max(have, requested, position)) ?? Infinity;
 }
 
 export class StudioEngine implements alphaTab.synth.IExternalMediaHandler {
@@ -368,7 +374,7 @@ export class StudioEngine implements alphaTab.synth.IExternalMediaHandler {
   get playbackRate() { return this._rate; }
   set playbackRate(v: number) {
     const wasClock = !!this.clock && this.playing;
-    if (wasClock && v !== 1) { const p = this.stopClock(); this.pendingPos = p; for (const el of this.elements()) el.currentTime = p; this.playing = false; this._rate = v; void this.start(); }
+    if (wasClock && v !== 1) { this.onHold(); const p = this.stopClock(); this.pendingPos = p; for (const el of this.elements()) el.currentTime = p; this.playing = false; this._rate = v; void this.start(); }
     this._rate = v;
     for (const el of this.elements()) el.playbackRate = v;
     for (const vo of this.voices.values()) this.applyDelayTime(vo);
@@ -378,14 +384,21 @@ export class StudioEngine implements alphaTab.synth.IExternalMediaHandler {
     this._vol = Math.max(0, Math.min(1, v));
     this.outputGain.gain.setTargetAtTime(this._vol, this.ctx.currentTime, 0.02);
   }
+  private smooth = new SmoothClock();
+  onHold: () => void = () => {};
+  // alphaTab uses elapsed time at the selected practice speed. Audio elements
+  // always seek in source seconds. A speed change seeks before setting playbackRate.
+  transportRate = () => this._rate;
   seekTo(ms: number) {
-    this.pendingPos = Math.max(0, ms / 1000);
-    for (const el of this.elements()) el.currentTime = Math.max(0, ms / 1000);
+    this.smooth.reset();
+    this.onHold();
+    const at = Math.max(0, ms * this.transportRate() / 1000);
+    this.pendingPos = at;
+    for (const el of this.elements()) el.currentTime = at;
     if (this.clock && this.playing) {
-      const at = Math.max(0, ms / 1000);
       if (this.covers(at)) this.startClock(at);
       else this.stall(at);
-    } else this.wantCoverage(Math.max(0, ms / 1000));
+    } else this.wantCoverage(at);
     this.output?.updatePosition(ms);
   }
   /** true while the song is meant to be heard (used to tell an interruption from a normal stop) */
@@ -553,6 +566,7 @@ export class StudioEngine implements alphaTab.synth.IExternalMediaHandler {
     this.pendingPos = at;
     for (const el of this.elements()) { el.pause(); el.currentTime = at; }
     this.stalled = true;
+    this.onHold();
     const epoch = this.startEpoch;
     void this.waitCovered(at).then(() => {
       if (!this.stalled || epoch !== this.startEpoch) return;
@@ -570,16 +584,18 @@ export class StudioEngine implements alphaTab.synth.IExternalMediaHandler {
   private loopGen = 0;
   private runLoop() {
     cancelAnimationFrame(this.raf);
-    const smooth = new SmoothClock();
+    this.smooth.reset();
     const gen = ++this.loopGen;
     let lastFix = 0;
     const tick = (frame: number) => {
       if (!this.playing || gen !== this.loopGen) return;
       try {
         if (this.clock) {
+          // The sources start together 60 ms in the future. Keep the line still during that lead-in.
+          if (this.ctx.currentTime < this.clock.t0) { this.raf = requestAnimationFrame(tick); return; }
           const now = this.clockPos();
           this.pendingPos = now;
-          this.output?.updatePosition(smooth.at(now, frame) * 1000);
+          this.output?.updatePosition(this.smooth.at(now, frame) * 1000);
           if (now * 1000 >= this.durationMs) { this.stopClock(); this.playing = false; for (const el of this.elements()) el.currentTime = now; return; }
           // out of rendered audio (a long song on a slow device): wait for it instead of running on in silence
           if (this.coveredEnd() - now < 0.15) { this.stall(now); return; }
@@ -602,7 +618,7 @@ export class StudioEngine implements alphaTab.synth.IExternalMediaHandler {
               if (Math.abs(el.currentTime - now) > 0.05) el.currentTime = now;
             }
           }
-          this.output?.updatePosition(smooth.at(now, frame, this._rate) * 1000);
+          this.output?.updatePosition(this.smooth.at(now, frame, this._rate) * 1000 / this._rate);
           if (els.every((el) => el.ended)) { this.playing = false; return; }
         }
       } catch (e) { this.errors.push('cursor: ' + (e as Error)?.message); }
@@ -792,7 +808,7 @@ export class StudioEngine implements alphaTab.synth.IExternalMediaHandler {
       c.threshold.setTargetAtTime(comp ? -10 - comp * 25 : 0, t, 0.02);
       c.ratio.setTargetAtTime(comp ? 2 + comp * 6 : 1, t, 0.02);
     }
-    v.lowCut.frequency.setTargetAtTime(drums ? 20 : fx.lowCut ?? (v.kind === 'bass' ? 30 : 70), t, 0.02);
+    v.lowCut.frequency.setTargetAtTime(drums ? 20 : fx.lowCut ?? (v.kind === 'bass' ? 43 : 70), t, 0.02);
     v.highCut.frequency.setTargetAtTime(drums ? 20000 : fx.highCut ?? (v.kind === 'bass' ? 6000 : 10000), t, 0.02);
     v.mid.gain.setTargetAtTime(drums ? 0 : fx.mid ?? 0, t, 0.02);
     v.chorusWet.gain.setTargetAtTime(drums ? 0 : fx.chorus ?? 0, t, 0.02);
@@ -860,10 +876,12 @@ export class StudioEngine implements alphaTab.synth.IExternalMediaHandler {
       }
     };
     if (typeof keep === 'number' && human > 0) humanize(score, touched);
-    const runExport = async (): Promise<Float32Array[]> => {
+    const runExport = async (source = score): Promise<Float32Array[]> => {
       const out: Float32Array[] = [];
       let n = 0;
-      const ex = await api.exportAudio(o);
+      const pending = exportScore(api, source, o);
+      for (const [n, d] of touched.splice(0)) n.dynamics = d;
+      const ex = await pending;
       mark(`gm ${keep} export created`);
       try {
         for (;;) {
@@ -904,15 +922,9 @@ export class StudioEngine implements alphaTab.synth.IExternalMediaHandler {
           c.finish(api.settings);
           return c;
         };
-        const anyApi = api as any;
-        const withScore = async (c: alphaTab.model.Score) => {
-          const real = anyApi._score;
-          anyApi._score = c;
-          try { return await runExport(); } finally { if (anyApi._score === c) anyApi._score = real; }
-        };
         const openScore = copyWith(false), mutedScore = copyWith(true);
-        const open = await withScore(openScore);
-        const muted = concat(await withScore(mutedScore));
+        const open = await runExport(openScore);
+        const muted = concat(await runExport(mutedScore));
         // shape the palm-muted pass like a palm on the strings: each note dies away fast after the pick,
         // and the tone is darker. The amp turns that into the chug.
         const starts = noteOnTimes(mutedScore, api.settings, mutedScore.tracks[keep as number].playbackInfo.primaryChannel);
@@ -928,10 +940,7 @@ export class StudioEngine implements alphaTab.synth.IExternalMediaHandler {
         c.finish(api.settings);
         // the copy does not carry the picking dynamics the whole-song render got on the real score: same draws, same notes
         if (typeof keep === 'number' && human > 0) humanize(c, null);
-        const anyApi = api as any;
-        const real = anyApi._score;
-        anyApi._score = c;
-        try { chunks = await runExport(); } finally { if (anyApi._score === c) anyApi._score = real; }
+        chunks = await runExport(c);
       } else chunks = await runExport();
     } finally { for (const [n, d] of touched) n.dynamics = d; }
     let total = 0;
@@ -948,8 +957,7 @@ export class StudioEngine implements alphaTab.synth.IExternalMediaHandler {
     return buf;
   }
 
-  private toWav(channels: Float32Array[], rate: number) { return URL.createObjectURL(this.toWavBlob(channels, rate)); }
-  private toWavBlob(channels: Float32Array[], rate: number) {
+  private async toWavBlob(channels: Float32Array[], rate: number) {
     const ch = channels.length;
     const n = channels[0].length;
     const data = new DataView(new ArrayBuffer(44 + n * ch * 2));
@@ -958,8 +966,19 @@ export class StudioEngine implements alphaTab.synth.IExternalMediaHandler {
     data.setUint32(16, 16, true); data.setUint16(20, 1, true); data.setUint16(22, ch, true);
     data.setUint32(24, rate, true); data.setUint32(28, rate * ch * 2, true);
     data.setUint16(32, ch * 2, true); data.setUint16(34, 16, true); w(36, 'data'); data.setUint32(40, n * ch * 2, true);
-    let o = 44;
-    for (let i = 0; i < n; i++) for (let c = 0; c < ch; c++) { data.setInt16(o, Math.max(-1, Math.min(1, channels[c][i])) * 32767, true); o += 2; }
+    // Yield during long encodes so a full track can't block several beats of playback.
+    let o = 44, slice = performance.now();
+    for (let start = 0; start < n; start += 32768) {
+      const stop = Math.min(start + 32768, n);
+      for (let i = start; i < stop; i++) for (let c = 0; c < ch; c++) {
+        data.setInt16(o, Math.max(-1, Math.min(1, channels[c][i])) * 32767, true);
+        o += 2;
+      }
+      if (performance.now() - slice >= 6 && stop < n) {
+        await new Promise<void>(resolve => setTimeout(resolve, 0));
+        slice = performance.now();
+      }
+    }
     return new Blob([data.buffer], { type: 'audio/wav' });
   }
   private mono(buf: AudioBuffer, delaySamples = 0) {
@@ -1324,7 +1343,7 @@ export class StudioEngine implements alphaTab.synth.IExternalMediaHandler {
       };
       this.chunkFn = chunk;
       const run = async () => {
-        let stage = 0;
+        let stage = 0, requested = 0;
         for (;;) {
           if (gen !== this.syncGen) throw CANCELLED;
           // whole renders from the cache are installed as they are
@@ -1335,7 +1354,8 @@ export class StudioEngine implements alphaTab.synth.IExternalMediaHandler {
             const have = Math.min(...todo.map((w) => w.have));
             // slowed-down playback needs the whole song: no steps in between
             // (a playhead already past the next stretch makes it pointless: go to the one that reaches it)
-            const end = this.wantAll ? Infinity : ladder.find((e) => e > Math.max(have, stage > 0 ? this.playheadNow() : 0)) ?? Infinity;
+            const end = this.wantAll ? Infinity : nextRenderEnd(ladder, have, requested, stage > 0 ? this.playheadNow() : 0);
+            requested = end;
             // a window for a seek is being rendered: let it have the processor first
             for (let waited = 0; this.chunkJob && !this.chunkJob.dead && waited < 8000; waited += 100) await new Promise<void>((r) => setTimeout(r, 100));
             if (gen !== this.syncGen) throw CANCELLED;
@@ -1434,7 +1454,7 @@ export class StudioEngine implements alphaTab.synth.IExternalMediaHandler {
       const buf = await renderDrums(api, ti, t.tone.kit ?? 'punchy', t.tone.human ?? 0.5, 0, { endSec: end, fromSec: from > 0 ? from : undefined, out, midi });
       const windowed = (out.start ?? 0) > 0;
       mark(`${t.id} drums rendered (${part})`);
-      const blob = this.toWavBlob([buf.getChannelData(0), buf.getChannelData(1)], buf.sampleRate);
+      const blob = await this.toWavBlob([buf.getChannelData(0), buf.getChannelData(1)], buf.sampleRate);
       mark(`${t.id} drums wav encoded`);
       const r = { blob, channels: 2, seconds: buf.duration };
       if (out.validEnd === Infinity && !windowed) void putCached(w.ck, r);
@@ -1454,8 +1474,8 @@ export class StudioEngine implements alphaTab.synth.IExternalMediaHandler {
         const onsets = noteOnTimes(api.score!, api.settings, api.score!.tracks[ti].playbackInfo.primaryChannel);
         // take 1: a few ms of natural looseness; take 2: its own, later and looser
         const loose: [number, number, number][] = [[3, 0.003, 0.003], [7, 0.012, 0.008]];
-        b = this.toWavBlob(takes.map((x, k) => humanizeTake(this.mono(x), sr, onsets, ti + loose[k][0], loose[k][1], loose[k][2])), sr); ch = n;
-      } else { b = this.toWavBlob([this.mono(a)], sr); ch = 1; }
+        b = await this.toWavBlob(takes.map((x, k) => humanizeTake(this.mono(x), sr, onsets, ti + loose[k][0], loose[k][1], loose[k][2])), sr); ch = n;
+      } else { b = await this.toWavBlob([this.mono(a)], sr); ch = 1; }
       mark(`${t.id} gm wav encoded`);
       return { blob: b, channels: ch, seconds: a.duration, validEnd: head ? head.out.validEnd : Infinity };
     };
@@ -1467,7 +1487,7 @@ export class StudioEngine implements alphaTab.synth.IExternalMediaHandler {
       if (!used.length) {
         // nothing plays in this stretch (a long intro rest): a short silence is enough, the next stage brings the notes
         const quiet = Array.from({ length: n }, () => new Float32Array(sr));
-        return { blob: this.toWavBlob(quiet, sr), channels: n, seconds: 1, validEnd };
+        return { blob: await this.toWavBlob(quiet, sr), channels: n, seconds: 1, validEnd };
       }
       const last = used.reduce((m, e) => Math.max(m, e.t + e.dur), 0);
       // a window: the notes before it still take their turn in the dice, but only the last few seconds before it are played
@@ -1477,7 +1497,7 @@ export class StudioEngine implements alphaTab.synth.IExternalMediaHandler {
       const first = Math.floor(skipBefore * sr);
       const cut = skipBefore > 0 && first < takes[0].length - sr ? takes.map((x) => x.subarray(first)) : takes;
       const windowed = cut !== takes;
-      const wav = this.toWavBlob(cut, sr);
+      const wav = await this.toWavBlob(cut, sr);
       mark(`${t.id} sampler wav encoded`);
       return { blob: wav, channels: cut.length, seconds: cut[0].length / sr, validEnd, start: windowed ? skipBefore : 0, validStart: windowed ? from - 1 : 0 };
     };
@@ -1509,7 +1529,7 @@ export class StudioEngine implements alphaTab.synth.IExternalMediaHandler {
     const head = end < Infinity ? { end, out: { validEnd: Infinity } } : undefined;
     const buf = await this.renderPcm(api, 'metronome', 0, 1, undefined, head, gen);
     mark(`click rendered (${end === Infinity ? 'whole song' : end.toFixed(0) + ' s'})`);
-    const audio = { blob: this.toWavBlob([this.mono(buf)], buf.sampleRate), channels: 1, seconds: buf.duration };
+    const audio = { blob: await this.toWavBlob([this.mono(buf)], buf.sampleRate), channels: 1, seconds: buf.duration };
     if (!head) void putCached(key, audio);
     return { ...audio, validEnd: head ? head.out.validEnd : Infinity, dsrc: 'gm' };
   }

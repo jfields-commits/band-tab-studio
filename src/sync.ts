@@ -127,6 +127,8 @@ export class SyncProvider {
   stop() {
     this.stopped = true;
     if (this.pollTimer) clearTimeout(this.pollTimer);
+    // The immediate final save supersedes the queued heartbeat or edit flush.
+    if (this.flushTimer !== null) { clearTimeout(this.flushTimer); this.flushTimer = null; }
     this.leave(); // before the last flush, which then carries edits only, never presence
     void this.flush();
     window.removeEventListener('beforeunload', this.leave);

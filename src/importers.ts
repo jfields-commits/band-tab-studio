@@ -32,6 +32,18 @@ function toneFor(kind: TrackKind, program: number): ToneData {
 
 const DUR_OK = [1, 2, 4, 8, 16, 32, 64];
 
+// Each editor track has one rhythm. A part that changes voices between bars can
+// stay on one track. Preserve simultaneous voices as independently timed tracks.
+function layersFor(staff: alphaTab.model.Staff) {
+  const sounding = (v: alphaTab.model.Voice) => v.beats.some(b => b.notes.length > 0);
+  const voices = staff.bars.map(bar => bar.voices.filter(sounding));
+  if (voices.every(row => row.length <= 1)) {
+    return [staff.bars.map((bar, i) => voices[i][0] ?? bar.voices[0])];
+  }
+  const ids = new Set(voices.flatMap(row => row.map(v => v.index)));
+  return [...ids].sort((a, b) => a - b).map(index => staff.bars.map(bar => bar.voices[index]));
+}
+
 export function scoreToSnap(score: alphaTab.model.Score, fallbackTitle: string): { song: SongSnap; skipped: string[] } {
   const M = alphaTab.model;
   const skipped: string[] = [];
@@ -50,19 +62,17 @@ export function scoreToSnap(score: alphaTab.model.Score, fallbackTitle: string):
   const firstTempo = (score.masterBars[0] as any)?.tempoAutomations?.[0]?.value ?? score.tempo ?? 120;
 
   const tracks: TrackSnap[] = [];
-  score.tracks.forEach((t, ti) => {
-    const st = t.staves[0];
-    if (!st) return;
+  const trackData = new Map<string, string>();
+  score.tracks.forEach((t, ti) => t.staves.forEach((st, si) => {
+    if (si && !st.bars.some(bar => bar.voices.some(v => v.beats.some(b => b.notes.length)))) return;
     const program = t.playbackInfo.program;
     const perc = st.isPercussion;
     const tuning = st.tuning?.length ? [...st.tuning] : perc ? [] : [64, 59, 55, 50, 45, 40];
     if (!perc && !st.tuning?.length) { skipped.push(`${t.name || 'Track ' + (ti + 1)} (no tab, standard notation only — added in E standard)`); }
     const kind: TrackKind = perc ? 'drums' : (program >= 32 && program <= 39) || (tuning.length <= 5 && tuning[tuning.length - 1] < 40) ? 'bass' : 'guitar';
     const nStr = tuning.length;
-    const bars: BeatData[][] = st.bars.map((bar) => {
-      const voice = bar.voices[0];
+    const readBeatList = (voice: alphaTab.model.Voice | undefined, state: { dynamics: number }) => {
       const beats: BeatData[] = [];
-      let lastDyn: number | null = null;
       for (const b of voice?.beats ?? []) {
         if (b.isEmpty && !b.notes.length) continue;
         const dRaw = b.duration as number;
@@ -81,8 +91,8 @@ export function scoreToSnap(score: alphaTab.model.Score, fallbackTitle: string):
         if (b.crescendo === M.CrescendoType.Decrescendo) beat.dec = true;
         if (b.fadeIn) beat.fadeIn = true;
         if (b.isTremolo && b.tremoloSpeed) beat.trem = b.tremoloSpeed as number;
-        if (b.dynamics !== lastDyn && lastDyn !== null) beat.dyn = M.DynamicValue[b.dynamics]?.toLowerCase();
-        lastDyn = b.dynamics;
+        if (b.dynamics !== state.dynamics) beat.dyn = M.DynamicValue[b.dynamics]?.toLowerCase();
+        state.dynamics = b.dynamics;
         for (const n of b.notes) {
           if (perc) {
             let key = 38;
@@ -110,6 +120,7 @@ export function scoreToSnap(score: alphaTab.model.Score, fallbackTitle: string):
             const amt = n.maxBendPoint?.value ?? 4;
             nd.bend = n.bendType === M.BendType.Prebend || n.bendType === M.BendType.PrebendRelease ? 'prebend'
               : n.bendType === M.BendType.BendRelease ? 'fullRelease' : amt <= 2 ? 'half' : 'full';
+            if (n.bendPoints?.length) nd.bendPoints = n.bendPoints.map(({ offset, value }) => [offset, value]);
           }
           if (n.vibrato === M.VibratoType.Slight) nd.vib = true;
           if (n.vibrato === M.VibratoType.Wide) nd.wvib = true;
@@ -135,18 +146,27 @@ export function scoreToSnap(score: alphaTab.model.Score, fallbackTitle: string):
       }
       if (!beats.length) beats.push({ d: 1, rest: true, notes: [] });
       return beats;
+    };
+    const name = t.name || (perc ? 'Drums' : kind === 'bass' ? 'Bass' : 'Guitar ' + (ti + 1));
+    const layers = layersFor(st);
+    if (layers.length > 1) skipped.push(`${name} has overlapping voices, imported as separate tracks`);
+    layers.forEach((voices, vi) => {
+      const state = { dynamics: M.DynamicValue.F };
+      const bars = voices.map(voice => readBeatList(voice, state));
+      const label = name + (si ? ' · staff ' + (si + 1) : '') + (vi ? ' · voice ' + (vi + 1) : '');
+      const capo = perc ? 0 : st.capo || 0;
+      if (bars.some(bar => bar.some(b => b.notes.length))) {
+        const key = JSON.stringify([kind, tuning, capo, bars]);
+        const same = trackData.get(key);
+        if (same) skipped.push(`${label} and ${same} have identical parts. Both are enabled in Mixer.`);
+        else trackData.set(key, label);
+      }
+      tracks.push({
+        id: Math.random().toString(36).slice(2, 10),
+        name: label, kind, tuning: perc ? [] : [...tuning], capo, tone: toneFor(kind, program), bars,
+      });
     });
-    if ((t.staves.length > 1)) skipped.push(`${t.name}: only its first staff was imported`);
-    tracks.push({
-      id: Math.random().toString(36).slice(2, 10),
-      name: t.name || (perc ? 'Drums' : kind === 'bass' ? 'Bass' : 'Guitar ' + (tracks.length + 1)),
-      kind,
-      tuning: perc ? [] : tuning,
-      capo: perc ? 0 : st.capo || 0,
-      tone: toneFor(kind, program),
-      bars,
-    });
-  });
+  }));
   // every track needs a bar for every master bar
   for (const tr of tracks) while (tr.bars.length < master.length) tr.bars.push([{ d: 1, rest: true, notes: [] }]);
   const title = (score.title || '').trim() || fallbackTitle;

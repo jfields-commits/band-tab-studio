@@ -10,6 +10,8 @@ export interface NoteData {
   h?: boolean; // hammer-on / pull-off to next note
   sl?: 'legato' | 'shift' | 'inBelow' | 'inAbove' | 'outDown' | 'outUp';
   bend?: 'half' | 'full' | 'fullRelease' | 'prebend';
+  /** Imported bend curve as [offset from 0 to 60 within this beat, pitch in quarter tones]. */
+  bendPoints?: [number, number][];
   vib?: boolean;
   wvib?: boolean;
   pm?: boolean;

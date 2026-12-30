@@ -122,12 +122,15 @@ export function schedulePlayPm(f: AudioParam, g: AudioParam, ev: PlayPmEvent[] |
     if (e.t < at) continue;
     const tt = Math.max(when, when + (e.t - at) - (e.pm ? P.lead : 0));
     if (e.pm) {
-      const chug = e.connectedPick ? null : P.chug;
+      const connected = e.connectedPick && !e.shortStop;
+      const chug = connected ? null : P.chug;
+      // Keep the brighter pick of a chord while easing the gain between strokes.
+      const pick = ((e.n ?? 0) > 1 ? P.chug : chug) ?? P;
       const lift = dbToLin((chug ?? P).liftDb);
-      f.setValueAtTime((chug ?? P).startHz * (0.85 + 0.27 * rand(i, 5)), tt);
-      f.setTargetAtTime((chug ?? P).endHz * (0.9 + 0.2 * rand(i, 6)), tt + 0.004, (chug ?? P).tau * (0.85 + 0.35 * rand(i, 7)));
+      f.setValueAtTime(pick.startHz * (0.85 + 0.27 * rand(i, 5)), tt);
+      f.setTargetAtTime(pick.endHz * (0.9 + 0.2 * rand(i, 6)), tt + 0.004, pick.tau * (0.85 + 0.35 * rand(i, 7)));
       const top = lift * (0.97 + 0.06 * rand(i, 8));
-      g.setTargetAtTime(top, tt, e.connectedPick ? 0.004 : 0.001);
+      g.setTargetAtTime(top, tt, connected ? 0.004 : 0.001);
       // Give the gain time to recover before the next note starts its attack automation.
       const next = ev[i + 1];
       const attack = next ? when + next.t - at - (next.pm ? P.lead : 0) : Infinity;
@@ -139,14 +142,14 @@ export function schedulePlayPm(f: AudioParam, g: AudioParam, ev: PlayPmEvent[] |
       const restTau = P.gateTau + 0.006;
       // Let the longer release complete at least 95% of its drop before recovery begins.
       const restRelease = !e.shortStop && onset + dur < recoverAt && gateAt + restHold + 3 * restTau <= recoverAt;
-      const close = P.gate && !e.connectedPick && gateAt < recoverAt ? gateAt + (restRelease ? restHold : 0) : Infinity;
+      const close = P.gate && !connected && gateAt < recoverAt ? gateAt + (restRelease ? restHold : 0) : Infinity;
       const decayDelay = chug?.delay ?? P.decayDelay;
       if (tt + decayDelay < Math.min(attack, close)) {
         // Keep the initial lift. Ease the extra ringing of fretted runs
         // after the pick without shortening their written duration.
-        const pressure = P.gate && e.connectedPick ? Math.min(1, (e.fret ?? 0) / 8) : 0;
-        const end = e.connectedPick ? 0.86 - 0.25 * pressure : chug?.gainEnd ?? P.gainEnd;
-        const tau = e.connectedPick ? 0.085 - 0.03 * pressure : chug?.decayTau ?? P.decayTau;
+        const pressure = P.gate && connected ? Math.min(1, (e.fret ?? 0) / 8) : 0;
+        const end = connected ? 0.86 - 0.25 * pressure : chug?.gainEnd ?? P.gainEnd;
+        const tau = connected ? 0.085 - 0.03 * pressure : chug?.decayTau ?? P.decayTau;
         g.setTargetAtTime(end * lift, tt + decayDelay, tau);
       }
       if (close < recoverAt) {

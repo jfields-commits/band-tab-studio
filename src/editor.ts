@@ -192,6 +192,7 @@ export class Editor {
       notation: { rhythmMode: alphaTab.TabRhythmMode.ShowWithBars, elements: { scoreTitle: false, scoreSubTitle: false, scoreArtist: false, scoreAlbum: false, scoreWords: false, scoreMusic: false, scoreWordsAndMusic: false, scoreCopyright: false, guitarTuning: false, trackNames: false } },
       player: {
         enablePlayer: true, enableCursor: true, enableUserInteraction: false,
+        enableElementHighlighting: false, scrollMode: alphaTab.ScrollMode.Off,
         playerMode: alphaTab.PlayerMode.EnabledExternalMedia, scrollElement: this.scoreArea, scrollOffsetY: -60,
       },
     };
@@ -216,13 +217,23 @@ export class Editor {
     };
     attach();
     this.api.playerReady.on(() => { attach(); this.playerReady = true; this.applyMixer(); this.updateTransport(); });
-    this.api.playerStateChanged.on(() => this.updateTransport());
-    const playLine = new PlayLine(this.api);
+    const playLine = new PlayLine(this.api, this.atEl, this.scoreArea);
+    this.studio.onHold = () => playLine.hold();
+    this.studio.transportRate = () => this.api.playbackSpeed;
+    this.api.playerStateChanged.on(() => {
+      if (this.api.playerState !== alphaTab.synth.PlayerState.Playing) playLine.hold();
+      this.updateTransport();
+    });
+    let lastTime = '', lastActive = -Infinity;
     this.api.playerPositionChanged.on((e) => {
-      playLine.follow(e.currentTick);
-      this.posEl.textContent = fmtTime(e.currentTime) + ' / ' + fmtTime(e.endTime);
+      if (this.studio?.sounding) playLine.follow(e.currentTick, this.studio.playbackRate, e.isSeek);
+      const time = fmtTime(e.currentTime) + ' / ' + fmtTime(e.endTime);
+      if (time !== lastTime) this.posEl.textContent = lastTime = time;
       this.trainerTick(e.currentTick, e.endTick);
-      if (this.api.playerState === alphaTab.synth.PlayerState.Playing) this.sync.markActive(); // listening counts as here
+      if (this.studio?.sounding && performance.now() - lastActive >= 1000) {
+        lastActive = performance.now();
+        this.sync.markActive(); // listening counts as here
+      }
     });
     this.api.error.on((e) => console.warn('alphaTab', e));
 
@@ -716,6 +727,7 @@ export class Editor {
           const list = targets.length ? targets : b.notes; // whole chord if cursor string is empty
           for (const n of list) {
             if (on) (n as any)[key] = value; else delete (n as any)[key];
+            if (key === 'bend') delete n.bendPoints; // manual edits replace the imported curve
             if (key === 'harm') delete n.hv; // the touch point belonged to the imported harmonic
           }
         });
