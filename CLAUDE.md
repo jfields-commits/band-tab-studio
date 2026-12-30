@@ -31,7 +31,9 @@ Code: https://github.com/jfields-commits/band-tab-studio (branch `main`).
 - Themes with code: `src/desktop.ts` (Desktop 2001, id `luna`), `src/console.ts` (Console dashboard, black and green), `src/mac.ts` (Mac).
 - `src/frutiger.ts` + `src/frutiger.css`: Frutiger Aero (`aero`) and its corrupted twin Frutiger Evil (`evil`). One scene builder draws both
   backgrounds behind the app; motion pauses while a song is open.
-- `netlify/functions/*.mts`: API (auth, songs incl. Trash, sync + presence, versions, feedback, chat, setlists, riffs, picky).
+- `src/farm/`: Riff Ranch, the chill farm mini game (account menu → Riff Ranch, `#/farm`). `rules.ts` has every price, time, limit and goal and is shared
+  with the server; `art.ts` draws everything with canvas paths; `farm.ts` is the screen, controls and saving. API: `netlify/functions/farm.mts`.
+- `netlify/functions/*.mts`: API (auth, songs incl. Trash, sync + presence, versions, feedback, chat, setlists, riffs, picky, farm).
 
 ## Decisions Joe has made (keep them)
 - Palm mutes always use the darker style (darkens and fades), slightly louder than other notes (~+1.5 dB). No style selector.
@@ -70,6 +72,10 @@ Code: https://github.com/jfields-commits/band-tab-studio (branch `main`).
   server knows how long to wait before calling someone gone (`ttlOf`). Test site builds count as production deploys (15 credits): push `staging`
   with `[skip netlify]` unless Joe asks for a test build.
 - Never fetch from songsterr.com (their policy forbids automated access). Import works from Guitar Pro files.
+
+- Riff Ranch (`src/farm/`): separate from the zombie shooter, nothing shared between them (Joe's call; maybe later). Crops never die. The metalhead zombies stay cute.
+  It never polls: a farm is saved about 12 s after a change and on leaving, and friends' farms load when opened. Planned for version 2: rare crop
+  mutations (like a 7-string tree) and rare zombies in the clothes of different metal genres.
 
 ## Supervisor and subagents (every change)
 Joe wants to save usage without losing quality. For every change request, the main session acts as supervisor:

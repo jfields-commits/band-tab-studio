@@ -25,10 +25,13 @@ import './practice.css';
 import { initIconPicker, installed, openIconPicker } from './appicon';
 import { icon, logo } from './icons';
 import type { Editor } from './editor';
+import type { FarmGame } from './farm/farm';
 
 const app = document.getElementById('app')!;
 let user = '';
 let editor: Editor | null = null;
+let farm: FarmGame | null = null;
+const leaveFarm = () => { farm?.destroy(); farm = null; };
 
 async function api(path: string, init?: RequestInit) {
   const r = await fetch(path, { ...init, headers: { 'content-type': 'application/json', ...(init?.headers ?? {}) } });
@@ -65,6 +68,7 @@ function showSetup() {
 }
 
 function showLogin() {
+  leaveFarm();
   editor?.destroy(); editor = null;
   app.innerHTML = '';
   const name = h('input', { placeholder: 'Your name (your bandmates see this)', value: localStorage.getItem('bts-name') ?? '', autocomplete: 'nickname', maxlength: '40' });
@@ -96,13 +100,28 @@ function showLogin() {
 function route() {
   initPicky();
   const m = /^#\/song\/([a-z0-9]+)/.exec(location.hash);
-  if (m) void openSong(m[1]); else void showLibrary();
+  if (m) void openSong(m[1]); else if (location.hash === '#/farm') void openFarm(); else void showLibrary();
 }
 window.addEventListener('hashchange', () => { if (user && location.hash !== '#icon') route(); });
+
+/** Riff Ranch, the farm mini game (src/farm/). Loaded only when someone opens it. */
+async function openFarm() {
+  editor?.destroy(); editor = null;
+  leaveFarm();
+  app.innerHTML = '';
+  let game: FarmGame;
+  try { game = new (await import('./farm/farm')).FarmGame(user); } catch { toast('Couldn’t open Riff Ranch. Try again.'); location.hash = ''; return; }
+  if (location.hash !== '#/farm' || farm) return; // left again while it was loading
+  farm = game;
+  game.onExit = () => { location.hash = ''; };
+  game.onSignedOut = showLogin;
+  await game.start();
+}
 
 let libQuery = '';
 
 async function showLibrary() {
+  leaveFarm();
   editor?.destroy(); editor = null;
   app.innerHTML = '';
   const list = h('div', { class: 'song-list', role: 'list', 'aria-label': 'Songs' }, h('p', { class: 'muted' }, 'Loading songs…'));
@@ -255,6 +274,7 @@ function openAccountMenu(anchor: HTMLElement, onFeedback: () => void, onSignOut:
       h('div', { class: 'menu-user' }, ...(DEMO ? ['Saved in this browser'] : ['Signed in as ', h('b', null, user)])),
       theme,
       item('App icon', () => { close(); openIconPicker(); }),
+      item('Riff Ranch', () => { close(); location.hash = '#/farm'; }),
       ...(DEMO ? [item('Sound credits', () => { close(); openCredits(); }), item('Start over', () => { close(); void startOver(); })] : [
         item('Bug / idea', () => { close(); onFeedback(); }),
         item('Sign out', () => { close(); onSignOut(); })]),
@@ -377,6 +397,7 @@ function openFeedback(songs: string[]) {
 }
 
 async function openSong(id: string) {
+  leaveFarm();
   editor?.destroy(); editor = null;
   app.innerHTML = '';
   app.append(h('div', { class: 'center' }, h('p', { class: 'muted' }, 'Opening song…')));

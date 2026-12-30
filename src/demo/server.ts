@@ -1,6 +1,7 @@
 // Stands in for the band's server in the demo build. Same answers as netlify/functions/*.mts for the calls the app makes,
 // but everything is kept in the visitor's own browser. Nothing here goes over the network.
 import * as Y from 'yjs';
+import { cleanFarm } from '../farm/rules';
 import { SongStore, fromB64, toB64 } from '../store';
 import { KV, openKV } from './kv';
 import { demoSongs } from './songs';
@@ -49,6 +50,19 @@ async function answer(path: string, method: string, raw: unknown): Promise<Respo
 
   if (route === 'auth/me') return json({ setup: true, user: me });
   if (route === 'auth/rename') { const user = String(body.name ?? '').trim().slice(0, 40) || me; await s.set('name', user); return json({ user, token: '' }); }
+  if (route === 'farm') {
+    // only your own farm here: there are no friends to visit in the demo
+    const cur = await s.get('farm');
+    if (method === 'GET' && !q.has('of')) return json({ me: cur ? { ...cur, waters: [] } : null, key: 'you', friends: [], left: {}, now: Date.now() });
+    if (method === 'PUT') {
+      const farm = cleanFarm(body.farm);
+      if (!farm) return json({ error: 'bad farm' }, 400);
+      const rev = (cur?.rev ?? 0) + 1;
+      await s.set('farm', { farm, rev });
+      return json({ rev, waters: [], now: Date.now() });
+    }
+    return json({ error: 'not found' }, 404);
+  }
   if (route === 'songs') {
     if (method === 'GET') {
       const m = (await all('meta/')).sort((a, b) => b.updated - a.updated);
