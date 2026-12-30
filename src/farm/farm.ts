@@ -2,23 +2,26 @@
 // The rules are in rules.ts and the drawings in art.ts; this file is the screen, the touch controls and saving.
 import './farm.css';
 import { confirmBox, h, promptText, toast } from '../ui';
-import { GLOWS, INK, LOW_WOODS, Look, Pose, TH, TW, coin, crop as drawCrop, deco as drawDeco, decoLive, flower, grassTexture, lookOf, plotTile, post, rail, tuft, woods as drawWoods, zombie as drawZombie } from './art';
+import { Act, GLOWS, INK, LOW_WOODS, Look, Pose, TH, TW, coin, crop as drawCrop, deco as drawDeco, decoLive, flower, grassTexture, lookOf, partIcon, plotTile, post, rail, tuft, woods as drawWoods, zombie as drawZombie } from './art';
 import {
-  CROPS, CropId, DECOS, Farm, GOALS, Item, MAX_CREW, PAINTED, PLOT_COST, Summary, WATER, Water, applyWaters, claimGoals, cleanFarm, crewBonus, cropOf, decoOf,
-  expand, fits, growth, growthBonus, harvest, isReady, itemAt, levelOf, mortFarm, move, newFarm, nextLand, place, plant, plotCount, plotLimit, readyAt, refundOf,
-  remove, rewardWater, sizeOf, vibeOf, watersLeft, zombieName,
+  CROPS, CropId, DECOS, DecoId, Farm, GOALS, Item, JOBS, Job, MAX_BAND, MAX_CREW, PAINTED, PLOT_COST, PARTS, Part, Summary, VENUES, Venue, WATER, Water, Zombie, applyWaters, claimGoals, cleanFarm, crewBonus, cropOf, decoOf,
+  expand, finishGig, fits, gigDone, growth, growthBonus, harvest, isAway, isReady, itemAt, levelOf, mortFarm, move, newFarm, nextLand, place, planGig, plant, plotCount, plotLimit, readyAt, refundOf,
+  remove, rewardWater, runJobs, setJob, sizeOf, skillOf, startGig, venueOf, vibeOf, watersLeft, zombieName,
 } from './rules';
 
 interface Friend extends Summary { key: string; name: string; updated: number }
 interface View { farm: Farm; name: string; key: string; kind: 'mine' | 'friend' | 'mort'; left: number }
-interface Walker { x: number; y: number; nx: number; ny: number; p: number; wait: number; phase: number; dx: number; dy: number; bang: number; blink: number }
+/** Somewhere to hang out: a decoration, and how to use it. at() is where the zombie is drawn, from the middle of the decoration. */
+interface Spot { item: number; slot: number; act: Act; at: (t: number) => { x: number; y: number; rot?: number }; key: number; face: 1 | -1 }
+interface Walker { path: [number, number][]; spot: Spot | null; busy: number; act: Act | null; x: number; y: number; nx: number; ny: number; p: number; wait: number; phase: number; dx: number; dy: number; bang: number; blink: number }
 type Tool = { t: 'seed'; k: CropId } | { t: 'paint'; k: Item['k'] } | { t: 'ghost'; k: Item['k']; id?: number; x: number; y: number; flip: boolean };
-type Tray = 'seeds' | 'shop' | 'goals' | 'friends';
+type Tray = 'seeds' | 'shop' | 'band' | 'goals' | 'friends';
+const PART_NAME: Record<Part, string> = { guitar: 'Guitar', bass: 'Bass', drums: 'Drums', vocals: 'Vocals' };
 interface Float { x: number; y: number; text: string; color: string; at: number }
 
 const RES = 2.5; // sprites are drawn once at this scale, then reused
 const SAVE_AFTER = 12_000, SAVE_MAX = 45_000; // few saves on purpose: every one costs the band's Netlify credits
-const TALL: Record<string, number> = { fence: 32, vinyl: 0, lights: 62, amp: 40, barrel: 46, drums: 48, pond: 14, van: 62, ramp: 36, wall: 88, stage: 118 };
+const TALL: Record<string, number> = { fence: 32, vinyl: 0, lights: 62, amp: 40, barrel: 46, drums: 48, pond: 14, van: 62, ramp: 36, wall: 88, stage: 118, gold: 46, gnome: 54, neon: 54 };
 const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 const fmt = (n: number) => n.toLocaleString('en-US');
 export function timeLeft(ms: number): string {
@@ -64,7 +67,10 @@ export class FarmGame {
   private picked: Item | null = null;
   private pickedZombie: number | null = null;
   private tray: Tray | null = null;
-  private shopTab: 'land' | 'deco' = 'deco';
+  private bandTab: 'gigs' | 'crew' = 'gigs';
+  private booking: { venue: Venue; ids: number[] } | null = null;
+  private lastJobs = 0;
+  private told = false; // that the band is back
   private walkers = new Map<number, Walker>();
   private floats: Float[] = [];
   private bubble: { x: number; y: number; text: string; until: number } | null = null;
@@ -165,7 +171,7 @@ export class FarmGame {
     if (this.dead || r?.status === 401) return;
     if (!r || r.status !== 200) {
       if (first) toast('Can’t reach the server. Your farm is saved on this device for now.', 5000);
-      this.loaded = true;
+      this.catchUp(); this.loaded = true;
       return;
     }
     const b = r.body;
@@ -178,6 +184,7 @@ export class FarmGame {
       if (b.me.rev !== this.rev || !this.dirty) { this.adopt(server, b.me.rev); }
     } else if (!server || this.dirty) { this.dirty = true; this.save(); }
     this.takeWaters(b.me?.waters ?? []);
+    this.catchUp();
     this.loaded = true;
     this.writeLocal();
     this.refresh();
@@ -195,13 +202,37 @@ export class FarmGame {
     toast(`${names.join(' and ')} watered ${who.length === 1 ? 'a crop' : who.length + ' crops'} for you`, 4500);
     this.changed();
   }
-  /** Call after every change to my farm */
-  private changed() {
+  /** What the farmhands did while the farm was closed, told once */
+  private catchUp() {
+    const done = runJobs(this.mine, this.now()), picked = done.filter((w) => w.coins !== undefined);
+    if (!done.length) return;
+    if (picked.length) toast(`Your crew picked ${picked.length} crop${picked.length === 1 ? '' : 's'} while you were away: +${fmt(picked.reduce((s, w) => s + w.coins!, 0))}`, 5000);
+    this.changed(true);
+  }
+  /** Farm jobs and the band's return, a few times a minute while the farm is open */
+  private tick() {
+    const now = this.now();
+    if (this.loaded) {
+      const before = levelOf(this.mine.xp).level, done = runJobs(this.mine, now);
+      for (const w of done.slice(-6)) {
+        const k = this.view.kind === 'mine' ? this.walkers.get(w.z) : undefined;
+        if (this.view.kind === 'mine' && w.coins) this.float(w.x + .5, w.y + .5, `+${fmt(w.coins)}`, '#ffe08a');
+        if (k && !k.path.length && !k.p) { const to = this.route(k, [[w.x, w.y]]); if (to) { k.path = to; k.spot = null; k.wait = 0; k.act = this.mine.zombies.find((z) => z.i === w.z)?.job === 'water' ? 'water' : 'pick'; } }
+      }
+      if (done.length) { this.levelCheck(before); this.changed(true); }
+      if (gigDone(this.mine, now) && !this.told) { this.told = true; toast('The band is back from the gig! Open Band to hear how it went', 6000); this.refresh(); }
+    }
+    if (this.tray === 'band' && !this.booking && this.mine.gig && !gigDone(this.mine, now)) this.renderTray();
+    else if (this.view.kind === 'mine') this.renderDock();
+  }
+  /** Call after every change to my farm. later: it can be worked out again from the last save, so there is no hurry to send it */
+  private changed(later = false) {
     const done = claimGoals(this.mine);
     for (const g of done) toast(`Goal done: ${g.text}. +${fmt(g.reward)} coins`, 4500);
     this.dirty = true;
     this.dirtySince ||= Date.now();
     this.writeLocal();
+    if (later && !done.length) { this.refresh(); return; }
     clearTimeout(this.timer);
     this.timer = setTimeout(() => this.save(), Math.max(0, Math.min(SAVE_AFTER, this.dirtySince + SAVE_MAX - Date.now())));
     this.refresh();
@@ -241,7 +272,7 @@ export class FarmGame {
   // ---------- visiting ----------
   private show(v: View) {
     this.view = v;
-    this.tool = null; this.picked = null; this.pickedZombie = null; this.tray = null; this.bubble = null; this.floats = [];
+    this.tool = null; this.picked = null; this.pickedZombie = null; this.tray = null; this.booking = null; this.bubble = null; this.floats = [];
     this.walkers.clear();
     for (const k of this.sprites.keys()) if (k[0] === 'z') this.sprites.delete(k);
     this.syncWalkers();
@@ -351,7 +382,7 @@ export class FarmGame {
   private greet(id: number) {
     const w = this.walkers.get(id), z = this.view.farm.zombies.find((q) => q.i === id);
     if (!w || !z) return;
-    w.bang = 1.8; w.wait = Math.max(w.wait, 2.2);
+    w.bang = 1.8; if (!w.p && !w.busy) w.wait = Math.max(w.wait, 2.2);
     this.picked = null; this.tray = null;
     this.pickedZombie = id;
     this.live(`${z.name} throws the horns`);
@@ -380,13 +411,14 @@ export class FarmGame {
     const t = this.tool; if (t?.t !== 'ghost') return;
     const ok = this.act(() => (t.id ? move(this.mine, t.id, t.x, t.y, t.flip) : place(this.mine, t.k, t.x, t.y, t.flip)));
     if (!ok) return;
-    if (!t.id) { const s = sizeOf(t.k, t.flip); this.float(t.x + s.w / 2, t.y + s.d / 2, `+${decoOf(t.k)!.vibe} vibe`, '#c3a6ff'); for (const w of this.walkers.values()) if (this.blocked(w.x, w.y)) Object.assign(w, this.walkerAt(...this.freeTile())); }
+    if (!t.id) { const s = sizeOf(t.k, t.flip); this.float(t.x + s.w / 2, t.y + s.d / 2, `+${decoOf(t.k)!.vibe} vibe`, '#c3a6ff'); }
+    for (const w of this.walkers.values()) { w.path = []; if (this.blocked(w.x, w.y) || w.spot?.item === t.id) Object.assign(w, this.walkerAt(...this.freeTile())); }
     this.tool = null;
     this.refresh();
   }
 
   // ---------- zombies wander ----------
-  private walkerAt(x: number, y: number): Walker { return { x, y, nx: x, ny: y, p: 0, wait: Math.random() * 3, phase: 0, dx: 1, dy: 0, bang: 0, blink: Math.random() * 5 }; }
+  private walkerAt(x: number, y: number): Walker { return { x, y, nx: x, ny: y, p: 0, wait: Math.random() * 3, phase: 0, dx: 1, dy: 0, bang: 0, blink: Math.random() * 5, path: [], spot: null, busy: 0, act: null }; }
   private blocked(x: number, y: number) {
     const f = this.view.farm;
     if (x < 0 || y < 0 || x >= f.size || y >= f.size) return true;
@@ -399,39 +431,105 @@ export class FarmGame {
     return [0, 0];
   }
   private syncWalkers() {
-    const ids = new Set(this.view.farm.zombies.map((z) => z.i));
+    const f = this.view.farm, ids = new Set(f.zombies.filter((z) => !isAway(f, z.i)).map((z) => z.i));
     for (const id of this.walkers.keys()) if (!ids.has(id)) this.walkers.delete(id);
     for (const id of ids) if (!this.walkers.has(id)) this.walkers.set(id, this.walkerAt(...this.freeTile()));
   }
+  /** The shortest way over free ground to any of these tiles; [] when already there, null when there is none */
+  private route(from: { x: number; y: number }, to: [number, number][]): [number, number][] | null {
+    const n = this.view.farm.size, goal = new Set(to.map(([x, y]) => x + y * n)), prev = new Map<number, number>(), start = from.x + from.y * n;
+    if (goal.has(start)) return [];
+    const queue = [start]; prev.set(start, -1);
+    for (let i = 0; i < queue.length; i++) {
+      const at = queue[i], x = at % n, y = Math.floor(at / n);
+      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        const X = x + dx, Y = y + dy, k = X + Y * n;
+        if (this.blocked(X, Y) || prev.has(k)) continue;
+        prev.set(k, at);
+        if (goal.has(k)) { const path: [number, number][] = []; for (let q = k; q !== start; q = prev.get(q)!) path.unshift([q % n, Math.floor(q / n)]); return path; }
+        queue.push(k);
+      }
+    }
+    return null;
+  }
+  /** Everything on the farm a zombie could be doing something with */
+  private spots(): Spot[] {
+    const out: Spot[] = [];
+    for (const it of this.view.farm.items) {
+      const m = it.f ? -1 : 1, s = sizeOf(it.k, it.f), mid = it.x + it.y + (s.w + s.d) / 2;
+      const add = (slot: number, act: Act, at: Spot['at'], after = .1, face: 1 | -1 = 1) => out.push({ item: it.i, slot, act, at: (t) => { const q = at(t); return { x: q.x * m, y: q.y, rot: (q.rot ?? 0) * m }; }, key: mid + after, face: (face * m) as 1 | -1 });
+      const still = (x: number, y: number) => () => ({ x, y });
+      if (it.k === 'ramp') add(0, 'skate', (t) => { const k = Math.sin(t * 1.7), x = k * 1.12, z = 34 * Math.pow(Math.abs(k) * .97, 2.6) + 2; return { x: wx(x, .1), y: wy(x, .1) - z - 3, rot: Math.sign(k) * -Math.pow(Math.abs(k), 1.7) * 1.05 + .3 }; });
+      else if (it.k === 'drums') add(0, 'drum', still(0, -11), -.1);
+      else if (it.k === 'stage') { add(0, 'drum', still(0, -38), .05); add(1, 'sing', still(wx(-.75, .8), wy(-.75, .8) - 16), .2); add(2, 'guitar', still(wx(-1.3, .1), wy(-1.3, .1) - 16), .1); add(3, 'bass', still(wx(1.2, -.1), wy(1.2, -.1) - 16), .15, -1); }
+      else if (it.k === 'barrel') { add(0, 'warm', still(-34, 5), .2); add(1, 'warm', still(34, 5), .2, -1); }
+      else if (it.k === 'pond') add(0, 'fish', still(-52, 6), .3);
+      else if (it.k === 'amp') add(0, 'guitar', still(-20, 21), .4);
+      else if (it.k === 'wall') { add(0, 'guitar', still(-46, 20), .4); add(1, 'bass', still(-8, 34), .5); }
+    }
+    return out;
+  }
+  /** Free tiles right around a decoration */
+  private around(id: number): [number, number][] {
+    const it = this.view.farm.items.find((q) => q.i === id); if (!it) return [];
+    const s = sizeOf(it.k, it.f), out: [number, number][] = [];
+    for (let x = it.x - 1; x <= it.x + s.w; x++) for (let y = it.y - 1; y <= it.y + s.d; y++) if ((x < it.x || y < it.y || x >= it.x + s.w || y >= it.y + s.d) && !this.blocked(x, y)) out.push([x, y]);
+    return out;
+  }
+  /** What to do next: farmhands go to the crops, the rest mostly find something to play with */
+  private decide(id: number, w: Walker) {
+    const f = this.view.farm, z = f.zombies.find((q) => q.i === id);
+    if (z?.job === 'harvest' || z?.job === 'water') {
+      const crops = f.items.filter((i) => i.c && (z.job === 'water' || i.c.k !== 'vest')), it = crops[Math.floor(Math.random() * crops.length)], path = it && this.route(w, [[it.x, it.y]]);
+      if (path) { w.path = path; w.act = z.job === 'water' ? 'water' : 'pick'; if (!path.length) this.arrive(w); return; }
+    }
+    if (Math.random() < .75) {
+      const taken = new Set([...this.walkers.values()].filter((q) => q.spot).map((q) => q.spot!.item + '/' + q.spot!.slot)), free = this.spots().filter((q) => !taken.has(q.item + '/' + q.slot));
+      const spot = free[Math.floor(Math.random() * free.length)], path = spot && this.route(w, this.around(spot.item));
+      if (path) { w.path = path; w.spot = spot; w.act = spot.act; if (!path.length) this.arrive(w); return; }
+    }
+    // a stroll
+    const [x, y] = this.freeTile(), path = this.route(w, [[x, y]]);
+    w.act = null; w.path = path ? path.slice(0, 6) : [];
+    if (!w.path.length) w.wait = 2;
+  }
+  private arrive(w: Walker) {
+    if (w.act) w.busy = w.spot ? 14 + Math.random() * 22 : 3.5;
+    else { w.wait = 1 + Math.random() * 3; if (Math.random() < .35) w.bang = 1.4; }
+  }
   private stepWalkers(dt: number) {
-    for (const w of this.walkers.values()) {
+    for (const [id, w] of this.walkers) {
       w.bang = Math.max(0, w.bang - dt);
       w.blink -= dt; if (w.blink < -.14) w.blink = 2 + Math.random() * 4;
-      if (w.p > 0 || w.nx !== w.x || w.ny !== w.y) {
-        w.p += dt * .55; w.phase += dt * 5.5;
-        if (w.p >= 1) { w.x = w.nx; w.y = w.ny; w.p = 0; if (Math.random() < .3) { w.wait = 1 + Math.random() * 4; if (Math.random() < .3) w.bang = 1.4; } }
+      if (w.busy > 0) {
+        w.busy -= dt; w.phase += dt * 5.5;
+        if (w.busy <= 0) { w.busy = 0; w.spot = null; w.act = null; w.phase = 0; w.wait = .5 + Math.random() * 1.5; }
         continue;
       }
-      w.phase = 0;
-      if ((w.wait -= dt) > 0) continue;
-      const opts: [number, number, number][] = [];
-      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
-        const x = w.x + dx, y = w.y + dy;
-        if (this.blocked(x, y)) continue;
-        // keeps going the way it was going, and would rather not trample the crops
-        opts.push([dx, dy, (dx === w.dx && dy === w.dy ? 5 : dx === -w.dx && dy === -w.dy ? .4 : 1) * (itemAt(this.view.farm, x, y)?.k === 'plot' ? .2 : 1)]);
-      }
-      let r = Math.random() * opts.reduce((s, o) => s + o[2], 0);
-      const go = opts.find((o) => (r -= o[2]) <= 0);
-      if (!go) { w.wait = 2; continue; }
-      w.dx = go[0]; w.dy = go[1]; w.nx = w.x + go[0]; w.ny = w.y + go[1]; w.p = .001;
+      if (w.p > 0) {
+        w.p += dt * .62; w.phase += dt * 5.5;
+        if (w.p < 1) continue;
+        w.x = w.nx; w.y = w.ny; w.p = 0;
+        if (!w.path.length) { this.arrive(w); continue; }
+      } else { if ((w.wait -= dt) > 0) { w.phase = 0; continue; } if (!w.path.length) { this.decide(id, w); if (!w.path.length) continue; } }
+      const [x, y] = w.path.shift()!;
+      if (this.blocked(x, y)) { w.path = []; w.spot = null; w.act = null; w.wait = 1; continue; }
+      w.dx = x - w.x; w.dy = y - w.y; w.nx = x; w.ny = y; w.p = .001;
     }
   }
-  private walkerPos(w: Walker) { return { x: w.x + (w.nx - w.x) * w.p + .5, y: w.y + (w.ny - w.y) * w.p + .5 }; }
+  /** Where a zombie is drawn, in pixels on the ground, and how far to the front it stands */
+  private walkerPos(w: Walker): { X: number; Y: number; key: number; rot: number } {
+    if (w.busy > 0 && w.spot) {
+      const it = this.view.farm.items.find((q) => q.i === w.spot!.item);
+      if (it) { const s = sizeOf(it.k, it.f), o = w.spot.at(calm() ? 0 : w.phase / 5.5); return { X: wx(it.x + s.w / 2, it.y + s.d / 2) + o.x, Y: wy(it.x + s.w / 2, it.y + s.d / 2) + o.y, key: w.spot.key, rot: o.rot ?? 0 }; }
+    }
+    const x = w.x + (w.nx - w.x) * w.p + .5, y = w.y + (w.ny - w.y) * w.p + .5;
+    return { X: wx(x, y), Y: wy(x, y), key: x + y + .02, rot: 0 };
+  }
   private zombieAt(p: { x: number; y: number }): number | null {
     let hit: number | null = null, front = -Infinity;
     for (const [id, w] of this.walkers) {
-      const q = this.walkerPos(w), X = wx(q.x, q.y), Y = wy(q.x, q.y);
+      const { X, Y } = this.walkerPos(w);
       if (Math.abs(p.x - X) < 17 && p.y > Y - 62 && p.y < Y + 7 && Y > front) { hit = id; front = Y; }
     }
     return hit;
@@ -606,19 +704,26 @@ export class FarmGame {
     c.beginPath(); c.moveTo(wx(x, y), wy(x, y)); c.lineTo(wx(x + w, y), wy(x + w, y)); c.lineTo(wx(x + w, y + d), wy(x + w, y + d)); c.lineTo(wx(x, y + d), wy(x, y + d)); c.closePath();
     c.fillStyle = fill; c.fill(); c.strokeStyle = stroke; c.lineWidth = 2; c.stroke();
   }
-  private drawDecoAt(k: string, x: number, y: number, flip: boolean, t: number) {
+  private drawStageFront(x: number, y: number, flip: boolean, t: number) {
+    const c = this.c, s = sizeOf('stage', flip);
+    c.save(); c.translate(wx(x + s.w / 2, y + s.d / 2), wy(x + s.w / 2, y + s.d / 2)); if (flip) c.scale(-1, 1);
+    decoLive(c, 'stage', t); this.sprite('d-stagefront', 138, 215, 87, (q) => drawDeco(q, 'stagefront')); c.restore();
+  }
+  /** split: without the front of a stage, which is drawn after whoever plays on it */
+  private drawDecoAt(k: string, x: number, y: number, flip: boolean, t: number, split = false) {
     const c = this.c, s = sizeOf(k, flip), X = wx(x + s.w / 2, y + s.d / 2), Y = wy(x + s.w / 2, y + s.d / 2);
     c.save(); c.translate(X, Y); if (flip) c.scale(-1, 1);
     const o = decoOf(k)!, half = (o.w + o.d) * TW / 4 + 26;
     this.sprite('d-' + k, half, TALL[k] + 34 + (o.w + o.d) * 9, half / 2 + 18, (q) => drawDeco(q, k));
-    decoLive(c, k, t);
+    if (k !== 'stage') decoLive(c, k, t);
     c.restore();
+    if (k === 'stage' && !split) this.drawStageFront(x, y, flip, t);
   }
   /** Zombies are drawn once for each step and headbang, then reused: a full crew would be too much for a phone otherwise */
   private drawCrew(L: Look, p: Pose) {
     const step = p.walk ? 1 + Math.floor((p.walk % (Math.PI * 2)) / (Math.PI * 2) * 10) : 0, bang = Math.round(p.bang * 5);
     this.c.scale(p.face, 1);
-    this.sprite(`z${L.key}${p.back ? 'b' : ''}${p.horns ? 'h' : ''}${p.blink ? '-' : ''}${step}/${bang}`, 42, 80, 12, (q) => drawZombie(q, L, { ...p, face: 1, walk: step ? (step - .5) / 10 * Math.PI * 2 : 0, bang: bang / 5 }));
+    this.sprite(`z${L.key}${p.back ? 'b' : ''}${p.horns ? 'h' : ''}${p.blink ? '-' : ''}${step}/${bang}${p.act ? p.act + p.beat : ''}`, 60, 80, 20, (q) => drawZombie(q, L, { ...p, face: 1, walk: step ? (step - .5) / 10 * Math.PI * 2 : 0, bang: bang / 5 }));
   }
   private frame = (ts: number) => {
     if (this.dead) return;
@@ -627,6 +732,7 @@ export class FarmGame {
     if (!this.ptrs.size && ts - this.last < 30) return;
     const dt = Math.min(.1, (ts - (this.last || ts)) / 1000); this.last = ts;
     this.stepWalkers(dt);
+    if (ts - this.lastJobs > 3000) { this.lastJobs = ts; this.tick(); }
     this.draw(calm() ? 0 : ts / 1000);
   };
   private draw(t: number) {
@@ -666,16 +772,19 @@ export class FarmGame {
           c.restore();
           if (stage === 3) this.sparkle(X, Y - 52, t + it.x + it.y * .6);
         } });
-      } else if (it.k !== 'plot' && it.k !== 'vinyl') things.push({ k: key, draw: () => { if (this.picked === it) this.outline(it.x, it.y, s.w, s.d, '#ffffff40', '#fff3d6'); this.drawDecoAt(it.k, it.x, it.y, !!it.f, t); } });
+      } else if (it.k !== 'plot' && it.k !== 'vinyl') things.push({ k: key, draw: () => { if (this.picked === it) this.outline(it.x, it.y, s.w, s.d, '#ffffff40', '#fff3d6'); this.drawDecoAt(it.k, it.x, it.y, !!it.f, t, true); } });
+      if (it.k === 'stage') things.push({ k: key + .3, draw: () => this.drawStageFront(it.x, it.y, !!it.f, t) });
     }
     for (const zm of f.zombies) {
       const w = this.walkers.get(zm.i); if (!w) continue;
-      const q = this.walkerPos(w), moving = w.p > 0;
-      things.push({ k: q.x + q.y + .02, draw: () => {
-        c.save(); c.translate(wx(q.x, q.y), wy(q.x, q.y));
-        const bang = w.bang > 0 && !calm() ? Math.max(0, Math.sin(w.bang * 11)) : 0;
-        this.drawCrew(lookOf(zm.look), { walk: moving ? w.phase + .001 : 0, bang, face: (w.dx - w.dy) >= 0 ? 1 : -1, back: moving && w.dx + w.dy < 0 && w.bang <= 0, horns: w.bang > 0, blink: w.blink < 0 });
+      const q = this.walkerPos(w), moving = w.p > 0, act = w.busy > 0 ? w.act ?? undefined : undefined;
+      things.push({ k: q.key, draw: () => {
+        c.save(); c.translate(q.X, q.Y); if (q.rot) c.rotate(q.rot);
+        const nod = act === 'guitar' || act === 'bass' ? .35 : act === 'drum' || act === 'sing' ? .15 : 0;
+        const bang = calm() ? 0 : w.bang > 0 ? Math.max(0, Math.sin(w.bang * 11)) : nod ? nod * Math.max(0, Math.sin(w.phase * 1.3)) : 0;
+        this.drawCrew(lookOf(zm.look), { act, beat: act && !calm() ? (Math.sin(w.phase * 1.3) > 0 ? 1 : -1) : 0, walk: moving ? w.phase + .001 : 0, bang, face: act && w.spot ? w.spot.face : (w.dx - w.dy) >= 0 ? 1 : -1, back: moving && w.dx + w.dy < 0 && w.bang <= 0, horns: w.bang > 0 && !act, blink: w.blink < 0 });
         c.restore();
+        if (act && ['guitar', 'bass', 'sing', 'drum'].includes(act)) this.note(q.X, q.Y - 58, t + zm.i * .37, zm.i);
       } });
     }
     things.sort((a, b) => a.k - b.k).forEach((q) => q.draw());
@@ -687,6 +796,12 @@ export class FarmGame {
     }
     this.night(t, f);
     this.labels();
+  }
+  /** A music note drifting up from whoever is playing */
+  private note(x: number, y: number, t: number, n: number) {
+    const k = (t * .55) % 1, c = this.c; if (calm()) return;
+    c.save(); c.globalAlpha = Math.sin(k * Math.PI); c.translate(x + 16 + Math.sin(k * 5 + n) * 6, y - k * 26); c.fillStyle = ['#ffd04a', '#8fe3ff', '#ff9ad0', '#c9f29b'][n % 4]; c.strokeStyle = INK; c.lineWidth = 1.6;
+    c.beginPath(); c.moveTo(2.2, 0); c.lineTo(2.2, -10); c.quadraticCurveTo(3, -7, 7, -6); c.stroke(); c.beginPath(); c.ellipse(-.5, .5, 3.4, 2.6, -.4, 0, Math.PI * 2); c.stroke(); c.fill(); c.strokeStyle = c.fillStyle; c.lineWidth = .8; c.beginPath(); c.moveTo(2.2, 0); c.lineTo(2.2, -10); c.quadraticCurveTo(3, -7, 7, -6); c.stroke(); c.restore();
   }
   private sparkle(x: number, y: number, t: number) {
     const k = (t * .6) % 1, s = Math.sin(k * Math.PI) * 5, c = this.c;
@@ -730,7 +845,7 @@ export class FarmGame {
       c.fillStyle = INK; c.fillText(text, x, p.y - 18.5);
     };
     if (this.bubble && this.bubble.until > at) say(this.bubble.text, wx(this.bubble.x, this.bubble.y), wy(this.bubble.x, this.bubble.y) - 44);
-    for (const z of this.view.farm.zombies) { const w = this.walkers.get(z.i); if (w && this.pickedZombie === z.i) { const q = this.walkerPos(w); say(z.name, wx(q.x, q.y), wy(q.x, q.y) - 66); } }
+    for (const z of this.view.farm.zombies) { const w = this.walkers.get(z.i); if (w && this.pickedZombie === z.i) { const q = this.walkerPos(w); say(z.name, q.X, q.Y - 66); } }
   }
   private float(x: number, y: number, text: string, color: string) { this.floats.push({ x, y, text, color, at: Date.now() }); }
   private tip(it: Item, text: string) { this.bubble = { x: it.x + .5, y: it.y + .5, text, until: Date.now() + 3200 }; this.live(text); }
@@ -739,7 +854,7 @@ export class FarmGame {
   private say(text: string) { if (!text || (text === this.lastSay && Date.now() - this.lastSayAt < 2500)) return; this.lastSay = text; this.lastSayAt = Date.now(); toast(text); }
 
   // ---------- menus ----------
-  private clear() { this.tray = null; this.tool = null; this.picked = null; this.pickedZombie = null; this.refresh(); }
+  private clear() { this.tray = null; this.booking = null; this.tool = null; this.picked = null; this.pickedZombie = null; this.refresh(); }
   private openTray(t: Tray) { const same = this.tray === t; this.clear(); if (!same) { this.tray = t; if (t === 'friends' && this.loaded) void this.load(); } this.refresh(); }
   private refresh() {
     if (this.dead) return;
@@ -765,13 +880,13 @@ export class FarmGame {
     else if (t?.t === 'ghost') {
       const ok = fits(f, t.k, t.x, t.y, t.flip, t.id);
       const turn = () => { t.flip = !t.flip; const q = sizeOf(t.k, t.flip); t.x = Math.max(0, Math.min(f.size - q.w, t.x)); t.y = Math.max(0, Math.min(f.size - q.d, t.y)); this.refresh(); };
-      out.push(note(decoOf(t.k)!.name), this.btn('Cancel', () => this.clear()), this.btn('Turn', turn), this.btn(t.id ? 'Put here' : `Buy for ${fmt(decoOf(t.k)!.cost)}`, () => this.confirmGhost(), 'go', !ok));
+      out.push(note(decoOf(t.k)!.name), this.btn('Cancel', () => this.clear()), this.btn('Turn', turn), this.btn(t.id ? 'Put here' : decoOf(t.k)!.gig ? 'Put here' : `Buy for ${fmt(decoOf(t.k)!.cost)}`, () => this.confirmGhost(), 'go', !ok));
     } else if (this.pickedZombie !== null) {
       const z = v.farm.zombies.find((q) => q.i === this.pickedZombie);
-      if (z) out.push(note(`${z.name}, metalhead`), ...(v.kind === 'mine' ? [this.btn('Rename', () => void this.rename(z.i))] : []), this.btn('Headbang', () => this.greet(z.i), 'go'));
+      if (z) out.push(note(`${z.name}: ${PART_NAME[z.part].toLowerCase()}, skill ${skillOf(z.xp)}${z.job ? `, ${JOBS.find((j) => j.id === z.job)!.name.toLowerCase()}` : ''}`), ...(v.kind === 'mine' ? [this.btn('Rename', () => void this.rename(z.i)), this.btn('Job', () => { this.clear(); this.tray = 'band'; this.bandTab = 'crew'; this.refresh(); })] : []), this.btn('Headbang', () => this.greet(z.i), 'go'));
     } else if (this.picked && this.picked.k !== 'plot') {
       const it = this.picked, d = decoOf(it.k)!;
-      out.push(note(d.name), this.btn(`Sell for ${fmt(refundOf(it.k))}`, () => void this.sell(it)), this.btn('Move', () => { this.picked = null; this.tool = { t: 'ghost', k: it.k, id: it.i, x: it.x, y: it.y, flip: !!it.f }; this.refresh(); }, 'go'));
+      out.push(note(d.name), this.btn(d.gig ? 'Put away' : `Sell for ${fmt(refundOf(it.k))}`, () => void this.sell(it)), this.btn('Move', () => { this.picked = null; this.tool = { t: 'ghost', k: it.k, id: it.i, x: it.x, y: it.y, flip: !!it.f }; this.refresh(); }, 'go'));
     } else if (v.kind !== 'mine') out.push(note(v.left > 0 ? `Tap growing crops to water them: ${v.left} left today` : 'You’ve watered all you can today'), this.btn('Go home', () => this.goHome(), 'go'));
     this.el.bar2.replaceChildren(...out);
     this.el.bar2.hidden = !out.length;
@@ -793,14 +908,16 @@ export class FarmGame {
     const d = this.el.dock; d.hidden = this.view.kind !== 'mine' || !!this.tool;
     if (d.hidden) return;
     const b = (id: Tray, label: string, draw: (c: CanvasRenderingContext2D) => void) => h('button', { type: 'button', class: 'fr-tab' + (this.tray === id ? ' on' : ''), 'aria-expanded': String(this.tray === id), onclick: () => this.openTray(id) }, this.icon(44, 38, draw), label);
-    if (!d.childElementCount || d.dataset.on !== String(this.tray)) {
+    if (!d.childElementCount || d.dataset.on !== String(this.tray) + (this.mine.gig ? gigDone(this.mine, this.now()) : '')) {
       const had = document.activeElement && d.contains(document.activeElement) ? [...d.children].indexOf(document.activeElement) : -1;
-      d.dataset.on = String(this.tray);
+      d.dataset.on = String(this.tray) + (this.mine.gig ? gigDone(this.mine, this.now()) : '');
       d.replaceChildren(
         b('seeds', 'Plant', (c) => { c.translate(22, 34); c.scale(.72, .72); drawCrop(c, 'pick', 3); }),
         b('shop', 'Decorate', (c) => { c.translate(22, 30); c.scale(.7, .7); drawDeco(c, 'amp'); }),
+        b('band', 'Band', (c) => { c.translate(20, 20); partIcon(c, 'guitar'); }),
         b('goals', 'Goals', (c) => { c.translate(22, 20); coin(c, 14); }),
         b('friends', 'Friends', (c) => { c.translate(22, 36); c.scale(.56, .56); drawZombie(c, lookOf(1), { walk: 0, bang: 0, face: 1, back: false, horns: true, blink: false }); }));
+      if (this.mine.gig) d.children[2].append(h('span', { class: 'fr-badge' + (gigDone(this.mine, this.now()) ? ' go' : '') }, gigDone(this.mine, this.now()) ? 'Back!' : 'Away'));
       if (had >= 0) (d.children[had] as HTMLElement).focus();
     }
   }
@@ -810,7 +927,7 @@ export class FarmGame {
   private renderTray() {
     const t = this.el.tray, f = this.mine, kind = this.tray, level = levelOf(f.xp).level;
     t.hidden = !kind;
-    const keep = t.dataset.kind === kind ? t.querySelector('.fr-cards')?.scrollLeft ?? 0 : 0;
+    const keep = t.dataset.kind === kind ? t.querySelector('.fr-cards')?.scrollLeft ?? 0 : 0, keepY = t.dataset.kind === kind ? t.scrollTop : 0;
     t.dataset.kind = kind ?? '';
     if (!kind) { t.replaceChildren(); return; }
     const head = (title: string, ...more: (Node | string)[]) => h('header', null, h('h2', null, title), ...more, h('button', { type: 'button', class: 'fr-x', 'aria-label': 'Close', onclick: () => this.clear() }, '✕'));
@@ -827,9 +944,10 @@ export class FarmGame {
       const land = nextLand(f), cards: Node[] = [];
       cards.push(this.card(this.icon(74, 66, (q) => { q.translate(37, 40); plotTile(q, false); }), 'Plot', [`${plotCount(f)} of ${plotLimit(f)} used`, 'Grow things in it'], fmt(PLOT_COST), () => this.pick('plot'), plotCount(f) >= plotLimit(f) ? (level < 10 ? 'Level up for more plots' : 'That’s every plot a farm can have') : ''));
       if (land) cards.push(this.card(this.icon(74, 66, (q) => { q.translate(37, 58); q.scale(.62, .62); drawWoods(q, 0); }), 'More land', [`${f.size}×${f.size} to ${land.size}×${land.size}`, 'Pushes the woods back'], fmt(land.cost), () => void this.buyLand(), f.coins < land.cost ? 'Not enough coins' : ''));
-      for (const d of DECOS) cards.push(this.card(this.icon(74, 66, (q) => { const big = Math.max((d.w + d.d) * 32 + 4, TALL[d.id] + (d.w + d.d) * 10 + 8); const s = Math.min(1.05, 64 / big); q.translate(37, 32 + TALL[d.id] * s * .46); q.scale(s, s); drawDeco(q, d.id); }), d.name, [`+${d.vibe} vibe`, d.note], fmt(d.cost), () => this.pick(d.id), f.coins < d.cost ? `You need ${fmt(d.cost - f.coins)} more coins` : ''));
+      for (const d of [...DECOS.filter((q) => q.gig && this.mine.stash[q.id]), ...DECOS.filter((q) => !q.gig)]) cards.push(this.card(this.icon(74, 66, (q) => { const big = Math.max((d.w + d.d) * 32 + 4, TALL[d.id] + (d.w + d.d) * 10 + 8); const s = Math.min(1.05, 64 / big); q.translate(37, 32 + TALL[d.id] * s * .46); q.scale(s, s); drawDeco(q, d.id); }), d.name, [`+${d.vibe} vibe`, d.note], d.gig ? `${f.stash[d.id]} in storage` : fmt(d.cost), () => this.pick(d.id), f.coins < d.cost ? `You need ${fmt(d.cost - f.coins)} more coins` : ''));
       t.replaceChildren(head('Decorate'), h('div', { class: 'fr-cards' }, ...cards));
-    } else if (kind === 'goals') {
+    } else if (kind === 'band') this.renderBand(t, head);
+    else if (kind === 'goals') {
       const rows = GOALS.map((g, i) => { const [n, of] = g.at(f), done = i < f.goal, cur = i === f.goal;
         return h('li', { class: done ? 'done' : cur ? 'cur' : '' }, h('small', null, g.stage), h('span', null, g.text), h('b', null, done ? 'Done' : cur ? `${fmt(Math.min(n, of))}/${fmt(of)}` : `+${fmt(g.reward)}`)); });
       t.replaceChildren(head('From empty lot to headliner'), h('p', null, `Vibe makes crops grow ${Math.round(growthBonus(f) * 100)}% faster. Your crew of ${f.zombies.length}${f.zombies.length >= MAX_CREW ? ' (full)' : ''} adds ${Math.round(crewBonus(f) * 100)}% to every sale.`), h('ol', { class: 'fr-goals' }, ...rows));
@@ -843,6 +961,62 @@ export class FarmGame {
         h('p', null, this.friends.length ? `Watering a friend’s crop pays you ${WATER.coins} coins. Theirs grows faster and sells for more.` : 'Your bandmates show up here once they open Riff Ranch.'));
     }
     const cards = t.querySelector('.fr-cards'); if (cards) cards.scrollLeft = keep;
+    if (kind !== 'goals') t.scrollTop = keepY;
+  }
+  private face(z: Zombie) { return this.icon(46, 46, (c) => { c.translate(21, 66); drawZombie(c, lookOf(z.look), { walk: 0, bang: 0, face: 1, back: false, horns: false, blink: false }); }); }
+  private partTag(p: Part) { return h('span', { class: 'fr-part' }, this.icon(24, 24, (c) => { c.translate(12, 12); c.scale(.62, .62); partIcon(c, p); }), PART_NAME[p]); }
+  private renderBand(t: HTMLElement, head: (title: string, ...more: (Node | string)[]) => HTMLElement) {
+    const f = this.mine, now = this.now(), g = f.gig, tab = (id: 'gigs' | 'crew', label: string) => this.btn(label, () => { this.bandTab = id; this.booking = null; this.refresh(); }, this.bandTab === id ? 'go' : '');
+    const tabs = h('div', { class: 'fr-tabs' }, tab('gigs', 'Gigs'), tab('crew', `Crew (${f.zombies.length})`), h('span', null, `${fmt(f.fans)} fan${f.fans === 1 ? '' : 's'}`));
+    const row = (z: Zombie, sub: string, right: Node | string, onclick: () => void, on = false, off = false) => h('button', { type: 'button', class: 'fr-friend' + (on ? ' on' : '') + (off ? ' off' : ''), 'aria-pressed': String(on), onclick }, this.face(z), h('span', null, h('b', null, z.name), h('small', null, sub)), this.partTag(z.part), right);
+    if (this.bandTab === 'crew') {
+      const rows = f.zombies.map((z) => {
+        const away = isAway(f, z.i), job = JOBS.find((j) => j.id === z.job);
+        const sel = h('select', { class: 'fr-job', 'aria-label': `Farm job for ${z.name}`, disabled: away }, h('option', { value: '' }, 'Free'), ...JOBS.map((j) => h('option', { value: j.id }, j.name)));
+        sel.value = z.job ?? '';
+        sel.addEventListener('change', () => { this.act(() => setJob(f, z.i, (sel.value || undefined) as Job | undefined, this.now())); const w = this.walkers.get(z.i); if (w) { w.path = []; w.spot = null; w.act = null; w.busy = 0; w.wait = 0; } });
+        return h('div', { class: 'fr-friend' }, this.face(z), h('span', null, h('b', null, z.name), h('small', null, `Skill ${skillOf(z.xp)}${away ? ' · at a gig' : job ? '' : ' · free for gigs'}`)), this.partTag(z.part), sel);
+      });
+      t.replaceChildren(head('Band'), tabs, h('div', { class: 'fr-friends' }, ...rows), ...JOBS.map((j) => h('p', { class: 'fr-hint' }, h('b', null, j.name + ': '), j.note)));
+      return;
+    }
+    if (g && gigDone(f, now)) {
+      const v = venueOf(g.v)!, how = { rough: 'Rough night. A string broke, but they finished the set.', good: 'Good show! The crowd wants them back.', great: 'They tore the roof off!' }[g.how];
+      t.replaceChildren(head('Band'), tabs, h('div', { class: 'fr-result ' + g.how }, h('h3', null, v.name), h('p', null, how),
+        h('div', { class: 'fr-won' }, h('span', null, this.icon(26, 26, (c) => { c.translate(13, 13); coin(c, 11); }), `+${fmt(g.pay)}`), h('span', null, `+${g.fans} fans`), g.loot ? h('span', { class: 'rare' }, this.icon(40, 44, (c) => { c.translate(20, 40); c.scale(.68, .68); drawDeco(c, g.loot as DecoId); }), `Rare find: ${decoOf(g.loot)!.name}`) : null),
+        this.btn('Welcome them home', () => this.welcome(), 'go')));
+      return;
+    }
+    if (g) {
+      const v = venueOf(g.v)!, left = g.t + g.d - now;
+      t.replaceChildren(head('Band'), tabs, h('div', { class: 'fr-result' }, h('h3', null, `On the road: ${v.name}`), h('p', null, f.zombies.filter((z) => isAway(f, z.i)).map((z) => z.name).join(', ')), h('div', { class: 'fr-xp fr-long' }, h('i', { style: `width:${Math.round((1 - left / g.d) * 100)}%` })), h('p', null, `Back in ${timeLeft(left)}`)));
+      return;
+    }
+    if (this.booking) {
+      const { venue: v, ids } = this.booking, p = planGig(f, v, ids), free = f.zombies.filter((z) => !z.job), pct = (x: number) => Math.round(x * 100) + '%';
+      const list = free.map((z) => { const on = ids.includes(z.i); return row(z, `Skill ${skillOf(z.xp)}`, h('i', null, on ? 'In' : 'Add'), () => { if (on) ids.splice(ids.indexOf(z.i), 1); else if (ids.length < MAX_BAND) ids.push(z.i); else this.say(`${MAX_BAND} zombies is the most that fit in the van`); this.refresh(); }, on); });
+      t.replaceChildren(head(v.name, this.btn('Back', () => { this.booking = null; this.refresh(); })), h('p', null, `Pick ${v.min === MAX_BAND ? v.min : `${v.min} to ${MAX_BAND}`}. Different instruments pay more: ${p.parts} of ${PARTS.length} in the lineup.`),
+        h('div', { class: 'fr-friends' }, ...(list.length ? list : [h('p', null, 'Everyone has a farm job. Free someone up under Crew.')])),
+        h('div', { class: 'fr-send' }, h('span', null, ids.length ? `About ${fmt(p.pay)} coins. ${pct(p.great)} chance of a great show, ${pct(p.rough)} of a rough one` : 'Nobody picked yet'), this.btn(`Hit the road, ${timeLeft(v.ms)}`, () => { if (this.act(() => startGig(f, v.id, ids, this.now()))) { this.told = false; this.booking = null; this.tray = null; this.syncWalkers(); toast(`The band is off to the ${v.name.toLowerCase()}. Back in ${timeLeft(v.ms)}`, 4500); this.refresh(); } }, 'go', ids.length < v.min)));
+      return;
+    }
+    const cards = VENUES.map((v) => this.card(this.icon(74, 66, (q) => { const i = VENUES.indexOf(v); q.translate(37, [60, 62, 58, 54, 55][i]); q.scale([1.5, .8, .95, .62, .3][i], [1.5, .8, .95, .62, .3][i]); if (!i) { q.translate(0, -18); partIcon(q, 'vocals'); } else drawDeco(q, ['', 'lights', 'amp', 'wall', 'stage'][i]); }), v.name,
+      [`${timeLeft(v.ms)} · ${v.min}+ zombie${v.min === 1 ? '' : 's'}`, `About ${fmt(v.pay)} coins, ${v.fans} fans`, v.note], f.fans < v.needs ? `${v.needs} fans` : 'Book it', () => {
+        // a good first lineup: the best on each instrument
+        const free = f.zombies.filter((z) => !z.job).sort((a, b) => b.xp - a.xp), first = PARTS.map((q) => free.find((z) => z.part === q)).filter((z): z is Zombie => !!z).sort((a, b) => b.xp - a.xp);
+        const ids = first.map((z) => z.i); for (const z of free) if (ids.length < v.min && !ids.includes(z.i)) ids.push(z.i);
+        this.booking = { venue: v, ids }; this.refresh();
+      }, f.fans < v.needs ? `${v.name} wants a band with ${v.needs} fans. You have ${f.fans}` : ''));
+    t.replaceChildren(head('Band'), tabs, h('div', { class: 'fr-cards' }, ...cards));
+  }
+  private welcome() {
+    const before = levelOf(this.mine.xp).level, r = finishGig(this.mine, this.now()); if (!r) return;
+    this.told = false; this.tray = null;
+    if (r.better.length) toast(`${r.better.join(' and ')} got better at playing`, 4500);
+    if (r.gig.loot) toast(`${decoOf(r.gig.loot)!.name} is in storage. Place it under Decorate`, 5500);
+    this.levelCheck(before); this.syncWalkers();
+    for (const id of r.gig.crew) { const w = this.walkers.get(id); if (w) { w.bang = 2.4; w.wait = 2.6; } }
+    this.changed();
   }
   private async buyLand() {
     const l = nextLand(this.mine); if (!l) return;

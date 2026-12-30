@@ -50,7 +50,7 @@ describe('planting and harvesting', () => {
     const got = harvest(f, p, T + 2 * DAY)!;
     expect(got.zombie).toBeTruthy();
     expect(f.zombies).toHaveLength(2);
-    while (f.zombies.length < MAX_CREW - 1) f.zombies.push({ i: f.seq++, name: `z${f.seq}`, look: 1 });
+    while (f.zombies.length < MAX_CREW - 1) f.zombies.push({ i: f.seq++, name: `z${f.seq}`, look: 1, part: 'bass', xp: 0 });
     expect(plant(f, p, 'vest', T)).toBe('');
     expect(plant(f, q, 'vest', T)).toMatch(/crew is full/);
   });

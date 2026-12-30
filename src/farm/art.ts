@@ -257,6 +257,7 @@ export function crop(c: C, id: CropId, stage: number) {
 /** Lamps that glow after dark: x, y, radius, colour (from the middle of the footprint) */
 export const GLOWS: Record<string, [number, number, number, string][]> = {
   lights: [[0, -36, 78, '#ffcf6b']], barrel: [[0, -34, 86, '#ff8a3c']], amp: [[-6, -20, 26, '#ff5d4a']], van: [[38, 2, 46, '#ffe9a8']], wall: [[0, -36, 64, '#ff5d4a']],
+  neon: [[0, -34, 74, '#ff5db0']],
   stage: [[-60, -80, 120, '#ff5d9a'], [10, -60, 130, '#5dd7ff'], [70, -90, 110, '#ffc93c']], pond: [[0, 4, 62, '#5dd7ff']],
 };
 const TOLEX = ['#5a5162', '#3b3443', '#28222f'], CHROME = '#cfd5e2', WOOD = ['#d9a262', '#b0743b', '#855226'];
@@ -304,7 +305,9 @@ export function decoLive(c: C, id: string, t: number) {
     }
   }
 }
+const ROOF = ['#f26a50', '#c93b34', '#96242a'];
 export function deco(c: C, id: string) {
+  const pole = (x: number, y: number) => { const a = P(x, y, 16), b = P(x, y, 107); tube(c, () => { c.moveTo(a[0] - 3, a[1]); c.lineTo(b[0] - 3, b[1]); }, CHROME, 1.7); tube(c, () => { c.moveTo(a[0] + 3, a[1]); c.lineTo(b[0] + 3, b[1]); }, '#a4abbc', 1.7); for (let i = 0; i < 11; i++) st(c, [a[0] - 3, a[1] - i * 8.3, a[0] + 3, a[1] - i * 8.3 - 7], '#8b92a5', 1.2); };
   reseed(id.length * 17 + id.charCodeAt(0));
   switch (id) {
     case 'fence': {
@@ -441,14 +444,33 @@ export function deco(c: C, id: string) {
         shape(c, () => c.rect(0, -68, 109, 68), lin(c, 0, -68, 0, 0, '#5b1f8a', '#e0366f', '#ff8a2f', '#ffd84a'), '#0d0912', 1.2);
         inside(c, () => c.rect(0, -68, 109, 68), () => { c.save(); c.translate(54, -26); for (let i = 0; i < 16; i++) { c.rotate(TAU / 16); shape(c, () => { c.moveTo(-3, -8); c.lineTo(3, -8); c.lineTo(10, -80); c.lineTo(-10, -80); c.closePath(); }, '#fff3a02c'); } c.restore(); shape(c, () => { c.moveTo(0, 0); for (let x = 0; x <= 109; x += 5) c.lineTo(x, -8 - ((x * 7) % 11)); c.lineTo(109, 0); c.closePath(); }, '#2a0f2ecc'); for (const x of [14, 34, 76, 96]) st(c, [x, -8, x, -19, x, -19, x - 2.5, -25], '#2a0f2e', 3); c.save(); c.translate(54, -15); hornsHand(c, 0, 9, 2, false); c.restore(); });
       });
-      const pole = (x: number, y: number) => { const a = P(x, y, 16), b = P(x, y, 107); tube(c, () => { c.moveTo(a[0] - 3, a[1]); c.lineTo(b[0] - 3, b[1]); }, CHROME, 1.7); tube(c, () => { c.moveTo(a[0] + 3, a[1]); c.lineTo(b[0] + 3, b[1]); }, '#a4abbc', 1.7); for (let i = 0; i < 11; i++) st(c, [a[0] - 3, a[1] - i * 8.3, a[0] + 3, a[1] - i * 8.3 - 7], '#8b92a5', 1.2); };
-      const roof = ['#f26a50', '#c93b34', '#96242a'];
-      pole(-1.8, -1.3); pole(1.8, -1.3); box(c, -1.95, -1.45, 3.9, .2, 106, 9, roof); box(c, -1.95, -1.25, .2, 2.45, 106, 9, roof);
+      pole(-1.8, -1.3); pole(1.8, -1.3); box(c, -1.95, -1.45, 3.9, .2, 106, 9, ROOF); box(c, -1.95, -1.25, .2, 2.45, 106, 9, ROOF);
       for (const x of [-1.6, .85]) { ampBox(c, x, -1.1, .72, .46, 16, 24); ampBox(c, x, -1.1, .72, .46, 40, 20); }
       { const s = seed, p = P(0, -.35, 16); c.save(); c.translate(p[0], p[1]); c.scale(.92, .92); deco(c, 'drums'); c.restore(); seed = s; }
       for (const x of [-.75, .85]) { const m = P(x, .95, 16); oval(c, m[0], m[1], 6, 3, '#3b3443'); tube(c, () => { c.moveTo(m[0], m[1]); c.lineTo(m[0], m[1] - 26); }, '#aab1c2', 1.3); oval(c, m[0], m[1] - 29, 3.2, 3.9, '#8b92a5'); }
       box(c, -1.5, .65, .4, .3, 16, 7, TOLEX); box(c, 1.1, .65, .4, .3, 16, 7, TOLEX);
-      pole(-1.8, 1.25); pole(1.8, 1.25); box(c, 1.75, -1.25, .2, 2.45, 106, 9, roof); box(c, -1.95, 1.2, 3.9, .2, 106, 9, roof);
+      break;
+    }
+    case 'gold': { // gig-only: a gold record in a frame, on an easel
+      shadow(c, 18, 8); for (const [x, y] of [[-13, 3], [13, 3], [0, -5]]) tube(c, () => { c.moveTo(x, y); c.lineTo(x * .3, -44); }, '#8d5a34', 2.2);
+      poly(c, [[-17, -10], [17, -10], [17, -44], [-17, -44]], '#8d5a34'); poly(c, [[-14, -13], [14, -13], [14, -41], [-14, -41]], '#2a2f4a', INK, .8);
+      shape(c, () => c.arc(0, -29, 10.5, 0, TAU), lin(c, -10, -39, 10, -19, '#fff8c4', '#f2b92e', '#fff0a0', '#c07f16'), '#7a480c', .9); for (const q of [8.5, 6.8, 5.2]) shape(c, () => c.arc(0, -29, q, 0, TAU), null, '#a8690f88', .6); oval(c, 0, -29, 3.4, 3.4, '#e8443f', INK, .5); oval(c, 0, -29, .8, .8, '#2c1a10', null);
+      poly(c, [[-7, -14], [7, -14], [7, -17], [-7, -17]], '#f2c659', INK, .5); poly(c, [[-12, -40], [-6, -40], [4, -14], [-2, -14]], '#ffffff30', null); break;
+    }
+    case 'gnome': { // gig-only: a garden gnome throwing the horns
+      shadow(c, 16, 7); poly(c, [[-10, 2], [-9, -4], [9, -4], [10, 2]], '#4a4354'); shape(c, () => { c.moveTo(-9, -3); c.quadraticCurveTo(-11, -18, -5, -20); c.lineTo(5, -20); c.quadraticCurveTo(11, -18, 9, -3); c.closePath(); }, lin(c, -9, -20, 9, -3, '#6d8fc0', '#3d5688', '#22335c'), '#17213d', 1.1); poly(c, [[-9.5, -8], [9.5, -8], [9.5, -11], [-9.5, -11]], '#2a2430'); oval(c, 0, -9.5, 2.4, 2, '#f2c659', INK, .5);
+      hornsHand(c, 13, -14, .62, false); tube(c, () => { c.moveTo(-8, -16); c.lineTo(-13, -8); }, '#3d5688', 3.6); oval(c, -13.5, -7, 2.8, 2.6, '#f0b892');
+      oval(c, 0, -24, 8, 7, '#f0b892'); shape(c, () => { c.moveTo(-8.5, -25); c.bezierCurveTo(-10, -12, -4, -8, 0, -6); c.bezierCurveTo(4, -8, 10, -12, 8.5, -25); c.quadraticCurveTo(4, -20, 0, -21.5); c.quadraticCurveTo(-4, -20, -8.5, -25); c.closePath(); }, lin(c, -8, -24, 8, -8, '#ffffff', '#dfe3ea', '#a5abba'), '#5b616f', 1); oval(c, 0, -23, 2.6, 2.2, '#e8907a'); for (const x of [-3.4, 3.4]) oval(c, x, -26, 1, 1.3, '#1a100c', null);
+      shape(c, () => { c.moveTo(-10, -27); c.quadraticCurveTo(-4, -34, 1, -52); c.quadraticCurveTo(7, -34, 10, -27); c.quadraticCurveTo(0, -31, -10, -27); c.closePath(); }, lin(c, -8, -50, 9, -27, '#ff8a78', '#d8342f', '#7c1220'), '#5b0d17', 1.1); pick(c, 1, -34, .4, 0, 0); break;
+    }
+    case 'neon': { // gig-only: a neon guitar sign
+      shadow(c, 24, 9); for (const x of [-15, 15]) tube(c, () => { c.moveTo(x, 2); c.lineTo(x, -44); }, '#6b7080', 2.6);
+      poly(c, [[-23, -16], [23, -16], [23, -52], [-23, -52]], '#2b2338'); poly(c, [[-20.5, -18.5], [20.5, -18.5], [20.5, -49.5], [-20.5, -49.5]], '#1b1428', '#4a4060', .8);
+      const G = () => { c.moveTo(-3, -31); c.bezierCurveTo(-7, -36, -16, -33, -15, -27); c.bezierCurveTo(-15, -20, -6, -20, -3.5, -24); c.bezierCurveTo(2, -21, 5, -27, 0, -29.5); c.lineTo(13, -42); c.lineTo(17, -44); }; for (const [q, w] of [['#ff4fa055', 7], ['#ff6fb4', 3], ['#fff0f8', 1.1]] as [string, number][]) shape(c, G, null, q, w);
+      const B = () => { c.moveTo(8, -33); c.lineTo(5, -28); c.lineTo(9, -28); c.lineTo(6, -22); }; for (const [q, w] of [['#4fe0ff55', 6], ['#5fe6ff', 2.6], ['#f0ffff', 1]] as [string, number][]) shape(c, B, null, q, w); break;
+    }
+    case 'stagefront': { // drawn after whoever is playing on it
+      pole(-1.8, 1.25); pole(1.8, 1.25); box(c, 1.75, -1.25, .2, 2.45, 106, 9, ROOF); box(c, -1.95, 1.2, 3.9, .2, 106, 9, ROOF);
       onLeft(c, -1.95, 1.4, 106, () => { for (let i = 0; i < 13; i++) poly(c, [[i * 9.6, 0], [i * 9.6 + 9.6, 0], [i * 9.6 + 4.8, 10]], ['#ffd04a', '#fff6e0', '#46d0b8'][i % 3], INK, .8); });
       onRight(c, 1.95, 1.4, 106, () => { for (let i = 0; i < 9; i++) poly(c, [[i * 9.6, 0], [i * 9.6 + 9.6, 0], [i * 9.6 + 4.8, 10]], ['#46d0b8', '#ffd04a', '#fff6e0'][i % 3], INK, .8); });
       break;
@@ -471,12 +493,16 @@ export function lookOf(n: number): Look {
     patch: [['#e8443f', '#ffd04a', '#4ac2b5'], ['#fff3d8', '#e8443f', '#b46be0'], ['#4ac2b5', '#fff3d8', '#e8443f']][at[3]],
   };
 }
-export interface Pose { walk: number; bang: number; face: 1 | -1; back: boolean; horns: boolean; blink: boolean }
+/** What a zombie is busy with: playing, or working on the farm */
+export type Act = 'guitar' | 'bass' | 'sing' | 'drum' | 'skate' | 'fish' | 'warm' | 'water' | 'pick';
+export interface Pose { act?: Act; beat?: number; walk: number; bang: number; face: 1 | -1; back: boolean; horns: boolean; blink: boolean }
 /** walk: phase in radians (0 standing); bang: 0..1 how far the head is thrown forward */
 export function zombie(c: C, L: Look, p: Pose) {
+  const reach = !p.back && (p.act === 'warm' || p.act === 'water' || p.act === 'pick' || p.act === 'fish'), beat = p.beat ?? 0;
   const s = Math.sin(p.walk), step = p.walk ? 1 : 0, bob = Math.abs(Math.cos(p.walk)) * 1.6 * step, E = '#26311c';
-  shadow(c, 17, 7, 1, 1, .55);
-  c.save(); c.scale(p.face * .98, .98);
+  if (p.act !== 'skate') shadow(c, 17, 7, 1, 1, .55);
+  c.save(); c.scale(p.face * .86, .86);
+  if (p.act === 'skate') { for (const x of [-8, 9]) oval(c, x, 5, 2.4, 2.4, '#ffd04a', INK, .7); shape(c, () => { c.moveTo(-16, -1.5); c.quadraticCurveTo(-13, 2.5, -9, 2.5); c.lineTo(10, 2.5); c.quadraticCurveTo(14, 2.5, 17, -1.5); }, null, '#241a2e', 4); shape(c, () => { c.moveTo(-15.5, -2); c.quadraticCurveTo(-13, 1.6, -9, 1.6); c.lineTo(10, 1.6); c.quadraticCurveTo(14, 1.6, 16.5, -2); }, null, '#e8443f', 2); }
   for (const k of [-1, 1]) {
     const lift = Math.max(0, s * k) * 3.5, x = k * 5 + s * k * 1.5, y = -lift;
     shape(c, () => { c.moveTo(k * 5 - 4.4, -13); c.lineTo(k * 5 + 4.4, -13); c.lineTo(x + 4, y - 3); c.lineTo(x + 1.5, y - 4.4); c.lineTo(x - .5, y - 2.6); c.lineTo(x - 4, y - 4); c.closePath(); }, lin(c, x - 4, 0, x + 4, 0, ...L.pants), dark(L.pants[2], .4), 1);
@@ -486,7 +512,7 @@ export function zombie(c: C, L: Look, p: Pose) {
   }
   c.translate(0, -bob);
   const arm = (k: number, up: boolean) => {
-    const q = up ? [k * 9, -25, k * 19, -26, k * 17, -41] : [k * 9, -25, k * 15, -22 + s, k * 13.5 + (k > 0 ? 2 : 0), -14 + s * 1.5 * k], hx = q[4], hy = q[5];
+    const q = p.act === 'drum' ? [k * 9, -24, k * 17, -20, k * 19, k * beat > 0 ? -29 : -19] : p.act === 'sing' && k > 0 ? [9, -24, 22, -14, 15, -17] : p.act === 'skate' ? [k * 9, -24, k * 20, -24, k * 25, -21 + beat * k * 3] : (p.act === 'guitar' || p.act === 'bass') ? (k > 0 ? [9, -24, 18, -15, 22, -19 + beat] : [-9, -24, -15, -15, -2, -12 + beat * 1.6]) : !up && reach ? [k * 8, -24, k * 8 + 8, -25, k * 7 + 19, -20 + k * 2 + s * 2] : up ? [k * 9, -24, k * 25, -20, k * 28, -35] : [k * 9, -25, k * 15, -22 + s, k * 13.5 + (k > 0 ? 2 : 0), -14 + s * 1.5 * k], hx = q[4], hy = q[5];
     st(c, q, E, 6.6); st(c, q, L.skin[1], 4.8); st(c, q.map((v, i) => (i % 2 ? v : v - 1)), L.skin[0], 1.5);
     if (up) for (const o of [-2.8, 2.8]) { st(c, [hx + o, hy - 2, hx + o * 1.35, hy - 9.5], E, 3.6); st(c, [hx + o, hy - 2, hx + o * 1.35, hy - 9.5], L.skin[0], 2.2); }
     else for (const o of [-2, 0, 2]) { st(c, [hx + o, hy + 1, hx + o * 1.2, hy + 4.5], E, 2.8); st(c, [hx + o, hy + 1, hx + o * 1.2, hy + 4.5], L.skin[1], 1.5); }
@@ -503,16 +529,48 @@ export function zombie(c: C, L: Look, p: Pose) {
     st(c, [-3.6, -19, -2, -17.5, -1, -20, 0, -16, 1, -20, 2, -17.5, 3.6, -19], '#f3efe2', .95); // a band logo nobody can read
     for (const k of [-1, 1]) { shape(c, () => { c.moveTo(k * 9.2, -10.2); c.quadraticCurveTo(k * 12.7, -21, k * 9, -28.3); c.lineTo(k * 4, -28.3); c.lineTo(k * 5, -19); c.lineTo(k * 4.3, -10); c.lineTo(k * 5.6, -11.2); c.lineTo(k * 6.8, -9.6); c.lineTo(k * 8, -11); c.closePath(); }, lin(c, -10, -28, 10, -10, ...L.vest), dark(L.vest[2], .3), 1.1); st(c, [k * 5.7, -26.5, k * 6, -19, k * 5.3, -12], '#ffffff66', .6); }
     poly(c, [[-9.7, -21], [-5.9, -21], [-5.9, -17], [-9.7, -17]], L.patch[0], INK, .6); oval(c, 8, -20.5, 2.2, 2.2, L.patch[1], INK, .6); poly(c, [[6, -16], [10, -16], [8, -12.5]], L.patch[2], INK, .6);
+    if (p.act === 'guitar' || p.act === 'bass') axe(c, p.act === 'bass', 1, -13, -.22, 1);
     arm(1, p.horns);
+    if (p.act === 'guitar' || p.act === 'bass') arm(-1, false);
+    if (p.act === 'water') wateringCan(c, 30, -20 + s, beat);
+    if (p.act === 'fish') { tube(c, () => { c.moveTo(20, -17); c.lineTo(46, -40 + beat); }, '#b0743b', 1.6); st(c, [46, -40 + beat, 50, -20, 51, 2 + beat], '#ffffffcc', .7); oval(c, 51, 3 + beat, 2, 2.4, '#e8443f', INK, .6); }
+    if (p.act === 'pick') { c.save(); c.translate(28, -13); c.rotate(.2); pick(c, 0, 0, .7, 0, beat > 0 ? 2 : 1); c.restore(); }
   }
   // the head: far too big, hung a little, thrown down when headbanging
-  c.translate(.5 + p.bang * 6, -26 + p.bang * 6); c.rotate(p.bang * .72 - .03 + s * .06 * step); c.scale(1.06, 1.06);
+  c.translate(.5 + p.bang * 6, -26 + p.bang * 6); c.rotate(p.bang * .72 - .03 + s * .06 * step); c.scale(1.34, 1.34);
   head(c, L, p);
   c.restore();
+  if (p.act === 'sing' || p.act === 'drum') { // things held in front of the head
+    c.save(); c.scale(p.face * .86, .86); c.translate(0, -bob);
+    if (p.act === 'sing') { st(c, [16, -14, 9, -22], '#120d18', 4); st(c, [16, -14, 9, -22], '#5a5162', 2.6); oval(c, 7.5, -23.5, 4, 4, '#aab1c2'); }
+    else for (const k of [-1, 1]) { const y = k * beat > 0 ? -29 : -19; st(c, [k * 19, y, k * 6, y + (k * beat > 0 ? -9 : 5)], '#5d3a16', 3.2); st(c, [k * 19, y, k * 6, y + (k * beat > 0 ? -9 : 5)], '#f0d29a', 1.8); }
+    c.restore();
+  }
 }
-const SKULL = (c: C) => { c.moveTo(-16.5, -17); c.bezierCurveTo(-18.5, -40, 18.5, -40, 17.5, -17); c.bezierCurveTo(17.5, -9, 13.5, -7, 13.5, -1.5); c.bezierCurveTo(13, 6.5, -9, 7, -10.5, -.5); c.bezierCurveTo(-11.5, -6, -16.5, -8, -16.5, -17); c.closePath(); };
+/** An electric guitar or bass, neck to the right */
+export function axe(c: C, bass: boolean, x: number, y: number, rot: number, k: number) {
+  c.save(); c.translate(x, y); c.rotate(rot); c.scale(k, k); const n = bass ? 33 : 27;
+  poly(c, [[4, -1.6], [n, -1.3], [n, 1.3], [4, 1.6]], '#5a3420', INK, .8); for (let i = 9; i < n; i += 3.4) st(c, [i, -1.3, i, 1.3], '#d9dde6', .7);
+  poly(c, [[n, -2], [n + 7, -3.4], [n + 8, 1.4], [n, 2]], bass ? '#2f3440' : '#d8904a', INK, .8); for (const i of [2, 4.5, 6.5]) oval(c, n + i, -3.8, 1, 1, '#f1f3fa', '#3a3646', .4);
+  shape(c, () => { c.moveTo(6, -3); c.bezierCurveTo(9, -9, 1, -9, 0, -6); c.bezierCurveTo(-5, -11, -13, -7, -12, 0); c.bezierCurveTo(-13, 8, -4, 9, 0, 5.5); c.bezierCurveTo(2, 9, 8, 8, 6, 3); c.closePath(); }, bass ? rad(c, -3, 0, 13, '#9fe8ff', '#2f7fc4', '#123a6b') : rad(c, -3, 0, 13, '#ffb39a', '#e2342f', '#6b0f1a'), INK, 1);
+  shape(c, () => { c.moveTo(5, -2.6); c.lineTo(-5, -3); c.quadraticCurveTo(-8, 1, -4, 4); c.lineTo(4, 2.6); c.closePath(); }, '#fff6e0', '#6b5b2c', .5); for (const i of [-3, 1.5]) st(c, [i, -2, i, 2], '#2a2430', 1.8); oval(c, -7, 0, 1.4, 1.4, '#cfd5e2', INK, .4);
+  for (const o of [-.6, 0, .6]) st(c, [-7, o, n, o], '#ffffffaa', .3); c.restore();
+}
+function wateringCan(c: C, x: number, y: number, beat: number) {
+  c.save(); c.translate(x, y); c.rotate(.35 + beat * .08); shape(c, () => c.ellipse(-4, -3, 6, 5, 0, Math.PI, TAU), null, '#3a6b78', 1.8); st(c, [4, 2, 11, -3, 15, -5], '#20434d', 3.6); st(c, [4, 2, 11, -3, 15, -5], '#6fb6c4', 2);
+  poly(c, [[-7, -4], [5, -4], [6, 6], [-8, 6]], '#5fa9b8'); oval(c, -1, -4, 6, 1.8, '#3a6b78'); c.restore();
+  for (let i = 0; i < 5; i++) st(c, [x + 14 + i * 1.6, y + 2 + (i % 2) * 3 + beat * 2, x + 16 + i * 2, y + 9 + (i % 2) * 4 + beat * 2], '#9be4ffcc', 1.1);
+}
+/** Little pictures of what each band member plays */
+export function partIcon(c: C, part: string) {
+  reseed(3);
+  if (part === 'guitar' || part === 'bass') axe(c, part === 'bass', -5, 5, -.75, .78);
+  else if (part === 'drums') { c.save(); c.translate(0, 13); c.scale(.42, .42); deco(c, 'drums'); c.restore(); }
+  else { st(c, [-6, 11, 3, -2], '#120d18', 6.4); st(c, [-6, 11, 3, -2], '#5a5162', 4.4); oval(c, 5.5, -6, 6.5, 6.5, '#aab1c2'); for (const o of [-3, 0, 3]) { st(c, [1 + o, -10, 9 + o, -1], '#5b616f88', .6); st(c, [9 + o, -10, 1 + o, -1], '#5b616f88', .6); } }
+}
+const SKULL = (c: C) => { c.moveTo(-17, -17); c.bezierCurveTo(-18.5, -40, 19, -40, 18, -17); c.bezierCurveTo(20, -5.5, 13, 4.5, .5, 4.5); c.bezierCurveTo(-12, 4.5, -19, -5.5, -17, -17); c.closePath(); };
 function head(c: C, L: Look, p: Pose) {
-  const E = dark(L.skin[2], .55), [hi, mid, lo] = L.skin, cloth = L.cloth, clothE = dark(cloth, .65), fold = (q: number[], w = .9) => st(c, q, dark(cloth, .4) + 'aa', w);
+  const E = dark(L.skin[2], .38), [hi, mid, lo] = L.skin, cloth = L.cloth, clothE = dark(cloth, .65), fold = (q: number[], w = .9) => st(c, q, dark(cloth, .4) + 'aa', w);
   const ear = (x: number, r: number) => { shape(c, () => c.ellipse(x, -13, 3.8, 5.2, r, 0, TAU), rad(c, x, -13, 6, hi, mid, lo), E, 1.1); shape(c, () => c.ellipse(x + Math.sign(x) * .4, -12.6, 1.7, 2.9, r, 0, TAU), lo + '99'); };
   const tuft3 = (x: number, y: number, a: number) => { for (const o of [-.45, 0, .4]) { const X = x + Math.cos(a + o) * 6, Y = y + Math.sin(a + o) * 6; st(c, [x, y, (x + X) / 2 + o * 3, (y + Y) / 2, X, Y], E, 1.5); } };
   if (L.gear === 'cap' && !p.back) shape(c, () => { c.moveTo(-15, -24); c.quadraticCurveTo(-26, -24, -25, -18.5); c.quadraticCurveTo(-19, -17, -14, -19); c.closePath(); }, dark(cloth, .3), clothE, 1.1); // the bill, at the back
@@ -521,21 +579,25 @@ function head(c: C, L: Look, p: Pose) {
   shape(c, () => SKULL(c), rad(c, 1, -16, 25, hi, mid, lo), E, 1.3);
   inside(c, () => SKULL(c), () => { for (const [x, y, r] of [[-11, -25, 3.2], [13, -21, 2.4], [-6, 2, 2.4]]) shape(c, () => c.ellipse(x, y, r, r * .75, 0, 0, TAU), lo + '55'); shape(c, () => c.ellipse(1, 8, 15, 5, 0, 0, TAU), lo + '88'); });
   if (!p.back) {
-    // sunken, sleepy, and not quite a pair
-    for (const [x, y, r, px] of [[-5, -14.2, 7, 1], [9, -13.6, 5.6, .6]] as number[][]) {
-      const eye = () => c.ellipse(x, y, r, r * 1.04, 0, 0, TAU);
-      shape(c, () => c.ellipse(x, y + .8, r + 1.7, r + 1.7, 0, 0, TAU), '#6b4a6e66');
-      if (p.blink) { shape(c, eye, rad(c, x, y - 2, r * 1.2, hi, mid, lo), E, 1); st(c, [x - r, y + .8, x, y + r * .95, x + r, y + .8], E, 1.4); continue; }
-      shape(c, eye, rad(c, x, y, r * 1.2, '#ffffff', '#fdf7cf', '#d3c274'), E, 1.1);
-      shape(c, () => c.ellipse(x + px, y + 1.6, r * .3, r * .34, 0, 0, TAU), '#1a100c'); shape(c, () => c.ellipse(x + px - .8, y + .7, r * .11, r * .11, 0, 0, TAU), '#ffffff');
-      inside(c, eye, () => { shape(c, () => { c.moveTo(x - r - 1, y - r - 2); c.lineTo(x + r + 1, y - r - 2); c.lineTo(x + r + 1, y - r * .16); c.quadraticCurveTo(x, y - r * .5, x - r - 1, y - r * .02); c.closePath(); }, lin(c, 0, y - r, 0, y, light(mid, .25), mid), E, 1.2); });
+    const ex = 7.4, ey = -9.8, er = 6.2;
+    for (const k of [-1, 1]) {
+      const x = 1 + k * ex, eye = () => c.ellipse(x, ey, er, er * 1.08, 0, 0, TAU);
+      if (p.blink) { st(c, [x - er * .85, ey, x, ey + er * .75, x + er * .85, ey], E, 1.7); continue; }
+      shape(c, eye, rad(c, x, ey, er * 1.25, '#ffffff', '#fffdf0', '#e2dcc0'), E, 1.1);
+      inside(c, eye, () => {
+        const pr = er * .4, px = x - k * .5, py = ey + 1.9;
+        shape(c, () => c.ellipse(px, py, pr, pr * 1.06, 0, 0, TAU), rad(c, px, py + pr * .5, pr * 1.3, '#a86a3c', '#4a2417', '#1d0f12')); shape(c, () => c.ellipse(px, py + .1, pr * .62, pr * .68, 0, 0, TAU), '#140a0d');
+        shape(c, () => c.ellipse(px - pr * .36, py - pr * .42, pr * .33, pr * .36, 0, 0, TAU), '#ffffff'); shape(c, () => c.ellipse(px + pr * .36, py + pr * .42, pr * .16, pr * .16, 0, 0, TAU), '#ffffffcc');
+        // heavy lids, lower on the outside
+        shape(c, () => { c.moveTo(x - er - 1, ey - er - 3); c.lineTo(x + er + 1, ey - er - 3); c.lineTo(x + er + 1, ey - er * (k > 0 ? .2 : .42)); c.quadraticCurveTo(x, ey - er * .62, x - er - 1, ey - er * (k > 0 ? .42 : .2)); c.closePath(); }, lin(c, 0, ey - er, 0, ey, light(mid, .3), mid), E, 1.2);
+      });
       shape(c, eye, null, E, 1.1);
     }
-    for (const x of [1.4, 4]) shape(c, () => c.ellipse(x, -6.6, .8, 1.1, x > 2 ? -.3 : .3, 0, TAU), E);
-    // a wide droopy mouth, bottom teeth out
-    for (const [x, h, w] of [[-4.4, 3.2, 1.6], [2, 2.3, 1.4], [8.2, 3.6, 1.7]]) shape(c, () => { c.moveTo(x - w, 0); c.lineTo(x - w * .8, -h); c.quadraticCurveTo(x, -h - .7, x + w * .8, -h + .2); c.lineTo(x + w, 0); c.closePath(); }, lin(c, 0, -h, 0, 0, '#fffdec', '#e6d38a'), '#6b5b2c', .7);
-    st(c, [-8.3, 1, 2, -2.5 + 1.6, 11.6, .4], E, 1.7); st(c, [-8.3, 1, -9.3, 0, -9, -.6], E, 1.2); st(c, [-3, 3.4, 2, 4.4, 6.5, 3.2], lo, 1);
-    for (const x of [-10.5, 13.4]) shape(c, () => c.ellipse(x, -5.6, 2.3, 1.4, 0, 0, TAU), '#f08a7a66');
+    for (const k of [-1, 1]) { const x = 1 + k * 13.2; shape(c, () => c.ellipse(x, -2.6, 3.3, 2.1, k * -.25, 0, TAU), '#ff8f86aa'); shape(c, () => c.ellipse(x - .8, -3.2, 1, .6, 0, 0, TAU), '#ffffff66'); }
+    const tooth = (x: number, y: number, h: number, w: number) => shape(c, () => { c.moveTo(x - w, y); c.lineTo(x - w * .8, y + h * .8); c.quadraticCurveTo(x, y + h * 1.25, x + w * .8, y + h * .8); c.lineTo(x + w, y); c.closePath(); }, '#fffdec', '#6b5b2c', .6);
+    if (p.act === 'sing') { shape(c, () => c.ellipse(1, .2, 3.4, 2.8, 0, 0, TAU), '#5b1a26', E, 1.2); shape(c, () => c.ellipse(1, 1.7, 2.2, 1.1, 0, 0, TAU), '#f0728a'); tooth(-.6, -2.2, 1.6, .9); }
+    else { st(c, [-3.2, -1.4, -1, .9, 1, -1], E, 1.4); st(c, [1, -1, 3, .9, 5.2, -1.4], E, 1.4); tooth(-1.2, -.2, 1.9, 1); tooth(3.4, -.2, 1.5, .9); }
+    for (const k of [-1, 1]) st(c, [1 + k * ex - 3, ey - er - 2.7 + k * -.1, 1 + k * ex, ey - er - 3.8, 1 + k * ex + 3, ey - er - 2.7 + k * .1], E + '99', 1.2);
   }
   const crown = (d: () => void) => shape(c, d, lin(c, -12, -38, 13, -20, light(cloth, .35), cloth, dark(cloth, .35)), clothE, 1.2);
   const stitches = (x: number, y: number, x2: number, y2: number) => { st(c, [x, y, x2, y2], E, 1); for (const k of [.12, .4, .68, .95]) { const X = x + (x2 - x) * k, Y = y + (y2 - y) * k; st(c, [X - 1.4, Y - 1.6, X + .6, Y + 1.8], E, .9); } };
@@ -546,7 +608,7 @@ function head(c: C, L: Look, p: Pose) {
     for (const [x, y, X, Y] of [[-6, -27, -6, -38], [3, -28, 4, -39], [-11, -26, -13, -34], [10, -27, 12, -36]]) st(c, [x, y, X, Y], light(cloth, .5) + '88', 1);
   } else if (L.gear === 'phones') {
     tuft3(-2, -34, -1.7);
-    for (const [w, col] of [[5, '#120d18'], [3.2, '#3a3442']] as [number, string][]) shape(c, () => { c.moveTo(-17.5, -16); c.bezierCurveTo(-19, -43, 19.5, -43, 18.3, -16); }, null, col, w); shape(c, () => { c.moveTo(-14, -30); c.bezierCurveTo(-8, -37, 4, -37.500, 9, -34.500); }, null, '#ffffff66', 1.1);
+    for (const [w, col] of [[5, '#120d18'], [3.2, '#3a3442']] as [number, string][]) shape(c, () => { c.moveTo(-17.5, -16); c.bezierCurveTo(-19, -43, 19.5, -43, 18.3, -16); }, null, col, w); shape(c, () => { c.moveTo(-14, -30); c.bezierCurveTo(-8, -37, 4, -37.5, 9, -34.5); }, null, '#ffffff66', 1.1);
     for (const x of [-17.6, 18.2]) { shape(c, () => c.ellipse(x, -13, 4.8, 6.8, 0, 0, TAU), rad(c, x, -13, 8, light(cloth, .5), cloth, dark(cloth, .4)), clothE, 1.2); shape(c, () => c.ellipse(x, -13, 2.4, 3.6, 0, 0, TAU), '#2a2430', '#120d18', .7); }
   } else if (L.gear === 'bandana') {
     crown(() => { c.moveTo(-16.6, -18.5); c.bezierCurveTo(-17, -40.5, 17.5, -40.5, 17.6, -18.5); c.quadraticCurveTo(10, -25.5, 1, -25.2); c.quadraticCurveTo(-8, -25, -16.6, -18.5); c.closePath(); });

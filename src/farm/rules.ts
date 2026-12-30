@@ -13,8 +13,9 @@ export const CROPS: Crop[] = [
 ];
 export const cropOf = (id: string) => CROPS.find((c) => c.id === id);
 
-export type DecoId = 'fence' | 'vinyl' | 'lights' | 'amp' | 'barrel' | 'drums' | 'pond' | 'van' | 'ramp' | 'wall' | 'stage';
-export interface Deco { id: DecoId; name: string; cost: number; vibe: number; w: number; d: number; note: string }
+export type DecoId = 'fence' | 'vinyl' | 'lights' | 'amp' | 'barrel' | 'drums' | 'pond' | 'van' | 'ramp' | 'wall' | 'stage' | 'gold' | 'gnome' | 'neon';
+/** gig: only found at gigs, never sold. Those wait in storage until they are placed. */
+export interface Deco { gig?: true; id: DecoId; name: string; cost: number; vibe: number; w: number; d: number; note: string }
 export const DECOS: Deco[] = [
   { id: 'fence', name: 'Cable fence', cost: 25, vibe: 1, w: 1, d: 1, note: 'Quarter-inch jacks, no hum' },
   { id: 'vinyl', name: 'Vinyl stepping stone', cost: 40, vibe: 1, w: 1, d: 1, note: 'Zombies can walk on it' },
@@ -27,6 +28,9 @@ export const DECOS: Deco[] = [
   { id: 'ramp', name: 'Half-pipe', cost: 18_000, vibe: 80, w: 3, d: 2, note: 'Skate between harvests' },
   { id: 'wall', name: 'Wall of amps', cost: 40_000, vibe: 120, w: 2, d: 1, note: 'Goes past eleven' },
   { id: 'stage', name: 'Festival main stage', cost: 150_000, vibe: 250, w: 4, d: 3, note: 'The dream. Save up for it' },
+  { id: 'gold', name: 'Gold record', cost: 0, vibe: 40, w: 1, d: 1, note: 'From a gig', gig: true },
+  { id: 'gnome', name: 'Metal gnome', cost: 0, vibe: 30, w: 1, d: 1, note: 'From a gig', gig: true },
+  { id: 'neon', name: 'Neon sign', cost: 0, vibe: 35, w: 1, d: 1, note: 'From a gig', gig: true },
 ];
 export const decoOf = (id: string) => DECOS.find((d) => d.id === id);
 /** Placed by tapping or dragging over the ground; everything else is positioned first, then confirmed */
@@ -39,13 +43,26 @@ export const LAND: { size: number; cost: number }[] = [{ size: 8, cost: 0 }, { s
 /** Watering a friend's crop */
 export const WATER = { coins: 15, perFriend: 5, windowMs: 20 * HOUR, faster: 0.15, worth: 0.15 };
 
-export interface Growing { k: CropId; t: number; d: number; n: number; w?: string } // planted at, takes, harvests left, watered by
+export interface Growing { k: CropId; t: number; d: number; n: number; w?: string; z?: 1 } // planted at, takes, harvests left, watered by a friend, by a zombie
 export interface Item { i: number; k: 'plot' | DecoId; x: number; y: number; f?: 1; c?: Growing }
-export interface Zombie { i: number; name: string; look: number }
-export interface Stats { planted: number; picks: number; harvested: number; watered: number; earned: number }
+export type Part = 'guitar' | 'bass' | 'drums' | 'vocals';
+export const PARTS: Part[] = ['guitar', 'bass', 'drums', 'vocals'];
+export type Job = 'harvest' | 'water' | 'roadie';
+export const JOBS: { id: Job; name: string; note: string }[] = [
+  { id: 'harvest', name: 'Harvester', note: 'Picks a ready crop every 2 minutes, even while you’re away' },
+  { id: 'water', name: 'Waterer', note: 'Waters a crop every 5 minutes. It grows 10% faster' },
+  { id: 'roadie', name: 'Roadie', note: 'Gigs pay 5% more and turn up more rare finds (3 roadies at most count)' },
+];
+/** part: what it plays; xp: how good it is at it; b: a farmhand is busy until then */
+export interface Zombie { i: number; name: string; look: number; part: Part; xp: number; job?: Job; b?: number }
+export type How = 'rough' | 'good' | 'great';
+/** A band on the road. How it goes is settled when they leave and told when they are back. */
+export interface Gig { v: string; crew: number[]; t: number; d: number; how: How; pay: number; fans: number; loot?: DecoId }
+export interface Stats { gigs: number; planted: number; picks: number; harvested: number; watered: number; earned: number }
 export interface Farm {
   v: 1; coins: number; xp: number; size: number; seq: number; goal: number;
   items: Item[]; zombies: Zombie[]; stats: Stats;
+  fans: number; gig?: Gig; stash: Partial<Record<DecoId, number>>;
   mort: number[]; // when the neighbour's crops were watered
 }
 /** A friend's watering, kept apart from the farm so it can never overwrite the owner's save */
@@ -54,7 +71,7 @@ export interface Water { x: number; y: number; t: number; by: string; at: number
 const NAMES = ['Gorb', 'Lenny', 'Mildew', 'Riffany', 'Doug', 'Crusty', 'Moshley', 'Bram', 'Thrashley', 'Gary', 'Fern', 'Sludge', 'Morticia Jr', 'Kevin', 'Dirge', 'Patches', 'Ozwald', 'Wanda'];
 
 export function newFarm(rand: () => number = Math.random): Farm {
-  const f: Farm = { v: 1, coins: 150, xp: 0, size: 8, seq: 1, goal: 0, items: [], zombies: [], stats: { planted: 0, picks: 0, harvested: 0, watered: 0, earned: 0 }, mort: [] };
+  const f: Farm = { v: 1, coins: 150, xp: 0, size: 8, seq: 1, goal: 0, items: [], zombies: [], fans: 0, stash: {}, stats: { gigs: 0, planted: 0, picks: 0, harvested: 0, watered: 0, earned: 0 }, mort: [] };
   for (let y = 3; y < 5; y++) for (let x = 2; x < 5; x++) f.items.push({ i: f.seq++, k: 'plot', x, y });
   f.items.push({ i: f.seq++, k: 'amp', x: 6, y: 2 });
   addZombie(f, rand);
@@ -62,7 +79,9 @@ export function newFarm(rand: () => number = Math.random): Farm {
 }
 function addZombie(f: Farm, rand: () => number): Zombie {
   const free = NAMES.filter((n) => !f.zombies.some((z) => z.name === n));
-  const z = { i: f.seq++, name: free[Math.floor(rand() * free.length)] ?? 'Zombie', look: Math.floor(rand() * 10_000) };
+  // the part the band is shortest of, so a crew grows into a full lineup
+  const n = (p: Part) => f.zombies.filter((q) => q.part === p).length, least = Math.min(...PARTS.map(n)), open = PARTS.filter((p) => n(p) === least);
+  const z: Zombie = { i: f.seq++, name: free[Math.floor(rand() * free.length)] ?? 'Zombie', look: Math.floor(rand() * 10_000), part: open[Math.floor(rand() * open.length)] ?? 'guitar', xp: 0 };
   f.zombies.push(z);
   return z;
 }
@@ -110,10 +129,12 @@ export const priceOf = (k: string) => (k === 'plot' ? PLOT_COST : decoOf(k)?.cos
 export function place(f: Farm, k: Item['k'], x: number, y: number, flip = false): string {
   if (!fits(f, k, x, y, flip)) return 'Something is in the way';
   if (k === 'plot' && plotCount(f) >= plotLimit(f)) return plotCount(f) >= MAX_PLOTS ? `${MAX_PLOTS} plots is the most a farm can have` : `Level up for more plots (${plotLimit(f)} for now)`;
-  const cost = priceOf(k);
+  const cost = priceOf(k), stored = k !== 'plot' && decoOf(k)?.gig;
+  if (stored && !f.stash[k]) return 'There are none in storage';
   if (f.coins < cost) return 'Not enough coins';
   f.coins -= cost;
-  if (k !== 'plot') f.xp += Math.max(1, Math.round(Math.min(cost, 20_000) / 25));
+  if (stored) f.stash[k] = f.stash[k]! - 1;
+  else if (k !== 'plot') f.xp += Math.max(1, Math.round(Math.min(cost, 20_000) / 25));
   f.items.push({ i: f.seq++, k, x, y, ...(flip ? { f: 1 as const } : {}) });
   return '';
 }
@@ -131,6 +152,7 @@ export function remove(f: Farm, id: number): string {
   if (!it) return 'That is gone';
   if (it.c) return 'Harvest it first';
   f.items = f.items.filter((i) => i !== it);
+  if (it.k !== 'plot' && decoOf(it.k)?.gig) f.stash[it.k] = (f.stash[it.k] ?? 0) + 1;
   f.coins += refundOf(it.k);
   return '';
 }
@@ -162,6 +184,98 @@ export function harvest(f: Farm, it: Item, now: number, rand: () => number = Mat
   else delete it.c;
   return { coins, xp: c.xp, ...(g.k === 'vest' ? { zombie: addZombie(f, rand) } : {}) };
 }
+// ---------- farm jobs ----------
+const HARVEST_MS = 2 * MIN, WATER_MS = 5 * MIN, ZOMBIE_FASTER = 0.1;
+/** Out playing a gig right now */
+export const isAway = (f: Farm, id: number) => !!f.gig?.crew.includes(id);
+export function setJob(f: Farm, id: number, job: Job | undefined, now: number): string {
+  const z = f.zombies.find((q) => q.i === id);
+  if (!z) return 'That zombie is gone';
+  if (isAway(f, id)) return `${z.name} is away at a gig`;
+  if (job) { z.job = job; z.b = now + (job === 'harvest' ? HARVEST_MS : WATER_MS); } else { delete z.job; delete z.b; }
+  return '';
+}
+export interface Work { z: number; x: number; y: number; coins?: number }
+/**
+ * Everything the farmhands got done up to now, in the order it happened, also while nobody was looking. The result only depends
+ * on the farm and the time, so it doesn't have to be saved right away. Battle vests are left for the player.
+ */
+export function runJobs(f: Farm, now: number): Work[] {
+  const done: Work[] = [];
+  for (let guard = 0; guard < 2000; guard++) {
+    let best: { at: number; since: number; z: Zombie; it: Item } | null = null;
+    for (const z of f.zombies) {
+      if (!z.job || z.job === 'roadie') continue;
+      for (const it of f.items) {
+        const c = it.c; if (!c) continue;
+        const free = z.b ?? now;
+        let at: number;
+        if (z.job === 'harvest') { if (c.k === 'vest') continue; at = Math.max(free, readyAt(c)); } else { at = Math.max(free, c.t); if (c.z || at >= readyAt(c)) continue; }
+        const since = z.job === 'harvest' ? readyAt(c) : c.t; // whatever has waited longest goes first
+        if (at <= now && (!best || at < best.at || (at === best.at && (since < best.since || (since === best.since && it.i < best.it.i))))) best = { at, since, z, it };
+      }
+    }
+    if (!best) break;
+    const { at, z, it } = best;
+    if (z.job === 'harvest') { z.b = at + HARVEST_MS; done.push({ z: z.i, x: it.x, y: it.y, coins: harvest(f, it, at)?.coins ?? 0 }); }
+    else { z.b = at + WATER_MS; it.c!.z = 1; it.c!.d = Math.round(it.c!.d * (1 - ZOMBIE_FASTER)); done.push({ z: z.i, x: it.x, y: it.y }); }
+  }
+  return done;
+}
+
+// ---------- gigs ----------
+export interface Venue { id: string; name: string; note: string; ms: number; min: number; needs: number; pay: number; fans: number; skill: number; xp: number; loot: number }
+/** needs: fans to get booked; skill: the average skill that feels at home there */
+export const VENUES: Venue[] = [
+  { id: 'mic', name: 'Open mic', note: 'One zombie is enough', ms: 30 * MIN, min: 1, needs: 0, pay: 60, fans: 3, skill: 1, xp: 4, loot: 0.02 },
+  { id: 'house', name: 'House show', note: 'Mind the furniture', ms: HOUR, min: 2, needs: 5, pay: 180, fans: 8, skill: 1.5, xp: 8, loot: 0.05 },
+  { id: 'dive', name: 'Dive bar', note: 'The floor is sticky', ms: 3 * HOUR, min: 3, needs: 30, pay: 600, fans: 25, skill: 2.5, xp: 20, loot: 0.1 },
+  { id: 'club', name: 'Club night', note: 'An actual sound guy', ms: 6 * HOUR, min: 3, needs: 150, pay: 1500, fans: 60, skill: 4, xp: 40, loot: 0.15 },
+  { id: 'fest', name: 'Summer festival', note: 'Your name on the poster', ms: 12 * HOUR, min: 4, needs: 600, pay: 4000, fans: 160, skill: 6, xp: 80, loot: 0.25 },
+];
+export const MAX_BAND = 5;
+export const venueOf = (id: string) => VENUES.find((v) => v.id === id);
+/** 1 to 10. Each level takes 10 more than the one before. */
+export function skillOf(xp: number): number { let s = 1, left = xp; while (s < 10 && left >= s * 10) { left -= s * 10; s++; } return s; }
+/** Gear to rehearse with: each kind on the farm makes gigs pay more */
+export const practice = (f: Farm) => (['amp', 'drums', 'wall', 'stage'] as DecoId[]).filter((k) => countOf(f, k)).length * 0.05;
+export const roadies = (f: Farm) => Math.min(3, f.zombies.filter((z) => z.job === 'roadie').length);
+/** What a lineup can expect somewhere */
+export function planGig(f: Farm, v: Venue, ids: number[]) {
+  const band = f.zombies.filter((z) => ids.includes(z.i)), parts = new Set(band.map((z) => z.part)).size;
+  const skill = band.length ? band.reduce((s, z) => s + skillOf(z.xp), 0) / band.length : 0;
+  const pay = Math.round(v.pay * (1 + Math.max(0, parts - 1) * 0.1 + skill * 0.03 + roadies(f) * 0.05 + practice(f) + (countOf(f, 'van') ? 0.2 : 0)));
+  const edge = (skill - v.skill) * 0.08 + (parts - 1) * 0.04, within = (x: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, x));
+  return { pay, parts, skill, rough: within(0.25 - edge, 0.05, 0.7), great: within(0.15 + edge, 0.05, 0.5) };
+}
+export function startGig(f: Farm, venue: string, ids: number[], now: number, rand: () => number = Math.random): string {
+  const v = venueOf(venue), crew = [...new Set(ids)];
+  if (!v) return 'That venue closed down';
+  if (f.gig) return 'The band is already out';
+  if (f.fans < v.needs) return `${v.name} wants a band with ${v.needs} fans`;
+  if (crew.length < v.min) return `${v.name} needs at least ${v.min} zombie${v.min === 1 ? '' : 's'}`;
+  if (crew.length > MAX_BAND) return `${MAX_BAND} zombies is the most that fit in the van`;
+  if (crew.some((id) => { const z = f.zombies.find((q) => q.i === id); return !z || z.job; })) return 'Only zombies without a farm job can go';
+  const p = planGig(f, v, crew), roll = rand(), how: How = roll < p.rough ? 'rough' : roll > 1 - p.great ? 'great' : 'good';
+  const k = how === 'rough' ? 0.6 : how === 'great' ? 1.5 : 1, chance = v.loot * (how === 'great' ? 2 : how === 'rough' ? 0.5 : 1) * (1 + roadies(f) * 0.15);
+  const finds = DECOS.filter((d) => d.gig);
+  f.gig = { v: v.id, crew, t: now, d: v.ms, how, pay: Math.round(p.pay * k), fans: Math.round(v.fans * k) };
+  if (rand() < chance) f.gig.loot = finds[Math.min(finds.length - 1, Math.floor(rand() * finds.length))].id;
+  return '';
+}
+export const gigDone = (f: Farm, now: number) => !!f.gig && now >= f.gig.t + f.gig.d;
+/** The band is home: coins, fans, skill and maybe something rare. null while they are still out. */
+export function finishGig(f: Farm, now: number): { gig: Gig; venue: Venue; better: string[] } | null {
+  const g = f.gig, v = g && venueOf(g.v);
+  if (!g || !v || !gigDone(f, now)) return null;
+  f.coins += g.pay; f.fans += g.fans; f.xp += v.xp; f.stats.gigs++; f.stats.earned += g.pay;
+  const better: string[] = [];
+  for (const z of f.zombies) if (g.crew.includes(z.i)) { const was = skillOf(z.xp); z.xp += v.xp; if (skillOf(z.xp) > was) better.push(z.name); }
+  if (g.loot) f.stash[g.loot] = (f.stash[g.loot] ?? 0) + 1;
+  delete f.gig;
+  return { gig: g, venue: v, better };
+}
+
 export const nextLand = (f: Farm) => LAND.find((l) => l.size > f.size);
 export function expand(f: Farm): string {
   const l = nextLand(f);
@@ -194,13 +308,17 @@ export const GOALS: Goal[] = [
   { stage: 'Empty lot', text: 'Plant 6 crops', reward: 40, at: (f) => [f.stats.planted, 6] },
   { stage: 'Empty lot', text: 'Harvest 12 pick sprouts', reward: 80, at: (f) => [f.stats.picks, 12] },
   { stage: 'Empty lot', text: 'Hang 2 string lights', reward: 150, at: (f) => [countOf(f, 'lights'), 2] },
+  { stage: 'Empty lot', text: 'Send a zombie to an open mic', reward: 150, at: (f) => [f.stats.gigs + (f.gig ? 1 : 0), 1] },
   { stage: 'Backyard show', text: 'Grow a second metalhead zombie', reward: 400, at: (f) => [f.zombies.length, 2] },
   { stage: 'Backyard show', text: 'Water 5 of a neighbor’s crops', reward: 200, at: (f) => [f.stats.watered, 5] },
   { stage: 'Backyard show', text: 'Set up a drum kit and 2 amps', reward: 600, at: (f) => [Math.min(1, countOf(f, 'drums')) + Math.min(2, countOf(f, 'amp')), 3] },
+  { stage: 'Backyard show', text: 'Give a zombie a farm job', reward: 300, at: (f) => [f.zombies.filter((z) => z.job).length, 1] },
+  { stage: 'Local fest', text: 'Get 100 fans', reward: 1000, at: (f) => [f.fans, 100] },
   { stage: 'Local fest', text: 'Reach 150 vibe', reward: 1500, at: (f) => [vibeOf(f), 150] },
   { stage: 'Local fest', text: 'Park a tour van', reward: 2000, at: (f) => [countOf(f, 'van'), 1] },
   { stage: 'Local fest', text: 'Raise a crew of 6', reward: 3000, at: (f) => [f.zombies.length, 6] },
-  { stage: 'Headliner', text: 'Earn 100,000 coins from crops', reward: 10_000, at: (f) => [f.stats.earned, 100_000] },
+  { stage: 'Headliner', text: 'Get 1,000 fans', reward: 8000, at: (f) => [f.fans, 1000] },
+  { stage: 'Headliner', text: 'Earn 100,000 coins', reward: 10_000, at: (f) => [f.stats.earned, 100_000] },
   { stage: 'Headliner', text: 'Build the festival main stage', reward: 25_000, at: (f) => [countOf(f, 'stage'), 1] },
 ];
 /** Pay out every goal that is done, in order */
@@ -225,8 +343,8 @@ export function cleanFarm(raw: any): Farm | null {
   const st = raw.stats ?? {};
   const f: Farm = {
     v: 1, coins: num(raw.coins, 0, 1e9), xp: num(raw.xp, 0, 1e8), size: LAND.some((l) => l.size === raw.size) ? raw.size : 8,
-    seq: num(raw.seq, 1, 1e9, 1), goal: num(raw.goal, 0, GOALS.length), items: [], zombies: [],
-    stats: { planted: num(st.planted, 0, 1e9), picks: num(st.picks, 0, 1e9), harvested: num(st.harvested, 0, 1e9), watered: num(st.watered, 0, 1e9), earned: num(st.earned, 0, 1e12) },
+    seq: num(raw.seq, 1, 1e9, 1), goal: num(raw.goal, 0, GOALS.length), items: [], zombies: [], fans: num(raw.fans, 0, 1e9), stash: {},
+    stats: { gigs: num(st.gigs, 0, 1e9), planted: num(st.planted, 0, 1e9), picks: num(st.picks, 0, 1e9), harvested: num(st.harvested, 0, 1e9), watered: num(st.watered, 0, 1e9), earned: num(st.earned, 0, 1e12) },
     mort: (Array.isArray(raw.mort) ? raw.mort : []).filter((t: unknown) => typeof t === 'number' && Number.isFinite(t)).slice(-WATER.perFriend),
   };
   const ids = new Set<number>();
@@ -242,10 +360,22 @@ export function cleanFarm(raw: any): Farm | null {
       it.c = { k: c.id, t: num(r.c.t, 0, 1e14), d: num(r.c.d, 1000, c.ms, c.ms), n: num(r.c.n, 1, c.harvests) };
       const by = text(r.c.w, 40);
       if (by) it.c.w = by;
+      if (r.c.z) it.c.z = 1;
     }
     f.items.push(it);
   }
-  for (const z of (Array.isArray(raw.zombies) ? raw.zombies : []).slice(0, MAX_CREW)) if (z) f.zombies.push({ i: id(z.i), name: zombieName(z.name), look: num(z.look, 0, 9999) });
+  for (const z of (Array.isArray(raw.zombies) ? raw.zombies : []).slice(0, MAX_CREW)) if (z) {
+    const i = id(z.i), q: Zombie = { i, name: zombieName(z.name), look: num(z.look, 0, 9999), part: PARTS.includes(z.part) ? z.part : PARTS[f.zombies.length % 4], xp: num(z.xp, 0, 1e6) };
+    if (JOBS.some((j) => j.id === z.job)) { q.job = z.job; q.b = num(z.b, 0, 1e14); }
+    f.zombies.push(q);
+  }
+  for (const d of DECOS) if (d.gig && raw.stash?.[d.id]) f.stash[d.id] = num(raw.stash[d.id], 0, 999);
+  const g = raw.gig, v = g && venueOf(g.v), crew: number[] = v && Array.isArray(g.crew) ? g.crew.filter((n: unknown) => f.zombies.some((z) => z.i === n)).slice(0, MAX_BAND) : [];
+  if (v && crew.length) {
+    f.gig = { v: v.id, crew, t: num(g.t, 0, 1e14), d: num(g.d, 0, v.ms, v.ms), how: ['rough', 'good', 'great'].includes(g.how) ? g.how : 'good', pay: num(g.pay, 0, v.pay * 5), fans: num(g.fans, 0, v.fans * 2) };
+    if (decoOf(g.loot)?.gig) f.gig.loot = g.loot;
+    for (const z of f.zombies) if (crew.includes(z.i)) { delete z.job; delete z.b; }
+  }
   return f;
 }
 export const summary = (f: Farm) => ({ level: levelOf(f.xp).level, zombies: f.zombies.length, vibe: vibeOf(f), stage: (GOALS[f.goal] ?? GOALS[GOALS.length - 1]).stage });
@@ -270,6 +400,7 @@ export function mortFarm(now: number): Farm {
     const it = itemAt(f, x, y);
     if (it) it.c = { k: c.id, t: Math.floor((now + off) / cycle) * cycle - off, d: c.ms, n: 1 };
   }
-  for (const [i, name] of ['Agnes', 'Boris', 'Clementine', 'Old Yeller'].entries()) f.zombies.push({ i: f.seq++, name, look: 1234 + i * 1717 });
+  for (const [i, name] of ['Agnes', 'Boris', 'Clementine', 'Old Yeller'].entries()) f.zombies.push({ i: f.seq++, name, look: 1234 + i * 1717, part: PARTS[i], xp: 200, ...(i === 1 ? { job: 'water' as const, b: now } : {}) });
+  put('gnome', 10, 6);
   return f;
 }
