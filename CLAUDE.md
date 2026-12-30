@@ -74,6 +74,8 @@ Code: https://github.com/jfields-commits/band-tab-studio (branch `main`).
 - Never fetch from songsterr.com (their policy forbids automated access). Import works from Guitar Pro files.
 
 - Riff Ranch (`src/farm/`): separate from the zombie shooter, nothing shared between them (Joe's call; maybe later). Crops never die. The metalhead zombies stay cute.
+  Art style (Joe's pick, Dec 2026): lush early-iPhone farm game like Zombie Farm: soft shading, thin coloured outlines, textured grass, chunky crops, wooden menus;
+  zombies are sleepy and cute with hair over half the face. Original designs only, never copies of another game's characters.
   It never polls: a farm is saved about 12 s after a change and on leaving, and friends' farms load when opened. Planned for version 2: rare crop
   mutations (like a 7-string tree) and rare zombies in the clothes of different metal genres.
 

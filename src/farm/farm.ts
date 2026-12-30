@@ -2,7 +2,7 @@
 // The rules are in rules.ts and the drawings in art.ts; this file is the screen, the touch controls and saving.
 import './farm.css';
 import { confirmBox, h, promptText, toast } from '../ui';
-import { GLOWS, INK, TH, TW, coin, crop as drawCrop, deco as drawDeco, grassTile, lookOf, pine, plotTile, zombie as drawZombie } from './art';
+import { GLOWS, INK, LOW_WOODS, Look, Pose, TH, TW, coin, crop as drawCrop, deco as drawDeco, decoLive, flower, grassTexture, lookOf, plotTile, post, rail, tuft, woods as drawWoods, zombie as drawZombie } from './art';
 import {
   CROPS, CropId, DECOS, Farm, GOALS, Item, MAX_CREW, PAINTED, PLOT_COST, Summary, WATER, Water, applyWaters, claimGoals, cleanFarm, crewBonus, cropOf, decoOf,
   expand, fits, growth, growthBonus, harvest, isReady, itemAt, levelOf, mortFarm, move, newFarm, nextLand, place, plant, plotCount, plotLimit, readyAt, refundOf,
@@ -18,8 +18,7 @@ interface Float { x: number; y: number; text: string; color: string; at: number 
 
 const RES = 2.5; // sprites are drawn once at this scale, then reused
 const SAVE_AFTER = 12_000, SAVE_MAX = 45_000; // few saves on purpose: every one costs the band's Netlify credits
-const ANIMATED = ['barrel', 'pond', 'stage'];
-const TALL: Record<string, number> = { fence: 24, vinyl: 0, lights: 50, amp: 34, barrel: 40, drums: 40, pond: 8, van: 44, ramp: 24, wall: 72, stage: 100 };
+const TALL: Record<string, number> = { fence: 32, vinyl: 0, lights: 62, amp: 40, barrel: 46, drums: 48, pond: 14, van: 62, ramp: 36, wall: 88, stage: 118 };
 const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 const fmt = (n: number) => n.toLocaleString('en-US');
 export function timeLeft(ms: number): string {
@@ -244,6 +243,7 @@ export class FarmGame {
     this.view = v;
     this.tool = null; this.picked = null; this.pickedZombie = null; this.tray = null; this.bubble = null; this.floats = [];
     this.walkers.clear();
+    for (const k of this.sprites.keys()) if (k[0] === 'z') this.sprites.delete(k);
     this.syncWalkers();
     this.fitCamera();
     this.canvas.setAttribute('aria-label', v.kind === 'mine' ? 'Your farm' : `${v.name}’s farm`);
@@ -432,7 +432,7 @@ export class FarmGame {
     let hit: number | null = null, front = -Infinity;
     for (const [id, w] of this.walkers) {
       const q = this.walkerPos(w), X = wx(q.x, q.y), Y = wy(q.x, q.y);
-      if (Math.abs(p.x - X) < 17 && p.y > Y - 50 && p.y < Y + 7 && Y > front) { hit = id; front = Y; }
+      if (Math.abs(p.x - X) < 17 && p.y > Y - 62 && p.y < Y + 7 && Y > front) { hit = id; front = Y; }
     }
     return hit;
   }
@@ -551,28 +551,51 @@ export class FarmGame {
     const c = cv.getContext('2d')!; c.scale(2, 2); draw(c);
     return cv;
   }
+  /** Grass that repeats in every direction, fixed to the ground */
+  private grass: CanvasPattern[] = [];
+  private grassOf(bright: boolean): CanvasPattern {
+    const i = bright ? 1 : 0;
+    if (!this.grass[i]) {
+      const img = document.createElement('canvas'), size = 512, k = 2; img.width = img.height = size * k;
+      const c = img.getContext('2d')!; c.scale(k, k); grassTexture(c, size, bright);
+      this.grass[i] = this.c.createPattern(img, 'repeat')!; this.grass[i].setTransform(new DOMMatrix([1 / k, 0, 0, 1 / k, 0, 0]));
+    }
+    return this.grass[i];
+  }
+  /** The lot: brighter grass with a worn edge, a fence along the back, a few flowers */
   private drawGround() {
-    const n = this.view.farm.size, W = n * TW + 20, H = n * TH + 40;
+    const n = this.view.farm.size, W = n * TW + 60, H = n * TH + 60;
+    const lot = (c: CanvasRenderingContext2D, q: number) => { c.beginPath(); c.moveTo(0, -q * .5); c.lineTo(n * TW / 2 + q, n * TH / 2); c.lineTo(0, n * TH + q * .5); c.lineTo(-n * TW / 2 - q, n * TH / 2); c.closePath(); };
+    this.c.fillStyle = this.grassOf(true);
+    for (const [q, col] of [[16, '#4b3a1420'], [12, '#4b3a1430'], [8, '#4b3a1440'], [4, '#3f2f1055']] as [number, string][]) { lot(this.c, q); this.c.fillStyle = col; this.c.fill(); }
+    lot(this.c, 0); this.c.fillStyle = this.grassOf(true); this.c.fill();
     if (this.ground?.size !== n) {
       const img = document.createElement('canvas'), s = 2; img.width = W * s; img.height = H * s;
-      const c = img.getContext('2d')!; c.scale(s, s); c.translate(W / 2, 10);
-      const L = [-n * TW / 2, n * TH / 2], B = [0, n * TH], R = [n * TW / 2, n * TH / 2];
-      for (const [pts, col] of [[[L, B], '#7a5038'], [[B, R], '#64402e']] as [number[][], string][]) {
-        c.beginPath(); c.moveTo(pts[0][0], pts[0][1]); c.lineTo(pts[1][0], pts[1][1]); c.lineTo(pts[1][0], pts[1][1] + 12); c.lineTo(pts[0][0], pts[0][1] + 12); c.closePath(); c.fillStyle = col; c.fill(); c.strokeStyle = INK; c.lineWidth = 2; c.stroke();
-      }
-      for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) { c.save(); c.translate(wx(x + .5, y + .5), wy(x + .5, y + .5)); grassTile(c, x, y, hash(x, y)); c.restore(); }
-      c.beginPath(); c.moveTo(L[0], L[1]); c.lineTo(0, 0); c.lineTo(R[0], R[1]); c.lineTo(B[0], B[1]); c.closePath(); c.strokeStyle = INK; c.lineWidth = 2; c.stroke();
+      const c = img.getContext('2d')!; c.scale(s, s); c.translate(W / 2, 40);
+      for (let i = 0; i < n * n; i++) { const r = hash(i, n), x = (r % 97) / 97 * n, y = (r % 89) / 89 * n; if (r % 9 === 0) flower(c, wx(x, y), wy(x, y), r); else if (r % 9 === 1) tuft(c, wx(x, y), wy(x, y), .5); }
+      for (let i = n; i > 0; i--) rail(c, [0, i], [0, i - 1], i);
+      for (let i = 0; i < n; i++) rail(c, [i, 0], [i + 1, 0], i + 40);
+      post(c, wx(n, 0), wy(n, 0));
       this.ground = { size: n, img };
     }
-    this.c.drawImage(this.ground.img, -W / 2, -10, W, H);
+    this.c.drawImage(this.ground.img, -W / 2, -40, W, H);
+  }
+  private drawGrid(n: number) {
+    const c = this.c; c.beginPath();
+    for (let i = 0; i <= n; i++) { c.moveTo(wx(i, 0), wy(i, 0)); c.lineTo(wx(i, n), wy(i, n)); c.moveTo(wx(0, i), wy(0, i)); c.lineTo(wx(n, i), wy(n, i)); }
+    c.strokeStyle = '#fff8d055'; c.lineWidth = 1; c.stroke();
   }
   private trees: { size: number; list: [number, number, number][] } | null = null;
-  private pines(n: number) {
+  /** What grows around the farm: x, y and kind (art.ts). Only low things near the front, so nothing hides the farm. */
+  private woodsOf(n: number) {
     if (this.trees?.size !== n) {
       const list: [number, number, number][] = [];
-      for (let x = -9; x < n + 12; x++) for (let y = -9; y < n + 12; y++) {
-        const out = Math.max(-1 - x, -1 - y), front = Math.max(x - n, y - n), r = hash(x + 40, y + 71) % 100;
-        if ((out >= 1 && front < 2 && r < 34 + out * 5) || (front >= 5 && r < 34)) list.push([x + (r % 7) / 9, y + (r % 5) / 7, .85 + (r % 10) / 22]);
+      for (let x = -11; x < n + 14; x++) for (let y = -11; y < n + 14; y++) {
+        const out = Math.max(-1 - x, -1 - y), front = Math.max(x - n, y - n), h1 = hash(x + 40, y + 71), r = h1 % 100, k = (h1 >> 7) % 100;
+        const back = out >= 1 && front < 2, far = front >= 6;
+        const tall = k < 22 ? 0 : k < 40 ? 1 : k < 50 ? 2 : k < 62 ? 3 : k < 64 ? 4 : k < 66 ? 5 : k < 75 ? 10 : LOW_WOODS[k % 4];
+        if ((back && r < 27 + out * 4) || (far && r < 27)) list.push([x + (r % 7) / 9, y + (r % 5) / 7, tall]);
+        else if ((front >= 1 || out >= 0) && r > 91) list.push([x + (k % 7) / 9, y + (k % 5) / 7, LOW_WOODS[k % 4]]);
       }
       this.trees = { size: n, list: list.sort((a, b) => a[0] + a[1] - b[0] - b[1]) };
     }
@@ -586,9 +609,16 @@ export class FarmGame {
   private drawDecoAt(k: string, x: number, y: number, flip: boolean, t: number) {
     const c = this.c, s = sizeOf(k, flip), X = wx(x + s.w / 2, y + s.d / 2), Y = wy(x + s.w / 2, y + s.d / 2);
     c.save(); c.translate(X, Y); if (flip) c.scale(-1, 1);
-    const o = decoOf(k)!, half = (o.w + o.d) * TW / 4 + 14;
-    if (ANIMATED.includes(k)) drawDeco(c, k, t); else this.sprite('d-' + k, half, TALL[k] + 40, half / 2 + 14, (q) => drawDeco(q, k));
+    const o = decoOf(k)!, half = (o.w + o.d) * TW / 4 + 26;
+    this.sprite('d-' + k, half, TALL[k] + 34 + (o.w + o.d) * 9, half / 2 + 18, (q) => drawDeco(q, k));
+    decoLive(c, k, t);
     c.restore();
+  }
+  /** Zombies are drawn once for each step and headbang, then reused: a full crew would be too much for a phone otherwise */
+  private drawCrew(L: Look, p: Pose) {
+    const step = p.walk ? 1 + Math.floor((p.walk % (Math.PI * 2)) / (Math.PI * 2) * 10) : 0, bang = Math.round(p.bang * 5);
+    this.c.scale(p.face, 1);
+    this.sprite(`z${L.key}${p.back ? 'b' : ''}${p.horns ? 'h' : ''}${p.blink ? '-' : ''}${step}/${bang}`, 42, 80, 12, (q) => drawZombie(q, L, { ...p, face: 1, walk: step ? (step - .5) / 10 * Math.PI * 2 : 0, bang: bang / 5 }));
   }
   private frame = (ts: number) => {
     if (this.dead) return;
@@ -602,15 +632,16 @@ export class FarmGame {
   private draw(t: number) {
     const c = this.c, { z } = this.cam, v = this.view, f = v.farm, now = this.now();
     c.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
-    c.fillStyle = '#74ab45'; c.fillRect(0, 0, this.w, this.h);
     c.translate(this.w / 2, this.h / 2); c.scale(z, z); c.translate(-this.cam.x, -this.cam.y);
     const tl = this.toWorld(0, 0), br = this.toWorld(this.w, this.h);
     const seen = (X: number, Y: number, m = 60) => X > tl.x - m && X < br.x + m && Y > tl.y - m / 2 && Y < br.y + m * 1.6;
-    const pines = this.pines(f.size), drawPine = ([x, y, s]: [number, number, number]) => { const X = wx(x, y), Y = wy(x, y); if (!seen(X, Y)) return; c.save(); c.translate(X, Y); c.scale(s, s); this.sprite('pine', 26, 64, 12, (q) => pine(q)); c.restore(); };
+    const pines = this.woodsOf(f.size), drawPine = ([x, y, kind]: [number, number, number]) => { const X = wx(x, y), Y = wy(x, y); if (!seen(X, Y, 90)) return; c.save(); c.translate(X, Y); this.sprite('w' + kind, 48, 112, 18, (q) => drawWoods(q, kind)); c.restore(); };
+    c.fillStyle = this.grassOf(false); c.fillRect(tl.x, tl.y, br.x - tl.x, br.y - tl.y);
     const behind = (p: [number, number, number]) => p[0] < f.size && p[1] < f.size;
     for (const p of pines) if (behind(p)) drawPine(p);
     this.drawGround();
     const t0 = this.tool;
+    if (t0) this.drawGrid(f.size);
     if (this.hover && !this.drag && t0?.t !== 'ghost' && this.hover.x >= 0 && this.hover.y >= 0 && this.hover.x < f.size && this.hover.y < f.size) this.outline(this.hover.x, this.hover.y, 1, 1, '#ffffff26', '#fff3d688');
 
     // everything standing on the farm, back to front
@@ -622,7 +653,7 @@ export class FarmGame {
       const key = it.x + it.y + (s.w + s.d) / 2;
       if (it.k === 'plot' || it.k === 'vinyl') things.push({ k: key - 100, draw: () => {
         c.save(); c.translate(X, Y);
-        if (it.k === 'vinyl') this.sprite('vinyl', 30, 16, 18, (q) => drawDeco(q, 'vinyl')); else { const wet = !!it.c?.w; this.sprite('plot' + wet, 36, 24, 22, (q) => plotTile(q, wet)); }
+        if (it.k === 'vinyl') this.sprite('vinyl', 32, 18, 20, (q) => drawDeco(q, 'vinyl')); else { const wet = !!it.c?.w; this.sprite('plot' + wet, 38, 24, 22, (q) => plotTile(q, wet)); }
         c.restore();
         if (this.picked === it) this.outline(it.x, it.y, 1, 1, '#ffffff40', '#fff3d6');
       } });
@@ -631,9 +662,9 @@ export class FarmGame {
         things.push({ k: key, draw: () => {
           c.save(); c.translate(X, Y);
           if (stage === 3) { const b = Math.sin(t * 3 + it.x * 1.7 + it.y); c.scale(1 - b * .025, 1 + b * .035); } else if (stage) c.transform(1, 0, Math.sin(t * 1.3 + it.x) * .035, 1, 0, 0);
-          this.sprite(`c-${g.k}${stage}`, 34, 94, 18, (q) => drawCrop(q, g.k, stage));
+          this.sprite(`c-${g.k}${stage}`, 40, 98, 20, (q) => drawCrop(q, g.k, stage));
           c.restore();
-          if (stage === 3) this.sparkle(X, Y - 58, t + it.x + it.y * .6);
+          if (stage === 3) this.sparkle(X, Y - 52, t + it.x + it.y * .6);
         } });
       } else if (it.k !== 'plot' && it.k !== 'vinyl') things.push({ k: key, draw: () => { if (this.picked === it) this.outline(it.x, it.y, s.w, s.d, '#ffffff40', '#fff3d6'); this.drawDecoAt(it.k, it.x, it.y, !!it.f, t); } });
     }
@@ -643,7 +674,7 @@ export class FarmGame {
       things.push({ k: q.x + q.y + .02, draw: () => {
         c.save(); c.translate(wx(q.x, q.y), wy(q.x, q.y));
         const bang = w.bang > 0 && !calm() ? Math.max(0, Math.sin(w.bang * 11)) : 0;
-        drawZombie(c, lookOf(zm.look), { walk: moving ? w.phase + .001 : 0, bang, face: (w.dx - w.dy) >= 0 ? 1 : -1, back: moving && w.dx + w.dy < 0 && w.bang <= 0, horns: w.bang > 0, blink: w.blink < 0 });
+        this.drawCrew(lookOf(zm.look), { walk: moving ? w.phase + .001 : 0, bang, face: (w.dx - w.dy) >= 0 ? 1 : -1, back: moving && w.dx + w.dy < 0 && w.bang <= 0, horns: w.bang > 0, blink: w.blink < 0 });
         c.restore();
       } });
     }
@@ -694,12 +725,12 @@ export class FarmGame {
     const say = (text: string, X: number, Y: number) => {
       const p = put(X, Y); c.font = '700 13px "Arial Rounded MT Bold", ui-rounded, system-ui, sans-serif';
       const w = c.measureText(text).width + 22, x = Math.max(w / 2 + 6, Math.min(this.w - w / 2 - 6, p.x));
-      c.beginPath(); c.roundRect(x - w / 2, p.y - 32, w, 26, 9); c.fillStyle = '#fff3d6'; c.strokeStyle = INK; c.lineWidth = 2.5; c.stroke(); c.fill();
+      c.beginPath(); c.roundRect(x - w / 2, p.y - 32, w, 26, 9); c.fillStyle = '#fff4d2'; c.strokeStyle = '#5a3418'; c.lineWidth = 3; c.stroke(); c.fill();
       c.beginPath(); c.moveTo(p.x - 5, p.y - 7); c.lineTo(p.x, p.y); c.lineTo(p.x + 5, p.y - 7); c.fill();
       c.fillStyle = INK; c.fillText(text, x, p.y - 18.5);
     };
     if (this.bubble && this.bubble.until > at) say(this.bubble.text, wx(this.bubble.x, this.bubble.y), wy(this.bubble.x, this.bubble.y) - 44);
-    for (const z of this.view.farm.zombies) { const w = this.walkers.get(z.i); if (w && this.pickedZombie === z.i) { const q = this.walkerPos(w); say(z.name, wx(q.x, q.y), wy(q.x, q.y) - 52); } }
+    for (const z of this.view.farm.zombies) { const w = this.walkers.get(z.i); if (w && this.pickedZombie === z.i) { const q = this.walkerPos(w); say(z.name, wx(q.x, q.y), wy(q.x, q.y) - 66); } }
   }
   private float(x: number, y: number, text: string, color: string) { this.floats.push({ x, y, text, color, at: Date.now() }); }
   private tip(it: Item, text: string) { this.bubble = { x: it.x + .5, y: it.y + .5, text, until: Date.now() + 3200 }; this.live(text); }
@@ -766,10 +797,10 @@ export class FarmGame {
       const had = document.activeElement && d.contains(document.activeElement) ? [...d.children].indexOf(document.activeElement) : -1;
       d.dataset.on = String(this.tray);
       d.replaceChildren(
-        b('seeds', 'Plant', (c) => { c.translate(22, 33); c.scale(.72, .72); drawCrop(c, 'pick', 3); }),
+        b('seeds', 'Plant', (c) => { c.translate(22, 34); c.scale(.72, .72); drawCrop(c, 'pick', 3); }),
         b('shop', 'Decorate', (c) => { c.translate(22, 30); c.scale(.7, .7); drawDeco(c, 'amp'); }),
         b('goals', 'Goals', (c) => { c.translate(22, 20); coin(c, 14); }),
-        b('friends', 'Friends', (c) => { c.translate(22, 36); c.scale(.72, .72); drawZombie(c, lookOf(4), { walk: 0, bang: 0, face: 1, back: false, horns: true, blink: false }); }));
+        b('friends', 'Friends', (c) => { c.translate(22, 36); c.scale(.56, .56); drawZombie(c, lookOf(8), { walk: 0, bang: 0, face: 1, back: false, horns: true, blink: false }); }));
       if (had >= 0) (d.children[had] as HTMLElement).focus();
     }
   }
@@ -785,7 +816,7 @@ export class FarmGame {
     const head = (title: string, ...more: (Node | string)[]) => h('header', null, h('h2', null, title), ...more, h('button', { type: 'button', class: 'fr-x', 'aria-label': 'Close', onclick: () => this.clear() }, '✕'));
     if (kind === 'seeds') {
       const plot = this.picked?.k === 'plot' && !this.picked.c ? this.picked : null;
-      const cards = CROPS.map((c) => this.card(this.icon(74, 66, (q) => { const s = c.id === 'pick' ? .95 : c.id === 'vest' ? .85 : .68; q.translate(37, 50 + 14 * (1 - s)); q.scale(s, s); plotTile(q, false); drawCrop(q, c.id, 3); }), c.name,
+      const cards = CROPS.map((c) => this.card(this.icon(74, 66, (q) => { const s = c.id === 'pick' ? .92 : c.id === 'vest' ? .92 : c.id === 'cymbal' ? .68 : .78; q.translate(c.id === 'vest' ? 33 : 37, 50 + 14 * (1 - s)); q.scale(s, s); plotTile(q, false); drawCrop(q, c.id, 3); }), c.name,
         [`${roughly(c.ms * (1 - growthBonus(f)))}${c.sell ? ` · sells for ${c.sell}${c.harvests > 1 ? ` ×${c.harvests}` : ''}` : ''}`, c.note], level < c.level ? `Level ${c.level}` : fmt(c.cost), () => {
           this.tray = null; this.picked = null; this.tool = { t: 'seed', k: c.id };
           if (plot) this.action(plot.x, plot.y)?.();
@@ -795,8 +826,8 @@ export class FarmGame {
     } else if (kind === 'shop') {
       const land = nextLand(f), cards: Node[] = [];
       cards.push(this.card(this.icon(74, 66, (q) => { q.translate(37, 40); plotTile(q, false); }), 'Plot', [`${plotCount(f)} of ${plotLimit(f)} used`, 'Grow things in it'], fmt(PLOT_COST), () => this.pick('plot'), plotCount(f) >= plotLimit(f) ? (level < 10 ? 'Level up for more plots' : 'That’s every plot a farm can have') : ''));
-      if (land) cards.push(this.card(this.icon(74, 66, (q) => { q.translate(37, 58); q.scale(.8, .8); pine(q); }), 'More land', [`${f.size}×${f.size} to ${land.size}×${land.size}`, 'Pushes the woods back'], fmt(land.cost), () => void this.buyLand(), f.coins < land.cost ? 'Not enough coins' : ''));
-      for (const d of DECOS) cards.push(this.card(this.icon(74, 66, (q) => { const big = Math.max((d.w + d.d) * 32 + 4, TALL[d.id] + (d.w + d.d) * 10 + 8); const s = Math.min(1.05, 64 / big); q.translate(37, 33 + TALL[d.id] * s * .46); q.scale(s, s); drawDeco(q, d.id); }), d.name, [`+${d.vibe} vibe`, d.note], fmt(d.cost), () => this.pick(d.id), f.coins < d.cost ? `You need ${fmt(d.cost - f.coins)} more coins` : ''));
+      if (land) cards.push(this.card(this.icon(74, 66, (q) => { q.translate(37, 58); q.scale(.62, .62); drawWoods(q, 0); }), 'More land', [`${f.size}×${f.size} to ${land.size}×${land.size}`, 'Pushes the woods back'], fmt(land.cost), () => void this.buyLand(), f.coins < land.cost ? 'Not enough coins' : ''));
+      for (const d of DECOS) cards.push(this.card(this.icon(74, 66, (q) => { const big = Math.max((d.w + d.d) * 32 + 4, TALL[d.id] + (d.w + d.d) * 10 + 8); const s = Math.min(1.05, 64 / big); q.translate(37, 32 + TALL[d.id] * s * .46); q.scale(s, s); drawDeco(q, d.id); }), d.name, [`+${d.vibe} vibe`, d.note], fmt(d.cost), () => this.pick(d.id), f.coins < d.cost ? `You need ${fmt(d.cost - f.coins)} more coins` : ''));
       t.replaceChildren(head('Decorate'), h('div', { class: 'fr-cards' }, ...cards));
     } else if (kind === 'goals') {
       const rows = GOALS.map((g, i) => { const [n, of] = g.at(f), done = i < f.goal, cur = i === f.goal;
@@ -804,7 +835,7 @@ export class FarmGame {
       t.replaceChildren(head('From empty lot to headliner'), h('p', null, `Vibe makes crops grow ${Math.round(growthBonus(f) * 100)}% faster. Your crew of ${f.zombies.length}${f.zombies.length >= MAX_CREW ? ' (full)' : ''} adds ${Math.round(crewBonus(f) * 100)}% to every sale.`), h('ol', { class: 'fr-goals' }, ...rows));
       t.querySelector('.cur')?.scrollIntoView({ block: 'nearest' });
     } else {
-      const row = (name: string, sub: string, left: number, go: () => void, look: number) => h('button', { type: 'button', class: 'fr-friend', onclick: go }, this.icon(46, 46, (c) => { c.translate(22, 58); drawZombie(c, lookOf(look), { walk: 0, bang: 0, face: 1, back: false, horns: false, blink: false }); }),
+      const row = (name: string, sub: string, left: number, go: () => void, look: number) => h('button', { type: 'button', class: 'fr-friend', onclick: go }, this.icon(46, 46, (c) => { c.translate(21, 66); drawZombie(c, lookOf(look), { walk: 0, bang: 0, face: 1, back: false, horns: false, blink: false }); }),
         h('span', null, h('b', null, name), h('small', null, sub)), h('i', null, left > 0 ? `${left} to water` : 'Visit'));
       t.replaceChildren(head('Visit a farm'), h('div', { class: 'fr-friends' },
         ...this.friends.map((q) => row(q.name, `Level ${q.level} · ${q.stage} · ${q.zombies} zombie${q.zombies === 1 ? '' : 's'}`, this.left[q.key] ?? WATER.perFriend, () => void this.visit(q), hash(q.name.length, q.name.charCodeAt(0)) % 9999)),
