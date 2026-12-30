@@ -12,7 +12,7 @@ import {
 interface Friend extends Summary { key: string; name: string; updated: number }
 interface View { farm: Farm; name: string; key: string; kind: 'mine' | 'friend' | 'mort'; left: number }
 /** Somewhere to hang out: a decoration, and how to use it. at() is where the zombie is drawn, from the middle of the decoration. */
-interface Spot { item: number; slot: number; act: Act; at: (t: number) => { x: number; y: number; rot?: number }; key: number; face: 1 | -1 }
+interface Spot { item: number; slot: number; act: Act; at: (t: number) => { x: number; y: number; rot?: number; face?: 1 | -1; air?: number }; key: number; face: 1 | -1 }
 interface Walker { path: [number, number][]; spot: Spot | null; busy: number; act: Act | null; x: number; y: number; nx: number; ny: number; p: number; wait: number; phase: number; dx: number; dy: number; bang: number; blink: number }
 type Tool = { t: 'seed'; k: CropId } | { t: 'paint'; k: Item['k'] } | { t: 'ghost'; k: Item['k']; id?: number; x: number; y: number; flip: boolean };
 type Tray = 'seeds' | 'shop' | 'band' | 'goals' | 'friends';
@@ -22,6 +22,7 @@ interface Float { x: number; y: number; text: string; color: string; at: number 
 const RES = 2.5; // sprites are drawn once at this scale, then reused
 const SAVE_AFTER = 12_000, SAVE_MAX = 45_000; // few saves on purpose: every one costs the band's Netlify credits
 const TALL: Record<string, number> = { fence: 32, vinyl: 0, lights: 62, amp: 40, barrel: 46, drums: 48, pond: 14, van: 62, ramp: 36, wall: 88, stage: 118, gold: 46, gnome: 54, neon: 54 };
+/** "Reduce motion" on the device: no sparkles, swaying or light show. What zombies do is the game itself, so that keeps moving. */
 const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 const fmt = (n: number) => n.toLocaleString('en-US');
 export function timeLeft(ms: number): string {
@@ -457,9 +458,13 @@ export class FarmGame {
     const out: Spot[] = [];
     for (const it of this.view.farm.items) {
       const m = it.f ? -1 : 1, s = sizeOf(it.k, it.f), mid = it.x + it.y + (s.w + s.d) / 2;
-      const add = (slot: number, act: Act, at: Spot['at'], after = .1, face: 1 | -1 = 1) => out.push({ item: it.i, slot, act, at: (t) => { const q = at(t); return { x: q.x * m, y: q.y, rot: (q.rot ?? 0) * m }; }, key: mid + after, face: (face * m) as 1 | -1 });
+      const add = (slot: number, act: Act, at: Spot['at'], after = .1, face: 1 | -1 = 1) => out.push({ item: it.i, slot, act, at: (t) => { const q = at(t); return { x: q.x * m, y: q.y, rot: (q.rot ?? 0) * m, air: q.air, ...(q.face ? { face: (q.face * m) as 1 | -1 } : {}) }; }, key: mid + after, face: (face * m) as 1 | -1 });
       const still = (x: number, y: number) => () => ({ x, y });
-      if (it.k === 'ramp') add(0, 'skate', (t) => { const k = Math.sin(t * 1.7), x = k * 1.12, z = 34 * Math.pow(Math.abs(k) * .97, 2.6) + 2; return { x: wx(x, .1), y: wy(x, .1) - z - 3, rot: Math.sign(k) * -Math.pow(Math.abs(k), 1.7) * 1.05 + .3 }; });
+      if (it.k === 'ramp') add(0, 'skate', (t) => {
+        // back and forth, off the lip into the air at each end, turning round up there
+        const a = t * 2, k = Math.sin(a) * 1.14, side = Math.sign(k) || 1, run = Math.min(1, Math.abs(k)), up = Math.max(0, Math.abs(k) - 1) / .14, x = side * run * 1.2, z = 34 * Math.pow(Math.min(1, Math.abs(x) / 1.15), 2.6) + 2;
+        return { x: wx(x, .1), y: wy(x, .1) - z - 3 - Math.sqrt(up) * 30, rot: .3 * (1 - run) + side * -Math.pow(run, 1.7) * .95 * (1 - up * .45), face: Math.cos(a) >= 0 ? 1 : -1, air: up };
+      });
       else if (it.k === 'drums') add(0, 'drum', still(0, -11), -.1);
       else if (it.k === 'stage') { add(0, 'drum', still(0, -38), .05); add(1, 'sing', still(wx(-.75, .8), wy(-.75, .8) - 16), .2); add(2, 'guitar', still(wx(-1.3, .1), wy(-1.3, .1) - 16), .1); add(3, 'bass', still(wx(1.2, -.1), wy(1.2, -.1) - 16), .15, -1); }
       else if (it.k === 'barrel') { add(0, 'warm', still(-34, 5), .2); add(1, 'warm', still(34, 5), .2, -1); }
@@ -518,10 +523,10 @@ export class FarmGame {
     }
   }
   /** Where a zombie is drawn, in pixels on the ground, and how far to the front it stands */
-  private walkerPos(w: Walker): { X: number; Y: number; key: number; rot: number } {
+  private walkerPos(w: Walker): { X: number; Y: number; key: number; rot: number; face?: 1 | -1; air?: number } {
     if (w.busy > 0 && w.spot) {
       const it = this.view.farm.items.find((q) => q.i === w.spot!.item);
-      if (it) { const s = sizeOf(it.k, it.f), o = w.spot.at(calm() ? 0 : w.phase / 5.5); return { X: wx(it.x + s.w / 2, it.y + s.d / 2) + o.x, Y: wy(it.x + s.w / 2, it.y + s.d / 2) + o.y, key: w.spot.key, rot: o.rot ?? 0 }; }
+      if (it) { const s = sizeOf(it.k, it.f), o = w.spot.at(w.phase / 5.5); return { X: wx(it.x + s.w / 2, it.y + s.d / 2) + o.x, Y: wy(it.x + s.w / 2, it.y + s.d / 2) + o.y, key: w.spot.key, rot: o.rot ?? 0, face: o.face, air: o.air }; }
     }
     const x = w.x + (w.nx - w.x) * w.p + .5, y = w.y + (w.ny - w.y) * w.p + .5;
     return { X: wx(x, y), Y: wy(x, y), key: x + y + .02, rot: 0 };
@@ -781,10 +786,10 @@ export class FarmGame {
       things.push({ k: q.key, draw: () => {
         c.save(); c.translate(q.X, q.Y); if (q.rot) c.rotate(q.rot);
         const nod = act === 'guitar' || act === 'bass' ? .35 : act === 'drum' || act === 'sing' ? .15 : 0;
-        const bang = calm() ? 0 : w.bang > 0 ? Math.max(0, Math.sin(w.bang * 11)) : nod ? nod * Math.max(0, Math.sin(w.phase * 1.3)) : 0;
-        this.drawCrew(lookOf(zm.look), { act, beat: act && !calm() ? (Math.sin(w.phase * 1.3) > 0 ? 1 : -1) : 0, walk: moving ? w.phase + .001 : 0, bang, face: act && w.spot ? w.spot.face : (w.dx - w.dy) >= 0 ? 1 : -1, back: moving && w.dx + w.dy < 0 && w.bang <= 0, horns: w.bang > 0 && !act, blink: w.blink < 0 });
+        const bang = w.bang > 0 ? Math.max(0, Math.sin(w.bang * 11)) : nod ? nod * Math.max(0, Math.sin(w.phase * 1.3)) : 0;
+        this.drawCrew(lookOf(zm.look), { act, beat: (q.air ?? 0) > .25 ? 4 : act ? (Math.sin(w.phase * 1.3) > 0 ? 1 : -1) : 0, walk: moving ? w.phase + .001 : 0, bang, face: act && w.spot ? q.face ?? w.spot.face : (w.dx - w.dy) >= 0 ? 1 : -1, back: moving && w.dx + w.dy < 0 && w.bang <= 0, horns: w.bang > 0 && !act, blink: w.blink < 0 });
         c.restore();
-        if (act && ['guitar', 'bass', 'sing', 'drum'].includes(act)) this.note(q.X, q.Y - 58, t + zm.i * .37, zm.i);
+        if (act && ['guitar', 'bass', 'sing', 'drum'].includes(act)) this.note(q.X, q.Y - 58, w.phase / 5.5 + zm.i * .37, zm.i);
       } });
     }
     things.sort((a, b) => a.k - b.k).forEach((q) => q.draw());
@@ -799,7 +804,7 @@ export class FarmGame {
   }
   /** A music note drifting up from whoever is playing */
   private note(x: number, y: number, t: number, n: number) {
-    const k = (t * .55) % 1, c = this.c; if (calm()) return;
+    const k = (t * .55) % 1, c = this.c;
     c.save(); c.globalAlpha = Math.sin(k * Math.PI); c.translate(x + 16 + Math.sin(k * 5 + n) * 6, y - k * 26); c.fillStyle = ['#ffd04a', '#8fe3ff', '#ff9ad0', '#c9f29b'][n % 4]; c.strokeStyle = INK; c.lineWidth = 1.6;
     c.beginPath(); c.moveTo(2.2, 0); c.lineTo(2.2, -10); c.quadraticCurveTo(3, -7, 7, -6); c.stroke(); c.beginPath(); c.ellipse(-.5, .5, 3.4, 2.6, -.4, 0, Math.PI * 2); c.stroke(); c.fill(); c.strokeStyle = c.fillStyle; c.lineWidth = .8; c.beginPath(); c.moveTo(2.2, 0); c.lineTo(2.2, -10); c.quadraticCurveTo(3, -7, 7, -6); c.stroke(); c.restore();
   }

@@ -78,7 +78,7 @@ Code: https://github.com/jfields-commits/band-tab-studio (branch `main`).
   zombies are sleepy and cute: big round heads on tiny bodies, two half-shut white eyes with small pupils, rosy cheeks, studded vest, metalhead headgear
   (Joe picked this as "B1"; he did not like long hair, a hidden eye or a grungy face). Original designs only, never copies of another game's characters.
   Zombies always have something to do (Joe's rule): gigs (Band menu: lineup, fans, skill, gig-only finds), farm jobs (`runJobs`: worked out from the clock, also while
-  away, so it never needs its own save) and using decorations (`spots()` in farm.ts). Next, in this order: combining zombies with rare genre zombies and rare crops, then battle of the bands.
+  away, so it never needs its own save) and using decorations (`spots()` in farm.ts). "Reduce motion" only stops sparkles, swaying and light shows, never what the zombies do. Next, in this order: combining zombies with rare genre zombies and rare crops, then battle of the bands.
   It never polls: a farm is saved about 12 s after a change and on leaving, and friends' farms load when opened. Planned for version 2: rare crop
   mutations (like a 7-string tree) and rare zombies in the clothes of different metal genres.
 
