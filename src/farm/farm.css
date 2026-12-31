@@ -968,3 +968,167 @@ body.farm-open .update-bar { z-index: 10125; }
 .fr-fest { background: #fffaf0; border: 3px solid var(--edge); border-radius: 14px; padding: 12px 14px; margin: 8px 0; display: grid; gap: 7px; justify-items: start; }
 .fr-fest h3, .fr-fest p { margin: 0; }
 .fr-fest.live { background: #ffe9a8; }
+/* ---------- version 4: orders, band name, venue, label, farewell ---------- */
+.fr-tabs {
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+  padding-bottom: 3px;
+}
+.fr-tabs::-webkit-scrollbar {
+  display: none;
+}
+.fr-tabs > * {
+  flex: none;
+}
+.fr-friend canvas.fr-logo,
+.fr-make canvas.fr-logo {
+  background: none;
+  border: 0;
+}
+.farm div.fr-bandrow {
+  margin-bottom: 9px;
+}
+.fr-tray .fr-cards + .fr-friend {
+  margin-top: 4px;
+}
+.farm input.fr-input {
+  width: 100%;
+  min-height: 42px;
+  margin-bottom: 7px;
+  padding: 6px 11px;
+  font: inherit;
+  font-size: 16px;
+  color: var(--ink);
+  background: #fffaea;
+  border: 2.5px solid var(--edge);
+  border-radius: 11px;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.fr-orders {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
+  gap: 8px;
+}
+.fr-order,
+.fr-act {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px;
+  background: #fffaea;
+  border: 2.5px solid var(--edge);
+  border-radius: 13px;
+}
+.fr-order > div,
+.fr-act > div {
+  flex: 1;
+  min-width: 0;
+}
+.fr-order b,
+.fr-order small,
+.fr-act b,
+.fr-act small {
+  display: block;
+}
+.fr-order canvas,
+.fr-act canvas {
+  flex: none;
+  background: #8ac24e;
+  border: 2px solid var(--edge);
+  border-radius: 10px;
+}
+.fr-order.ok {
+  background: #d9f0a3;
+}
+.fr-order.empty {
+  flex-direction: column;
+  justify-content: center;
+  gap: 2px;
+  min-height: 78px;
+  background: none;
+  border: 2.5px dashed #b79c6b;
+}
+.fr-order .fr-long,
+.fr-act .fr-long {
+  height: 11px;
+  margin: 4px 0;
+}
+.fr-act {
+  margin-bottom: 8px;
+  align-items: flex-start;
+}
+.fr-push,
+.fr-pickrow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 5px;
+}
+.fr-pickrow {
+  margin: 0 0 9px;
+}
+.fr-send.fr-flat {
+  position: static;
+  margin: 0 0 9px;
+  border: 0;
+  border-radius: 11px;
+}
+.fr-tray h3.fr-sub {
+  margin: 10px 2px 6px;
+  font-size: 15px;
+  color: var(--ink);
+}
+.fr-lineup {
+  display: flex;
+  justify-content: center;
+  gap: 5px;
+  margin: 8px 0;
+}
+.fr-lineup canvas {
+  background: #8ac24e;
+  border: 2px solid var(--edge);
+  border-radius: 10px;
+}
+.fr-two {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-bottom: 9px;
+}
+.fr-two > div {
+  padding: 8px 10px;
+  background: #fffaea;
+  border: 2px solid #c99a55;
+  border-radius: 11px;
+}
+.fr-two ul {
+  margin: 4px 0 0;
+  padding-left: 17px;
+  font-size: 13px;
+  font-weight: 600;
+  color: #55434f;
+}
+@media (max-width: 640px) {
+  .fr-tabs.fr-many {
+    flex-wrap: nowrap;
+  }
+  .farm div.fr-friend:not(:has(.fr-part)) {
+    flex-wrap: nowrap;
+  }
+  .fr-make canvas.fr-logo {
+    display: block;
+    margin: 0 auto;
+    zoom: 0.7;
+  }
+}
+.fr-send {
+  z-index: 3;
+}
+@media (min-width: 641px) {
+  .fr-tabs {
+    flex-wrap: wrap;
+  }
+}

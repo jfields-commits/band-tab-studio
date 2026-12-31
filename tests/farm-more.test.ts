@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CROPS, GENRES, STOPS, addZombie, battle, cleanFarm, combine, expand, finishGig, growthBonus, harvest, isAway, isRare, itemAt, jobMs, levelOf, mixCost, newFarm, place, planGig, plant, plotCount, plotLimit, progressOf, readyAt, remove, runJobs, skillOf, startGig, takeGifts, venueOf, type Farm } from '../src/farm/rules';
+import { CROPS, GENRES, STOPS, addZombie, battle, cleanFarm, combine, expand, finishGig, genreOf, growthBonus, harvest, isAway, isRare, itemAt, jobMs, levelOf, mixCost, newFarm, place, planGig, plant, plotCount, plotLimit, progressOf, readyAt, remove, runJobs, skillOf, startGig, takeGifts, venueOf, type Farm } from '../src/farm/rules';
 import { EFFECTS, JUNK, MYTHS, PATHS, PEPPERS, bandTitle, buskNow, choosePath, clearJunk, crowdNow, junkTime, nameBand, orderHas, sendOrder, skipOrder, startBusk, stockOrders, stopBusk, takeTips, workCrowd } from '../src/farm/early';
 import { CLUB, LABEL, billsToday, busStops, closeShow, crowdFor, cutsDue, farewell, farewellNeeds, foundLabel, openDoors, ownBill, planTrip, prospects, pushBand, signBand, startTrip, takeCuts, underOf } from '../src/farm/big';
 import { festPay } from '../src/farm/late';
@@ -278,3 +278,13 @@ describe('the farewell tour', () => {
   });
 });
 void skillOf;
+
+describe('the bands of the day', () => {
+  it('are complete on every day of two years', () => {
+    const f = newFarm();
+    for (let d = 20_000; d < 20_730; d++) {
+      for (const p of prospects(d * 86_400_000)) { expect(genreOf(p.g)).toBeTruthy(); expect(p.name).not.toMatch(/undefined/); expect(p.tal).toBeGreaterThan(0); expect(p.fee).toBeGreaterThan(0); }
+      for (const b of billsToday(f, d * 86_400_000)) { expect(b.name).toBeTruthy(); expect(b.fee).toBeGreaterThan(0); expect(b.draw).toBeGreaterThan(0.6); expect(b.band.every((z) => !z.g || genreOf(z.g))).toBe(true); }
+    }
+  });
+});

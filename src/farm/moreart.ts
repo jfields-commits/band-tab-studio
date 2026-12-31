@@ -179,7 +179,7 @@ export function portalShape(c: C) {
   for (const s of [-1, 1]) for (let k = 0; k < 5; k++) shape(c, () => c.roundRect(s * 28 - 7, -9 - k * 10 + 1, 14, 10, 2.5), stone[k % 3], INK, 1.8);
   for (let k = 0; k < 7; k++) { const a = Math.PI + (k * Math.PI) / 6; c.save(); c.translate(Math.cos(a) * 28, -44 + Math.sin(a) * 25); c.rotate(a + Math.PI / 2); shape(c, () => c.roundRect(-7.5, -6.5, 15, 13, 2.5), stone[(k + 1) % 3], INK, 1.8); c.restore(); }
   for (const s of [-1, 1]) shape(c, () => { c.moveTo(s * 18, -68); c.quadraticCurveTo(s * 34, -74, s * 33, -94); c.quadraticCurveTo(s * 24, -82, s * 10, -76); c.closePath(); }, lin(c, 0, -94, 0, -68, '#fff3d6', '#c9a870'), INK, 2);
-  c.save(); c.translate(0, -58); c.scale(0.78, 0.78); shape(c, () => SKULL(c), '#f4f0e2', INK, 2.2); oval(c, -7, -17, 4.6, 5, '#ff5a2a', INK, 1.4); oval(c, 7, -17, 4.6, 5, '#ff5a2a', INK, 1.4); c.restore();
+  c.save(); c.translate(0, -58); c.scale(0.78, 0.78); shape(c, () => SKULL(c), '#f4f0e2', INK, 2.2); oval(c, -7, -17, 4.6, 5, '#ff5a2a', INK, 1.4); oval(c, 7, -17, 4.6, 5, '#ff5a2a', INK, 1.4); grin(c); c.restore();
   c.restore();
 }
 export function junkPile(c: C, v: number) {
@@ -210,7 +210,7 @@ export function underDeco(c: C, id: string): boolean {
     shape(c, () => c.ellipse(0, 4, 50, 25, 0, 0, TAU), '#5a5166', INK, 2.2); shape(c, () => c.ellipse(0, -4, 50, 25, 0, 0, TAU), '#857b96', INK, 2.2); shape(c, () => c.ellipse(0, -4, 42, 20, 0, 0, TAU), lin(c, 0, -24, 0, 16, '#ffd04a', '#ff7a2a', '#d8321a'), INK, 1.6);
     glow(c, 0, -8, 50, '#ff7a2a'); shape(c, () => c.roundRect(-10, -26, 20, 24, 4), '#857b96', INK, 2);
     for (const s of [-1, 1]) { st(c, [s * 9, -42, s * 22, -40, s * 25, -8], '#ff8a2a', 6); st(c, [s * 9, -42, s * 22, -40, s * 25, -8], '#ffe45c', 2.4); }
-    c.save(); c.translate(0, -22); c.scale(1.35, 1.35); shape(c, () => SKULL(c), '#f4f0e2', INK, 1.8); oval(c, -7, -17, 4.6, 5, '#ff7a2a', INK, 1.2); oval(c, 7, -17, 4.6, 5, '#ff7a2a', INK, 1.2); poly(c, [[0, -12], [2.4, -7.5], [-2.4, -7.5]], INK, null); c.restore(); return true;
+    c.save(); c.translate(0, -22); c.scale(1.35, 1.35); shape(c, () => SKULL(c), '#f4f0e2', INK, 1.8); oval(c, -7, -17, 4.6, 5, '#ff7a2a', INK, 1.2); oval(c, 7, -17, 4.6, 5, '#ff7a2a', INK, 1.2); grin(c); c.restore(); return true;
   }
   if (id === 'throne') {
     shadow(c, 26, 12); box(c, -0.42, -0.42, 0.84, 0.84, 0, 9, ['#6a6274', '#524a5c', '#3a3342']);
@@ -258,7 +258,12 @@ export function logoArt(c: C, s: number, l: Logo) {
 /** From the top right edge of the map to the bottom: x runs from the lot's edge outwards */
 export function road(c: C, n: number, season: string) {
   const [a, b, e] = season === 'winter' ? ['#cfd9e4', '#e6edf5', '#aebccb'] : season === 'fall' ? ['#a5713f', '#c08a52', '#7c5129'] : season === 'spooky' ? ['#7a5a44', '#957053', '#574030'] : ['#b98a52', '#d2a669', '#8f6536'];
-  const strip = (x0: number, x1: number, col: string, w = 0.09) => { c.beginPath(); for (let k = 0; k <= 60; k++) { const y = -14 + (k * (n + 30)) / 60; const [X, Y] = P(x0 + Math.sin(k * 1.9) * w, y); c.lineTo(X, Y); } for (let k = 60; k >= 0; k--) { const y = -14 + (k * (n + 30)) / 60; const [X, Y] = P(x1 + Math.sin(k * 2.3 + 1) * w, y); c.lineTo(X, Y); } c.closePath(); c.fillStyle = col; c.fill(); };
+  const N = 160, strip = (x0: number, x1: number, col: string, w = 0.05) => {
+    c.beginPath();
+    for (let k = 0; k <= N; k++) { const y = -14 + (k * (n + 30)) / N; c.lineTo(...P(x0 + Math.sin(y * 0.7) * w + Math.sin(y * 2.1) * w * 0.4, y)); }
+    for (let k = N; k >= 0; k--) { const y = -14 + (k * (n + 30)) / N; c.lineTo(...P(x1 + Math.sin(y * 0.8 + 2) * w + Math.sin(y * 1.9) * w * 0.4, y)); }
+    c.closePath(); c.fillStyle = col; c.fill();
+  };
   strip(n + 1.28, n + 2.82, e); strip(n + 1.36, n + 2.74, a); strip(n + 1.6, n + 1.86, b, 0.03); strip(n + 2.24, n + 2.5, b, 0.03);
 }
 export function signPost(c: C, name: string | null, logo: Logo | null) {
@@ -339,6 +344,8 @@ export function pathPin(c: C, id: string, s = 1) {
 }
 
 // ---------- the Underworld ----------
+/** Nose and teeth, so a skull reads as one */
+function grin(c: C) { poly(c, [[0, -12.5], [2.6, -7.8], [-2.6, -7.8]], INK, null); for (const x of [-4.5, 0, 4.5]) st(c, [x, -4.6, x, -0.6], INK, 1.6); }
 export function lavaTexture(c: C, s: number, floor: boolean) {
   reseed(floor ? 71 : 72);
   c.fillStyle = floor ? '#4a3448' : '#26161f'; c.fillRect(0, 0, s, s);
@@ -346,7 +353,7 @@ export function lavaTexture(c: C, s: number, floor: boolean) {
   for (let k = 0; k < 150; k++) { const x = rr(0, s), y = rr(0, s), r = rr(8, 30), col = floor ? ['#553c52', '#402c40', '#5d4359'][k % 3] : ['#301c27', '#1e1119', '#3a222c'][k % 3]; wrap(x, y, r, (X, Y) => { c.fillStyle = col; c.beginPath(); c.ellipse(X, Y, r, r * 0.5, 0, 0, 7); c.fill(); }); }
   for (let k = 0; k < (floor ? 5 : 16); k++) {
     let x = rr(0, s), y = rr(0, s); const p = [x, y]; for (let i = 0; i < 5; i++) { x += rr(-34, 34); y += rr(-14, 14); p.push(x, y); }
-    for (const [w, col] of (floor ? [[4, '#2a1826'], [1.6, '#c8421a']] : [[9, '#7a1a10'], [5, '#ff6a1a'], [2, '#ffd84a']]) as [number, string][]) wrap(p[0], p[1], 180, (X, Y) => { c.strokeStyle = col; c.lineWidth = w; c.lineJoin = c.lineCap = 'round'; c.beginPath(); for (let i = 0; i < p.length; i += 2) c.lineTo(p[i] - p[0] + X, p[i + 1] - p[1] + Y); c.stroke(); });
+    for (const [w, col] of (floor ? [[4, '#2a1826'], [1.6, '#c8421a']] : [[9, '#7a1a10'], [5, '#ff6a1a'], [2, '#ffd84a']]) as [number, string][]) wrap(p[0], p[1], 180, (X, Y) => { c.strokeStyle = col; c.lineWidth = w; c.lineJoin = c.lineCap = 'round'; const at = (i: number): [number, number] => [p[i * 2] - p[0] + X, p[i * 2 + 1] - p[1] + Y]; c.beginPath(); c.moveTo(X, Y); for (let i = 1; i < 5; i++) { const [a, b] = at(i), [d, e] = at(i + 1); c.quadraticCurveTo(a, b, (a + d) / 2, (b + e) / 2); } c.stroke(); });
   }
   if (floor) for (let k = 0; k < 40; k++) { const x = rr(4, s - 4), y = rr(4, s - 4); oval(c, x, y, rr(1, 2.6), rr(0.8, 1.5), '#6d5068', null); }
 }
@@ -361,7 +368,7 @@ export function crag(c: C, kind: number) {
   if (kind === 0) { shadow(c, 26, 11); poly(c, [[-24, 2], [-13, -34], [-7, -26], [1, -76], [10, -36], [16, -44], [25, 1], [0, 8]], lin(c, -22, 0, 22, 0, '#7a5a72', '#4f364a', '#2a1a2a'), INK, 2.2); st(c, [1, -70, -3, -34, 4, -8], '#2a1a2a', 2); st(c, [-9, -20, -4, -8, -8, 0], '#ff6a1a', 2.2); }
   if (kind === 1) { shadow(c, 28, 12); shape(c, () => { c.moveTo(-9, 3); c.quadraticCurveTo(-6, -20, -10, -44); c.lineTo(-24, -62); c.lineTo(-7, -54); c.lineTo(-3, -80); c.lineTo(3, -54); c.lineTo(21, -68); c.lineTo(9, -42); c.quadraticCurveTo(5, -18, 11, 3); c.closePath(); }, lin(c, -10, 0, 10, 0, '#5a4048', '#38262e', '#1c1016'), INK, 2.2); for (const [x, y] of [[-24, -62], [-3, -80], [21, -68]]) { glow(c, x, y, 13, '#ff7a2a'); oval(c, x, y, 3, 3.4, '#ffd04a', INK, 1.2); } }
   if (kind === 2) { shadow(c, 17, 7); for (const [x, r, h, col] of [[-6, -0.3, 19, '#5fd0ff'], [6, 0.3, 22, '#a98bff'], [0, 0, 29, '#ff7ad8']] as [number, number, number, string][]) { c.save(); c.translate(x, 0); c.rotate(r); poly(c, [[-4.5, 0], [-4.5, -h + 5], [0, -h], [4.5, -h + 5], [4.5, 0]], lin(c, -4, 0, 4, 0, light(col, 0.6), col, dark(col, 0.4)), INK, 1.6); c.restore(); } }
-  if (kind === 3) { shadow(c, 18, 7); for (const [x, y, s] of [[-9, 0, 0.6], [9, 1, 0.62], [0, -9, 0.7]]) { c.save(); c.translate(x, y); c.scale(s, s); shape(c, () => SKULL(c), '#e9e2cc', INK, 2.2); oval(c, -7, -17, 4.6, 5, INK, null); oval(c, 7, -17, 4.6, 5, INK, null); c.restore(); } }
+  if (kind === 3) { shadow(c, 18, 7); for (const [x, y, s] of [[-9, 0, 0.6], [9, 1, 0.62], [0, -9, 0.7]]) { c.save(); c.translate(x, y); c.scale(s, s); shape(c, () => SKULL(c), '#e9e2cc', INK, 2.2); oval(c, -7, -17, 4.6, 5, INK, null); oval(c, 7, -17, 4.6, 5, INK, null); grin(c); c.restore(); } }
   if (kind === 4) { shape(c, () => c.ellipse(0, 0, 30, 13, 0, 0, TAU), '#7a1a10', INK, 2); shape(c, () => c.ellipse(0, 1, 25, 10, 0, 0, TAU), lin(c, 0, -9, 0, 11, '#ffe45c', '#ff8a1a', '#e0401a'), null); glow(c, 0, 0, 30, '#ff7a2a'); oval(c, -8, 1, 5, 2.6, '#fff3a0', '#e0401a', 1); oval(c, 9, 3, 3.4, 1.8, '#fff3a0', '#e0401a', 1); }
 }
 export function chainPost(c: C) { shape(c, () => c.roundRect(-3.5, -24, 7, 26, 2), '#3a2a36', INK, 1.8); oval(c, 0, -26, 5, 5, '#8a7a88', INK, 1.7); }

@@ -2,7 +2,7 @@
 import { confirmBox, h, promptText, toast } from '../ui';
 import { fmt, listNames, roughly, timeLeft, PART_NAME, type FarmGame } from './farm';
 import { albumCover, ART_NAMES, BGS, pedestal, PAT_NAMES, statueFigure, toMetal } from './lateart';
-import { type Album, type Cover, type Fest, FEST, HALL, HALL_PERKS, type Legend, MAX_ALBUMS, RECORDS, ROYALTY_MS, actOf, canRetire, collectRoyalties, fameBonus, festLive, festPay, hasStage, placeStatue, planRecord, recordDone, recordOf, releaseRecord, retire, royaltiesDue, startRecord, statueOf } from './late';
+import { type Album, type Cover, type Fest, FEST, HALL, HALL_PERKS, type Legend, MAX_ALBUMS, RECORDS, ROYALTY_MS, actOf, actTitle, canRetire, collectRoyalties, fameBonus, festLive, festPay, hasStage, placeStatue, planRecord, recordDone, recordOf, releaseRecord, retire, royaltiesDue, startRecord, statueOf } from './late';
 import { MAX_BAND, PARTS, genreOf, isAway, skillOf, summary, type Farm } from './rules';
 import { pinInput } from './gate';
 import { farmCall, farmKey, farmPost, setFarmKey } from './key';
@@ -113,7 +113,7 @@ export function renderHall(g: G, t: HTMLElement, head: any, tabs: HTMLElement) {
     ...(perks.length ? [h('p', { class: 'fr-perk' }, perks.join(', '))] : []),
     ...(ready.length ? [h('div', { class: 'fr-friends' }, ...ready.map((z) => h('div', { class: 'fr-friend' }, g.face(z), h('span', null, h('b', null, z.name), h('small', null, `${z.g ? genreOf(z.g)!.name + ' · ' : ''}Skill ${HALL.skill}`)), g.partTag(z.part), g.btn('Retire', () => { void go(z.i); }, 'go'))))] : []),
     ...(f.fame.length ? [h('ul', { class: 'fr-shelf fr-legends' }, ...f.fame.map((l) => h('li', null, legendIcon(g, l), h('b', null, l.name), h('small', null, `${l.g ? genreOf(l.g)!.name + ', ' : ''}${PART_NAME[l.part].toLowerCase()}`),
-      statueOf(f, l.i) ? h('small', null, 'On the farm') : g.btn('Place statue', () => { g.pick('statue'); if (g.tool?.t === 'ghost') g.tool.h = l.i; g.refresh(); }))))]
+      statueOf(f, l.i) ? h('small', null, 'On the farm') : g.btn('Place statue', () => { if (g.view.up) g.goHome(); g.pick('statue'); if (g.tool?.t === 'ghost') g.tool.h = l.i; g.refresh(); }))))]
       : ready.length ? [] : [p('Nobody is ready yet. Gigs, battles and the practice garage build skill.')]));
   async function go(id: number) {
     const why = canRetire(f, id), z = f.zombies.find((q) => q.i === id);
@@ -131,7 +131,7 @@ export function renderFestival(g: G, t: HTMLElement, head: any, tabs: HTMLElemen
   const card = (q: Fest) => {
     const live = festLive(q, now), host = q.host === me, on = q.acts.some((a) => a.key === me), pay = festPay(q, me);
     return h('div', { class: 'fr-fest' + (live ? ' live' : '') }, h('h3', null, host ? 'Your festival' : `${q.name}’s festival`),
-      p(live ? `On now, ${timeLeft(q.end - now)} left` : `Starts in ${when(q.start - now)}`), p(`On the bill: ${listNames([...q.acts.map((a) => `${a.name}’s band`), 'Old Mort’s band'])}`),
+      p(live ? `On now, ${timeLeft(q.end - now)} left` : `Starts in ${when(q.start - now)}`), p(`On the bill: ${listNames([...q.acts.map(actTitle), 'Old Mort’s band'])}`),
       ...(pay ? [p(`You get ${fmt(pay.coins)} coins and ${pay.fans} fans when it’s over`)] : []),
       ...(host ? (live ? [] : [p('Tell your bandmates to send a band. Each one pays you both more.')]) : [
         ...(live || on ? [] : [g.btn('Send your band', () => { void g.fest({ play: q.id }, `Your band is on the bill at ${q.name}’s festival`); }, 'go', !actOf(f).length)]),
@@ -167,7 +167,7 @@ export function renderMyFarm(g: G, t: HTMLElement, head: any, tabs: HTMLElement)
     p('A copy of your farm is kept for each of the last 7 days you played.'), h('div', null, g.btn('Show saved copies', async () => {
       const r = await farmCall('?backups=1').catch(() => null);
       if (r?.status !== 200) { err.textContent = 'Can’t reach the server. Try again in a moment.'; return; }
-      back.replaceChildren(...(r.body.backups.length ? r.body.backups.map((b: any) => h('div', { class: 'fr-friend' }, h('span', null, h('b', null, new Date(b.at).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })), h('small', null, `Level ${b.level} · ${fmt(b.coins)} coins · ${b.zombies} zombies`)), g.btn('Go back to this', async () => {
+      back.replaceChildren(...(r.body.backups.length ? r.body.backups.map((b: any) => h('div', { class: 'fr-friend' }, h('span', null, h('b', null, (String(b.id).startsWith('farewell-') ? 'Before your farewell tour, ' : '') + new Date(b.at).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })), h('small', null, `Level ${b.level} · ${fmt(b.coins)} coins · ${b.zombies} zombies`)), g.btn('Go back to this', async () => {
         if (!(await confirmBox('Go back to this copy?', 'Your farm becomes what it was then. The farm you have now is kept as a copy too.', 'Go back'))) return;
         await g.save();
         const q = await post({ restore: b.id });

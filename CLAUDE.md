@@ -35,6 +35,10 @@ Code: https://github.com/jfields-commits/band-tab-studio (branch `main`).
   goal and is shared with the server; `late.ts` the late game (records, festival day, Hall of Fame); `world.ts` seasons, outfits, pets, rivals, visitors;
   `art.ts`, `props.ts`, `lateart.ts` draw everything with canvas paths; `farm.ts` is the screen, controls and saving; `lateui.ts` the late-game menus and
   "My farm"; `gate.ts` + `key.ts` the PIN screens and this device's farm key; `battle.ts` battle of the bands; `music.ts` its music.
+  Version 4 (Dec 30, 2026): `early.ts` (band name and logo, busking, mail orders, junk, specialties, mythic zombies) and `big.ts` (tour bus, own venue,
+  record label, Underworld, farewell tour) hold the rules, `moreart.ts` the drawings, `moreui.ts` the menus and the road. All their save data is in `farm.more`.
+  The Underworld is the same farm seen through `underOf(farm)`: its own `items` and `size`, everything else shared. In `farm.ts` use `this.land` for
+  building and planting and `this.mine` for the band, coins and goals.
   API: `netlify/functions/farm.mts` + `netlify/lib/farm.ts`.
   Part of this code was recovered on Dec 29, 2026 from a finished build (the source was only on Joe's PC), so some functions have short local names and `any`
   types. If the PC's own source turns up, don't push it over this: features, the server and saving moved on from there.
@@ -83,7 +87,7 @@ Code: https://github.com/jfields-commits/band-tab-studio (branch `main`).
   zombies are sleepy and cute: big round heads on tiny bodies, two half-shut white eyes with small pupils, rosy cheeks, studded vest, metalhead headgear
   (Joe picked this as "B1"; he did not like long hair, a hidden eye or a grungy face). Original designs only, never copies of another game's characters.
   Zombies always have something to do (Joe's rule): gigs (Band menu: lineup, fans, skill, gig-only finds), farm jobs (`runJobs`: worked out from the clock, also while
-  away, so it never needs its own save) and using decorations (`spots()` in farm.ts). "Reduce motion" only stops sparkles, swaying and light shows, never what the zombies do. Next, in this order: combining zombies with rare genre zombies and rare crops, then battle of the bands.
+  away, so it never needs its own save) and using decorations (`spots()` in farm.ts). "Reduce motion" only stops sparkles, swaying and light shows, never what the zombies do.
   It never polls: a farm is saved about 12 s after a change and on leaving, and friends' farms load when opened.
 - Riff Ranch progress must never be lost (Joe's rule), not by closing and reopening and not by an update of Tabulous:
   - A farm belongs to a permanent id, not to the sign-in name. A device proves it once with a 4-digit farm PIN and then keeps a key (`bts-farm-key`).
@@ -93,6 +97,8 @@ Code: https://github.com/jfields-commits/band-tab-studio (branch `main`).
   - **When a farm can hold something new:** add it to `cleanFarm`/`cleanLate`, raise `DATA_V` in `rules.ts`, and add a new fixture to
     `tests/farm-saves.test.ts`. Never change or delete old fixtures, never remove an id (crop, decoration, outfit, city) that farms may already have.
   - The server keeps a copy of each farm for the last 7 days played (Friends → My farm → Show saved copies).
+  - The farm before a farewell tour is kept for good (`farm-backup/<id>/farewell-<n>`), and the tour only happens after the server confirmed that copy.
+    What a farewell keeps and resets is in `farewell()` in `big.ts` and listed for the player in `moreui.ts`: keep both the same.
 - Riff Ranch multiplayer: everyone who starts a farm is on everybody's friends list by itself. Each person only ever writes their own blobs
   (list at the top of `farm.mts`). Festival pay is worked out from server data and taken once (`paid` in the farm).
 

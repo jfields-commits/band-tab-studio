@@ -19,6 +19,7 @@ export interface View {
   key: string;
   kind: 'mine' | 'friend' | 'mort';
   left: number; gifts?: number;
+  up?: Farm; // set while looking at the Underworld: the farm above it
 }
 /** Somewhere to hang out: a decoration, and how to use it. at() is where the zombie is drawn, from the middle of the decoration. */
 export interface Spot {
@@ -46,12 +47,17 @@ export interface Walker {
   bang: number;
   blink: number;
 }
-import { DATA_V, countOf } from './rules';
+import { DATA_V, buildingOf, countOf, mixCost, rootOf } from './rules';
 import { DEMO } from '../base';
 import { HALL, type Act as FestAct, type Fest, MORT_ACT, festLive, placeStatue, recordDone, royaltiesDue, statueOf, takeFests } from './late';
 import { type Draft, describeFarm, renderFestival, renderHall, renderMyFarm, renderRecords, royalties, statuePic } from './lateui';
 import { stranger } from './lateart';
 import { farmCall, farmKey } from './key';
+import { EFFECTS, PEPPERS, canChoose, effectOf, hasG, junkTime, mythFrom, mythOf, ordersReady, pathOf, stockOrders, bandTitle, type Logo } from './early';
+import { CLUB, busStops, showDone, underOf } from './big';
+import { actTitle, type Player } from './late';
+import { chainPost, crag, hellPlot, lavaTexture, pathPin, pepperColor } from './moreart';
+import { bandRow, busButtons, buskRow, choose, cropIcon, drawBus, drawRoad, goDown, goUp, logoIcon, mythList, openJunk, pathBtn, renderClub, renderFarewell, renderLabel, renderNaming, renderOrders, renderPath, renderSending, renderTrip, roadThings, tapRoad, tripButton } from './moreui';
 export type Tool = { t: 'seed'; k: CropId } | { t: 'paint'; k: Item['k'] } | { t: 'ghost'; k: Item['k']; id?: number; x: number; y: number; flip: boolean; h?: number };
 export type Tray = 'seeds' | 'shop' | 'band' | 'goals' | 'friends' | 'visitor' | 'gift';
 export interface Float {
@@ -72,6 +78,9 @@ export const ACT_ICONS: Record<string, any> = { guitar: 'guitar', shred: 'guitar
 export const FLAT = ['vinyl', 'ramp', 'pond', 'barrel'];
 
 export const PART_NAME: Record<Part, string> = { guitar: 'Guitar', bass: 'Bass', drums: 'Drums', vocals: 'Vocals' };
+
+/** Ripe crops that light up the night */
+export const CROP_GLOWS: Record<string, any> = { tube: [[0, -22, 74, '#ffb45a']], ember: [[0, -22, 60, '#ff7a2a']], soul: [[0, -34, 66, '#5ff0d8']], hell: [[0, -34, 80, '#ff5a2a']] };
 
 export const RES = 2.5;
 
@@ -112,6 +121,15 @@ export const TALL: Record<string, any> = {
   surf: 72,
   studio: 96,
   statue: 84,
+  bus: 92,
+  venue: 132,
+  portal: 100,
+  junk: 40,
+  lavalamp: 58,
+  crystal: 52,
+  skullfount: 62,
+  throne: 68,
+  organ: 112,
 };
 
 /** "Reduce motion" on the device: no sparkles, swaying or light show. What zombies do is the game itself, so that keeps moving. */
@@ -214,7 +232,18 @@ export class FarmGame {
   picked: Item | null = null;
   pickedZombie: number | null = null;
   tray: Tray | null = null;
-  bandTab: 'gigs' | 'tour' | 'battle' | 'crew' | 'style' | 'combine' | 'records' | 'festival' | 'hall' = 'gigs';
+  bandTab: 'gigs' | 'tour' | 'battle' | 'crew' | 'style' | 'combine' | 'records' | 'festival' | 'hall' | 'venue' | 'label' | 'farewell' = 'gigs';
+  seedTab: 'crops' | 'orders' = 'crops';
+  naming: { name: string; logo: Logo } | null = null;
+  sending = false; // picking who plays by the road
+  choosing: number | null = null; // whose specialty
+  trip: { cities: string[]; ids: number[] } | null = null;
+  price = 1;
+  bands: { key: string; name: string; band: Player[] }[] = [];
+  bandsAt = 0;
+  clubTold = false;
+  keep = -1;
+  driving = 0; // when the bus started its lap down the road
   shopTab: any = 'things';
   friendTab: any = 'visit';
   giftTab: any = 'crop';
@@ -281,6 +310,10 @@ export class FarmGame {
   now() {
     return Date.now() + this.skew;
   }
+  /** What building and planting works on: the farm, or the one in the Underworld while you're down there */
+  get land(): Farm {
+    return this.view.kind === 'mine' ? this.view.farm : this.mine;
+  }
   // ---------- start and stop ----------
   async start() {
     // straight on the page: #app sits below some themes' own bars
@@ -335,7 +368,8 @@ export class FarmGame {
   }
   back() {
     if (!this.stageShow) {
-      if (this.view.kind !== 'mine') {
+      if (this.view.up) goUp(this);
+      else if (this.view.kind !== 'mine') {
         this.goHome();
       } else {
         this.onExit();
@@ -506,7 +540,7 @@ export class FarmGame {
     // everyone else on the bill watches from the front row
     const crowd = [...q.acts, MORT_ACT].filter((a) => a.key !== act.key).flatMap((a) => a.band).slice(0, 14);
     crowd.forEach((z, n) => { const col = n % 7, row = Math.floor(n / 7), gx = -1.7 + col * 0.56 + row * 0.25, gy = 1.95 + row * 0.55; crew(z, wx(gx, gy), wy(gx, gy), 1, mid + gx + gy, false, n); });
-    this.stageLabel = { text: `${act.name}’s band`, x: X, y: Y - 128 };
+    this.stageLabel = { text: actTitle(act), x: X, y: Y - 128 };
   }
   stageLabel: { text: string; x: number; y: number } | null = null;
   adopt(f: Farm, rev: number) {
@@ -515,7 +549,9 @@ export class FarmGame {
     this.dirty = false;
     this.touched = false;
     if (this.view.kind === 'mine') {
-      this.view.farm = f;
+      const down = !!this.view.up && !!f.more?.under;
+      this.view.up = down ? f : undefined;
+      this.view.farm = down ? underOf(f) : f;
       this.syncWalkers();
       this.picked = null;
       if (this.tool?.t === 'ghost' && this.tool.id) this.tool = null;
@@ -537,7 +573,9 @@ export class FarmGame {
       o.length === 1
         ? a.kind === 'note'
           ? `${a.by} signed your guestbook`
-          : `${a.by} left you a gift: ${giftName(a)}`
+          : a.kind === 'show'
+            ? `Your band played at ${a.by}’s venue: +${fmt(a.coins)} coins and 20 fans`
+            : `${a.by} left you a gift: ${giftName(a)}`
         : `${listNames(o.map((n) => n.by))} left you ${o.length} things. See your guestbook under Friends`,
       5500,
     );
@@ -613,6 +651,10 @@ export class FarmGame {
         this.changed(true);
       }
       this.lookAround();
+      const busy = !!this.tool || !!this.drag;
+      if (stockOrders(this.mine, now)) this.changed(true);
+      if (!busy && junkTime(this.mine, now)) { toast('Someone dumped junk on your lot. Tap it, there may be something good in there', 5_000); this.changed(true); }
+      if (showDone(this.mine, now) && !this.clubTold) { this.clubTold = true; toast('The show at your venue is over. Open Band, Venue', 6_000); this.refresh(); }
       if (recordDone(this.mine, now) && !this.recTold) {
         this.recTold = true;
         toast(`“${this.mine.rec!.name}” is ready to release! Open Band, Records`, 6_000);
@@ -627,7 +669,8 @@ export class FarmGame {
         this.refresh();
       }
     }
-    if (this.tray === 'band' && !this.booking && !this.draft && ((this.bandTab === 'gigs' && this.mine.gig && !gigDone(this.mine, now)) || (this.bandTab === 'records' && this.mine.rec && !recordDone(this.mine, now)))) {
+    if (this.tray === 'seeds' && this.seedTab === 'orders' && !this.picked) this.renderTray();
+    else if (this.tray === 'band' && !this.booking && !this.draft && !this.naming && !this.sending && !this.trip && ((this.bandTab === 'gigs' && this.mine.gig && !gigDone(this.mine, now)) || (this.bandTab === 'records' && this.mine.rec && !recordDone(this.mine, now)) || (this.bandTab === 'venue' && this.mine.more?.club?.show && !showDone(this.mine, now)))) {
       this.renderTray();
     } else {
       if (this.view.kind === 'mine') {
@@ -749,6 +792,8 @@ export class FarmGame {
     this.mixing = [];
     this.made = null;
     this.draft = null;
+    this.shut();
+    this.driving = 0;
     this.bubble = null;
     this.floats = [];
     this.walkers.clear();
@@ -761,8 +806,16 @@ export class FarmGame {
     this.syncWalkers();
     this.lookAround();
     this.fitCamera();
-    this.canvas.setAttribute('aria-label', v.kind === 'mine' ? 'Your farm' : `${v.name}’s farm`);
+    this.canvas.setAttribute('aria-label', (v.up ? 'The Underworld on ' : '') + (v.kind === 'mine' ? (v.up ? 'your farm' : 'Your farm') : `${v.name}’s farm`));
     this.refresh();
+  }
+  /** Closes the menus inside menus */
+  shut() {
+    this.naming = null;
+    this.sending = false;
+    this.choosing = null;
+    this.trip = null;
+    this.keep = -1;
   }
   goHome() {
     this.show({ farm: this.mine, name: this.user, key: '', kind: 'mine', left: 0 });
@@ -900,7 +953,7 @@ export class FarmGame {
   levelCheck(before?: any) {
     let { level } = levelOf(this.mine.xp);
     if (level <= before) return;
-    let news = CROPS.filter((c) => c.level > before && c.level <= level && (!c.season || c.season === seasonAt(this.now()))).map((c) => c.name);
+    let news = CROPS.filter((c) => c.level > before && c.level <= level && !c.realm && (!c.season || c.season === seasonAt(this.now()))).map((c) => c.name);
     toast(`Level ${level}! ${news.length ? 'New seeds: ' + news.join(', ') : `You can have ${plotLimit(this.mine)} plots now`}`, 5_000);
   }
   act(fn: () => string): boolean {
@@ -917,7 +970,8 @@ export class FarmGame {
   reap(it?: any) {
     let o = it.c?.k,
       before = levelOf(this.mine.xp).level,
-      r: any = harvest(this.mine, it, this.now());
+      wide = o === 'melon' ? 1 : 0.5,
+      r: any = harvest(this.land, it, this.now());
     if (r) {
       if (r.zombie) {
         this.walkers.set(r.zombie.i, { ...this.walkerAt(it.x, it.y), bang: 2.6, wait: 3 });
@@ -927,7 +981,9 @@ export class FarmGame {
         }
         this.float(it.x + 0.5, it.y + 0.5, `+${r.xp} xp`, '#c9f29b');
       } else {
-        this.float(it.x + 0.5, it.y + 0.5, `+${fmt(r.coins)}${r.rare ? '!' : ''}`, r.rare ? '#ff9ad0' : '#ffe08a');
+        const fx = r.effect !== undefined ? EFFECTS[r.effect] : null;
+        this.float(it.x + wide, it.y + wide, `+${fmt(r.coins)}${r.rare ? '!' : ''}${fx ? ' ' + fx.name : ''}`, r.rare ? '#ff9ad0' : (fx?.color ?? '#ffe08a'));
+        if (r.set) toast(`A full pedalboard! All ${EFFECTS.length} effects: +${fmt(PEPPERS.coins)} coins and a rare pick`, 6_000);
         if (r.fresh && o) {
           this.foundRare(o, true);
         }
@@ -938,8 +994,8 @@ export class FarmGame {
   }
   action(x?: any, y?: any) {
     if (this.view.kind !== 'mine') return null;
-    let f = this.mine,
-      it = itemAt(f, x, y),
+    let f = this.land,
+      it = rootOf(f, itemAt(f, x, y)),
       t = this.tool;
     return it && isReady(it.c, this.now())
       ? () => this.reap(it)
@@ -972,12 +1028,12 @@ export class FarmGame {
       return;
     }
     if (t) {
-      let it2 = itemAt(f, x, y);
+      let it2 = rootOf(f, itemAt(f, x, y));
       if (it2?.c) {
         this.growTip(it2);
       } else {
         if (t.t === 'seed') {
-          this.say(it2?.k === 'plot' ? '' : 'Seeds go in a plot. Get more plots under Decorate');
+          this.say(it2?.k === 'plot' ? (t.k === 'melon' ? 'A melon needs 4 empty plots in a square' : '') : 'Seeds go in a plot. Get more plots under Decorate');
         } else {
           if (it2) {
             this.say('Something is in the way');
@@ -986,7 +1042,8 @@ export class FarmGame {
       }
       return;
     }
-    let z = this.guest && this.view.kind === 'mine' ? this.guest : null;
+    if (!this.view.up && !itemAt(f, x, y) && tapRoad(this, w)) return;
+    let z = this.guest && this.view.kind === 'mine' && !this.view.up ? this.guest : null;
     if (z && Math.abs(w.x - wx(z.x + 0.5, z.y + 0.5)) < 18 && w.y > wy(z.x + 0.5, z.y + 0.5) - 86 && w.y < wy(z.x + 0.5, z.y + 0.5) + 8) {
       this.clear();
       this.tray = 'visitor';
@@ -1009,14 +1066,18 @@ export class FarmGame {
       this.refresh();
       return;
     }
-    let it = itemAt(f, x, y) ?? this.decoUnder(w);
+    let it = rootOf(f, itemAt(f, x, y)) ?? this.decoUnder(w);
     this.picked = null;
     this.pickedZombie = null;
     this.pickedPet = null;
     if (this.view.kind !== 'mine') {
       if (it?.c) {
-        this.water(it);
-      }
+        if (this.view.up) this.growTip(it);
+        else this.water(it);
+      } else if (it?.k === 'portal' && f.more?.under) {
+        goDown(this);
+        return;
+      } else if (it?.k === 'bus' && !f.gig?.stops) this.driving = Date.now();
       this.refresh();
       return;
     }
@@ -1027,10 +1088,17 @@ export class FarmGame {
         this.picked = it;
         this.tray = 'seeds';
       } else {
-        if (it) {
+        if (it?.k === 'junk') {
+          this.tray = null;
+          openJunk(this, it);
+        } else if (it) {
           this.picked = it;
           this.tray = null;
-          if (it.k === 'merch' && tillNow(f, this.now()) >= 10) {
+          if (it.k === 'venue' && showDone(f, this.now())) {
+            this.picked = null;
+            this.tray = 'band';
+            this.bandTab = 'venue';
+          } else if (it.k === 'merch' && tillNow(f, this.now()) >= 10) {
             this.collect();
           } else if (it.k === 'studio' && royaltiesDue(f, this.now()) >= 10) royalties(this);
         } else {
@@ -1073,7 +1141,7 @@ export class FarmGame {
     }
     // start in the middle of the screen, or the nearest free spot to it
     const m = this.tileAt(this.toWorld(this.w / 2, this.h / 2)),
-      f = this.mine;
+      f = this.land;
     let best = { x: Math.max(0, Math.min(f.size - 1, m.x)), y: Math.max(0, Math.min(f.size - 1, m.y)), flip: false },
       dist = Infinity;
     for (const flip of [false, true])
@@ -1093,7 +1161,7 @@ export class FarmGame {
     const t = this.tool;
     if (t?.t !== 'ghost') return;
     const s = sizeOf(t.k, t.flip),
-      n = this.mine.size;
+      n = this.land.size;
     t.x = Math.max(0, Math.min(n - s.w, x - Math.floor((s.w - 1) / 2)));
     t.y = Math.max(0, Math.min(n - s.d, y - Math.floor((s.d - 1) / 2)));
     this.refresh();
@@ -1101,7 +1169,7 @@ export class FarmGame {
   confirmGhost() {
     const t = this.tool;
     if (t?.t !== 'ghost') return;
-    const ok = this.act(() => (t.id ? move(this.mine, t.id, t.x, t.y, t.flip) : t.h ? placeStatue(this.mine, t.h, t.x, t.y, t.flip) : place(this.mine, t.k, t.x, t.y, t.flip)));
+    const ok = this.act(() => (t.id ? move(this.land, t.id, t.x, t.y, t.flip) : t.h ? placeStatue(this.mine, t.h, t.x, t.y, t.flip) : place(this.land, t.k, t.x, t.y, t.flip)));
     if (!ok) return;
     if (!t.id) {
       const s = sizeOf(t.k, t.flip);
@@ -1294,7 +1362,7 @@ export class FarmGame {
       for (let y = it.y - 1; y <= it.y + s.d; y++) if ((x < it.x || y < it.y || x >= it.x + s.w || y >= it.y + s.d) && !this.blocked(x, y)) out.push([x, y]);
     return out;
   }
-  farmAct = (t?: any) => (t?.job === 'water' ? 'water' : t?.g === 'beat' ? 'stomp' : 'pick');
+  farmAct = (t?: any) => (t?.job === 'water' ? 'water' : hasG(t ?? {}, 'beat') ? 'stomp' : 'pick');
   decide(id?: any, w?: any) {
     let f = this.view.farm,
       z = f.zombies.find((q) => q.i === id);
@@ -1373,12 +1441,13 @@ export class FarmGame {
         }
       }
     }
-    let r = z?.g && GENRE_ACTS[z.g];
+    let own = mythOf(z?.g)?.of.find((q) => GENRE_ACTS[q]) ?? z?.g,
+      r = own && GENRE_ACTS[own];
     if (r && Math.random() < 0.35) {
       let l = this.spots().find(
           (u: any) =>
-            u.act === (z!.g === 'beat' ? 'lift' : r) &&
-            f.items.some((b) => b.i === u.item && b.k === GENRE_SPOTS[z!.g!]) &&
+            u.act === (own === 'beat' ? 'lift' : r) &&
+            f.items.some((b) => b.i === u.item && b.k === GENRE_SPOTS[own!]) &&
             ![...this.walkers.values()].some((b) => b.spot?.item === u.item && b.spot!.slot === u.slot),
         ),
         d = l && this.route(w, this.around(l.item));
@@ -1527,7 +1596,7 @@ export class FarmGame {
     return null;
   }
   lookAround() {
-    let t = this.view.kind === 'mine' ? visitorNow(this.mine, this.now()) : null,
+    let t = this.view.kind === 'mine' && !this.view.up ? visitorNow(this.mine, this.now()) : null,
       o = this.view.farm.size;
     if (!t) {
       if (this.guest && this.tray === 'visitor') {
@@ -1556,13 +1625,15 @@ export class FarmGame {
   playing() {
     if (this.stageShow) return this.stageShow.voices();
     const act = this.onStage();
-    if (act) return act.band.map((z) => ({ part: z.part, g: z.g }));
+    if (act) return act.band.map((z) => ({ part: z.part, g: mythOf(z.g)?.of[0] ?? z.g }));
     let t = [];
+    const busker = !this.view.up && this.view.farm.zombies.find((z) => z.i === this.view.farm.more?.busk?.z);
+    if (busker) t.push({ part: busker.part, g: mythOf(busker.g)?.of[0] ?? busker.g });
     for (let o of this.view.farm.zombies) {
       let a = this.walkers.get(o.i),
         n = a && a.busy > 0 && a.act ? ACT_ICONS[a.act] : undefined;
       if (n) {
-        t.push({ part: n, g: o.g });
+        t.push({ part: n, g: mythOf(o.g)?.of[0] ?? o.g });
       }
     }
     return t;
@@ -1587,7 +1658,7 @@ export class FarmGame {
       }
   }
   stepWalkers(dt?: any) {
-    let o = new Map(this.view.farm.zombies.map((a) => [a.i, a.g === 'thrash' ? 1.8 : a.g === 'doom' ? 0.5 : 1]));
+    let o = new Map(this.view.farm.zombies.map((a) => [a.i, hasG(a, 'thrash') ? 1.8 : hasG(a, 'doom') ? 0.5 : 1]));
     for (let [id, w] of this.walkers) {
       w.bang = Math.max(0, w.bang - dt);
       w.blink -= dt;
@@ -1872,6 +1943,42 @@ export class FarmGame {
     }
     return this.grass[i];
   }
+  lava: CanvasPattern[] = [];
+  /** The Underworld's floor and what glows around it */
+  drawUnder(n: number, tl: { x: number; y: number }, br: { x: number; y: number }) {
+    const c = this.c, tex = (floor: boolean) => {
+      const i = floor ? 1 : 0;
+      if (!this.lava[i]) {
+        const img = document.createElement('canvas'), k = 2;
+        img.width = img.height = 512 * k;
+        const q = img.getContext('2d')!;
+        q.scale(k, k);
+        lavaTexture(q, 512, floor);
+        this.lava[i] = c.createPattern(img, 'repeat')!;
+        this.lava[i].setTransform(new DOMMatrix([1 / k, 0, 0, 1 / k, 0, 0]));
+      }
+      return this.lava[i];
+    }, lot = (q: number, dy = 0) => { c.beginPath(); c.moveTo(0, -q * 0.5 + dy); c.lineTo((n * TW) / 2 + q, (n * TH) / 2 + dy); c.lineTo(0, n * TH + q * 0.5 + dy); c.lineTo((-n * TW) / 2 - q, (n * TH) / 2 + dy); c.closePath(); };
+    c.fillStyle = tex(false);
+    c.fillRect(tl.x, tl.y, br.x - tl.x, br.y - tl.y);
+    lot(10, 26); c.fillStyle = '#ff6a1a55'; c.fill();
+    lot(6, 20); c.fillStyle = '#1a0d16'; c.fill();
+    lot(6, 9); c.fillStyle = '#2f1d2c'; c.fill();
+    lot(4); c.fillStyle = tex(true); c.fill();
+    c.strokeStyle = '#7d6078'; c.lineWidth = 2.4; c.stroke();
+  }
+  crags: { size: number; list: [number, number, number][] } | null = null;
+  cragsOf(n: number) {
+    if (this.crags?.size !== n) {
+      const list: [number, number, number][] = [];
+      for (let x = -9; x < n + 10; x++) for (let y = -9; y < n + 10; y++) {
+        const back = x < -1 || y < -1, front = Math.max(x - n, y - n), r = hash(x + 9, y + 33) % 100, k = (hash(x + 9, y + 33) >> 8) % 100;
+        if (back && front < 1 ? r < 24 : front >= 1 && r < 11) list.push([x + (k % 7) / 9, y + (k % 5) / 7, back && front < 1 ? (k < 40 ? 0 : k < 62 ? 1 : k < 78 ? 2 : k < 88 ? 3 : 4) : k < 45 ? 2 : k < 62 ? 3 : 4]);
+      }
+      this.crags = { size: n, list: list.sort((a, b) => a[0] + a[1] - b[0] - b[1]) };
+    }
+    return this.crags.list;
+  }
   drawGround() {
     let n = this.view.farm.size,
       W = n * TW + 60,
@@ -1957,6 +2064,7 @@ export class FarmGame {
             h1 = hash(x + 40, y + 71),
             r = h1 % 100,
             k = (h1 >> 7) % 100;
+          if (x >= n - 1 && x <= n + 3 && y < n + 14) continue; // the road
           const back = out >= 1 && front < 2,
             far = front >= 6;
           const tall = k < 22 ? 0 : k < 40 ? 1 : k < 50 ? 2 : k < 62 ? 3 : k < 64 ? 4 : k < 66 ? 5 : k < 75 ? 10 : LOW_WOODS[k % 4];
@@ -2023,8 +2131,13 @@ export class FarmGame {
     }
     let o = decoOf(k),
       half = ((o!.w + o!.d) * TW) / 4 + 26,
-      k2 = BUILDINGS[k] && s > 1 ? k + s : k,
-      g = this.season === 'winter' && !FLAT.includes(k);
+      k2 = (BUILDINGS[k] || k === 'junk') && s > 1 ? k + s : k,
+      g = this.season === 'winter' && !FLAT.includes(k) && !this.view.up;
+    if (k === 'bus') {
+      drawBus(this, s, this.view.farm.more?.bus ?? { paint: 0, stripe: 0 });
+      c.restore();
+      return;
+    }
     this.sprite('d-' + k2 + (g ? '*' : ''), half, TALL[k] + 34 + (o!.w + o!.d) * 9, half / 2 + 18, (q: any) => deco(q, k2), g ? (x: any) => snowOver(x, RES) : undefined);
     if (k !== 'stage') {
       decoLive(c, k, t);
@@ -2065,7 +2178,8 @@ export class FarmGame {
       now = this.now(),
       s = v.kind === 'mine',
       f2 = seasonAt(now),
-      l = weatherAt(now) === 'rain';
+      under = !!v.up,
+      l = weatherAt(now) === 'rain' && !under;
     if (f2 !== this.season) {
       this.season = f2;
       this.grass = [];
@@ -2079,13 +2193,18 @@ export class FarmGame {
     let tl = this.toWorld(0, 0),
       br = this.toWorld(this.w, this.h),
       seen = (X?: any, Y?: any, m = 60) => X > tl.x - m && X < br.x + m && Y > tl.y - m / 2 && Y < br.y + m * 1.6,
-      pines = this.woodsOf(f.size),
+      pines = under ? this.cragsOf(f.size) : this.woodsOf(f.size),
       drawPine = ([x, y, kind]: any) => {
         let X = wx(x, y),
           Y = wy(x, y);
         if (!seen(X, Y, 90)) return;
         c.save();
         c.translate(X, Y);
+        if (under) {
+          this.sprite('crag' + kind, 48, 112, 24, (q: any) => crag(q, kind));
+          c.restore();
+          return;
+        }
         let N = hash(Math.floor(x), Math.floor(y)) % 4,
           q = d === 'fall' && kind < 4;
         this.sprite(
@@ -2098,15 +2217,27 @@ export class FarmGame {
         );
         c.restore();
       };
-    c.fillStyle = this.grassOf(false);
-    c.fillRect(tl.x, tl.y, br.x - tl.x, br.y - tl.y);
+    if (under) this.drawUnder(f.size, tl, br);
+    else {
+      c.fillStyle = this.grassOf(false);
+      c.fillRect(tl.x, tl.y, br.x - tl.x, br.y - tl.y);
+    }
     let behind = (p?: any) => p[0] < f.size && p[1] < f.size;
     for (let p of pines) {
       if (behind(p)) {
         drawPine(p);
       }
     }
-    this.drawGround();
+    if (!under) {
+      this.drawGround();
+      drawRoad(this, f2);
+    } else
+      for (let i = 0; i <= f.size; i += 2) for (const [x, y] of i ? [[i, 0], [0, i]] : [[0, 0]]) {
+        c.save();
+        c.translate(wx(x, y), wy(x, y));
+        this.sprite('chain', 8, 34, 6, chainPost);
+        c.restore();
+      }
     let t0 = this.tool;
     if (t0) {
       this.drawGrid(f.size);
@@ -2114,9 +2245,11 @@ export class FarmGame {
     if (this.hover && !this.drag && t0?.t !== 'ghost' && this.hover.x >= 0 && this.hover.y >= 0 && this.hover.x < f.size && this.hover.y < f.size) {
       this.outline(this.hover.x, this.hover.y, 1, 1, '#ffffff26', '#fff3d688');
     }
-    let things = [];
+    let things: { k: number; draw: () => void }[] = [];
+    if (!under) roadThings(this, t, things);
     for (let it of f.items) {
       if (t0?.t === 'ghost' && t0.id === it.i) continue;
+      if (it.k === 'bus' && (this.driving || f.gig?.stops)) continue;
       let s2 = sizeOf(it.k, it.f),
         X = wx(it.x + s2.w / 2, it.y + s2.d / 2),
         Y = wy(it.x + s2.w / 2, it.y + s2.d / 2);
@@ -2131,7 +2264,8 @@ export class FarmGame {
             if (it.k === 'vinyl') this.sprite('vinyl', 32, 18, 20, (q: any) => deco(q, 'vinyl'));
             else {
               let wet = l || !!it.c?.w || !!it.c?.r;
-              this.sprite('plot' + wet, 38, 24, 22, (q: any) => plotTile(q, wet));
+              if (under) this.sprite('hplot', 38, 24, 22, (q: any) => hellPlot(q, false));
+              else this.sprite('plot' + wet, 38, 24, 22, (q: any) => plotTile(q, wet));
             }
             c.restore();
             if (this.picked === it) {
@@ -2144,12 +2278,15 @@ export class FarmGame {
         let g2 = it.c,
           stage = isRare(it),
           p = growth(g2, now),
+          wide = g2.k === 'melon',
+          fx = g2.k === 'pepper' ? effectOf(it) : 0,
+          CY = Y + (wide ? TH / 2 : 0),
           stage2 = p >= 1 ? 3 : p > 0.55 ? 2 : p > 0.18 ? 1 : 0;
         things.push({
-          k: key,
+          k: key + (wide ? 1 : 0),
           draw: () => {
             c.save();
-            c.translate(X, Y);
+            c.translate(X, CY);
             if (stage2 === 3) {
               let b2 = Math.sin(t * 3 + it.x * 1.7 + it.y);
               c.scale(1 - b2 * 0.025, 1 + b2 * 0.035);
@@ -2158,10 +2295,11 @@ export class FarmGame {
                 c.transform(1, 0, Math.sin(t * 1.3 + it.x) * 0.035, 1, 0, 0);
               }
             }
-            this.sprite(`c-${g2.k}${stage2}${stage && stage2 === 3 ? 'r' : ''}`, 40, 98, 20, (q: any) => crop(q, g2.k, stage2, stage));
+            pepperColor.now = fx;
+            this.sprite(`c-${g2.k}${stage2}${stage && stage2 === 3 ? 'r' : ''}${fx || ''}`, 72, 122, 34, (q: any) => crop(q, g2.k, stage2, stage));
             c.restore();
             if (stage2 === 3) {
-              this.sparkle(X, Y - 52, t + it.x + it.y * 0.6);
+              this.sparkle(X, CY - (wide || g2.k === 'amptree' ? 74 : 52), t + it.x + it.y * 0.6);
             }
             if (stage && stage2 > 1) for (let [Ke, Wa] of ['#ffe45c', '#ff9ad0', '#8fe3ff'].entries()) this.sparkle(X - 34 + Ke * 18, Y - 26 - Ke * 17, t + Ke * 0.55 + it.x, Wa);
           },
@@ -2175,10 +2313,10 @@ export class FarmGame {
                 this.outline(it.x, it.y, s2.w, s2.d, '#ffffff40', '#fff3d6');
               }
               if (it.k === 'statue') this.drawStatue(it, X, Y);
-              else this.drawDecoAt(it.k, it.x, it.y, !!it.f, t, true, it.l);
-              if (s && ((it.k === 'merch' && tillNow(f, now) >= 10) || (it.k === 'studio' && royaltiesDue(f, now) >= 10))) {
+              else this.drawDecoAt(it.k, it.x, it.y, !!it.f, t, true, it.k === 'junk' ? 1 + (it.i % 3) : it.l);
+              if (s && ((it.k === 'merch' && tillNow(f, now) >= 10) || (it.k === 'studio' && royaltiesDue(f, now) >= 10) || (it.k === 'venue' && showDone(f, now)))) {
                 c.save();
-                c.translate(X, Y - (it.k === 'studio' ? 104 : 74) + Math.sin(t * 3) * 3);
+                c.translate(X, Y - (it.k === 'studio' ? 104 : it.k === 'venue' ? 140 : 74) + Math.sin(t * 3) * 3);
                 this.sprite('till', 16, 16, 16, (N: any) => coin(N, 13));
                 c.restore();
               }
@@ -2216,6 +2354,10 @@ export class FarmGame {
             horns: w.bang > 0 && !act,
             blink: w.blink < 0,
           });
+          if (zm.p && !act && !moving && !q.rot) {
+            c.translate(-7, -19);
+            this.sprite('pin' + zm.p, 6, 6, 6, (N: any) => pathPin(N, zm.p!, 0.5));
+          }
           if (act === 'drum' && !w.spot) {
             c.scale(0.95, 0.95);
             this.sprite('bucket', 16, 20, 16, noteBox);
@@ -2251,7 +2393,7 @@ export class FarmGame {
         },
       });
     }
-    if (this.guest && s) {
+    if (this.guest && s && !under) {
       let y = this.guest,
         T = VISITORS.find((O) => O.id === y.id),
         P = wx(y.x + 0.5, y.y + 0.5),
@@ -2282,7 +2424,12 @@ export class FarmGame {
       });
     }
     this.stageLabel = null;
-    this.drawFest(t, things);
+    if (!under) this.drawFest(t, things);
+    const show = !under && f.more?.club?.show, hall = show && buildingOf(f, 'venue');
+    if (show && hall && !showDone(f, now)) {
+      const q = sizeOf('venue', hall.f);
+      this.stageLabel ??= { text: `Tonight: ${show.name}`, x: wx(hall.x + q.w / 2, hall.y + q.d / 2), y: wy(hall.x + q.w / 2, hall.y + q.d / 2) - 124 };
+    }
     things.sort((a, b2) => a.k - b2.k).forEach((q) => q.draw());
     for (let p of pines) {
       if (!behind(p)) {
@@ -2291,15 +2438,32 @@ export class FarmGame {
     }
     if (t0?.t === 'ghost') {
       let s = sizeOf(t0.k, t0.flip),
-        ok = fits(this.mine, t0.k, t0.x, t0.y, t0.flip, t0.id);
+        ok = fits(this.land, t0.k, t0.x, t0.y, t0.flip, t0.id);
       this.outline(t0.x, t0.y, s.w, s.d, ok ? '#c9f29b80' : '#ff5d4a80', ok ? '#fff3d6' : '#ff5d4a');
       c.globalAlpha = 0.85;
       this.drawDecoAt(t0.k, t0.x, t0.y, t0.flip, t, false, f.items.find((P) => P.i === t0.id)?.l);
       c.globalAlpha = 1;
     }
-    this.night(t, f);
-    this.sky(t, now);
+    this.night(t, f, under);
+    if (under) this.embers(t);
+    else this.sky(t, now);
     this.labels();
+  }
+  /** Sparks drifting up through the Underworld */
+  embers(t: number) {
+    if (!t) return;
+    const c = this.c;
+    c.save();
+    c.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    for (let k = 0; k < 34; k++) {
+      const a = hash(k, 5) % 1000, b = hash(k, 9) % 1000, life = (t * (0.05 + (a % 7) / 120) + b / 1000) % 1;
+      c.globalAlpha = Math.sin(life * Math.PI) * 0.85;
+      c.fillStyle = k % 3 ? '#ff9a3a' : '#ffe06a';
+      c.beginPath();
+      c.arc((a / 1000) * this.w + Math.sin(t + k) * 16, this.h * (1.05 - life * 1.1), 1.4 + (k % 3) * 0.7, 0, 7);
+      c.fill();
+    }
+    c.restore();
   }
   sky(t?: any, o?: any) {
     let a = this.c,
@@ -2452,21 +2616,24 @@ export class FarmGame {
       c.fill();
     }
   }
-  night(t: number, f: Farm) {
-    const d = darkness();
+  night(t: number, f: Farm, under = false) {
+    const d = under ? 0.7 : darkness();
     if (d <= 0) return;
     const c = this.c,
       mix = (a: number) => Math.round(255 + (a - 255) * d);
     c.save();
     c.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
-    c.globalCompositeOperation = 'multiply';
+    if (!under) c.globalCompositeOperation = 'multiply';
+    else c.globalAlpha = 0;
     c.fillStyle = `rgb(${mix(158)},${mix(150)},${mix(222)})`;
     c.fillRect(0, 0, this.w, this.h);
     c.restore();
     c.save();
     c.globalCompositeOperation = 'lighter';
+    const now = this.now();
     for (const it of f.items) {
-      const gl = GLOWS[it.k];
+      const bright = it.c && CROP_GLOWS[it.c.k],
+        gl = bright && growth(it.c!, now) >= 1 ? bright : GLOWS[it.k];
       if (!gl) continue;
       const s = sizeOf(it.k, it.f),
         X = wx(it.x + s.w / 2, it.y + s.d / 2),
@@ -2536,7 +2703,7 @@ export class FarmGame {
       let w = this.walkers.get(z.i);
       if (w && this.pickedZombie === z.i) {
         let q = this.walkerPos(w);
-        say(z.name, q.X, q.Y - (z.wear?.hat ? 90 : z.g === 'hair' || z.g === 'doom' ? 80 : 68));
+        say(z.name, q.X, q.Y - (z.wear?.hat ? 90 : mythOf(z.g) ? 96 : z.g === 'hair' || z.g === 'doom' ? 80 : 68));
       }
     }
     for (let r of this.view.farm.pets) {
@@ -2566,6 +2733,8 @@ export class FarmGame {
     toast(text);
   }
   clear() {
+    this.shut();
+    this.seedTab = 'crops';
     this.tray = null;
     this.booking = null;
     this.draft = null;
@@ -2595,7 +2764,7 @@ export class FarmGame {
       e = this.el,
       home = v.kind === 'mine';
     this.root.classList.toggle('visiting', !home);
-    e.title.textContent = home ? 'Riff Ranch' : `${v.name}’s farm`;
+    e.title.textContent = v.up ? 'The Underworld' : home ? 'Riff Ranch' : `${v.name}’s farm`;
     e.level.textContent = `Level ${lv.level}`;
     e.bar.style.width = Math.round((lv.into / lv.need) * 100) + '%';
     e.coins.textContent = fmt(f.coins);
@@ -2605,6 +2774,7 @@ export class FarmGame {
     e.goal.hidden = !home || !!this.tray || !!this.tool;
     let s = weatherAt(this.now()),
       f2 = SEASON_NAMES[seasonAt(this.now())];
+    e.sky.hidden = !!v.up;
     e.sky.textContent = `${f2[0].toUpperCase()}${f2.slice(1)}${s === 'clear' ? '' : `, ${s}`}`;
     if (!e.note.childElementCount) {
       e.note.append(
@@ -2653,7 +2823,7 @@ export class FarmGame {
   }
   renderBar() {
     let t = this.tool,
-      f = this.mine,
+      f = this.land,
       v = this.view,
       out = [],
       note = (s?: any) => h('span', { class: 'fr-note' }, s);
@@ -2693,10 +2863,11 @@ export class FarmGame {
             h('small', null, `${moodOf(z).name}: ${moodOf(z).habit.toLowerCase()}${bestFriend(v.farm.zombies, z) ? `. Best friend: ${bestFriend(v.farm.zombies, z).name}` : ''}`),
           ),
           note(
-            `${z.name}: ${z.g ? genreOf(z.g)!.name + ', ' : ''}${PART_NAME[z.part].toLowerCase()}, skill ${skillOf(z.xp)}${z.job ? `, ${JOBS.find((j) => j.id === z.job)!.name.toLowerCase()}` : ''}`,
+            `${z.name}: ${z.g ? genreOf(z.g)!.name + ', ' : ''}${PART_NAME[z.part].toLowerCase()}, skill ${skillOf(z.xp)}${z.p && v.kind !== 'mine' ? `, ${pathOf(z.p)!.name.toLowerCase()}` : ''}${z.job ? `, ${JOBS.find((j) => j.id === z.job)!.name.toLowerCase()}` : ''}`,
           ),
           ...(v.kind === 'mine'
             ? [
+                ...pathBtn(this, z),
                 this.btn('Rename', () => {
                   this.rename(z.i);
                 }),
@@ -2762,10 +2933,17 @@ export class FarmGame {
               ? `Free zombies get ${f2} skill point${f2 === 1 ? '' : 's'} an hour`
               : i.k === 'studio'
                 ? f2 === 1 ? 'Records pay royalties for a week' : `Records get better and take ${(f2 - 1) * 15}% less time`
-                : `${fmt(tillPerHour(f, f2))} coins an hour, for up to 8 hours`;
+                : i.k === 'bus'
+                  ? `Up to ${busStops(f)} cities in one trip`
+                  : i.k === 'venue'
+                    ? `${CLUB.names[f2 - 1]} for ${fmt(CLUB.cap[f2 - 1])} people`
+                    : `${fmt(tillPerHour(f, f2))} coins an hour, for up to 8 hours`;
       out.push(
-        note(`${s!.name}, level ${f2}. ${h}`),
+        note(i.k === 'portal' ? s!.name : `${s!.name}, level ${f2}. ${h}`),
+        ...(i.k === 'portal' ? [this.btn('Go down', () => goDown(this), 'go')] : []),
         ...(d ? [this.btn(`Collect ${fmt(d)}`, () => (i.k === 'studio' ? royalties(this) : this.collect()))] : []),
+        ...(i.k === 'bus' ? busButtons(this) : []),
+        ...(i.k === 'venue' ? [this.btn('Book a show', () => { this.clear(); this.tray = 'band'; this.bandTab = 'venue'; this.refresh(); }, 'go')] : []),
         ...(i.k === 'studio' ? [this.btn('Records', () => { this.clear(); this.tray = 'band'; this.bandTab = 'records'; this.refresh(); })] : []),
         this.btn(`Sell for ${fmt(refundOf(i.k, i.l))}`, () => {
           this.sell(i);
@@ -2810,8 +2988,8 @@ export class FarmGame {
     } else {
       if (v.kind !== 'mine') {
         out.push(
-          note(v.left > 0 ? `Tap growing crops to water them: ${v.left} left today` : 'You’ve watered all you can today'),
-          ...(this.tray === 'gift'
+          note(v.up ? `Under ${v.name}’s farm` : v.left > 0 ? `Tap growing crops to water them: ${v.left} left today` : 'You’ve watered all you can today'),
+          ...(this.tray === 'gift' || v.up
             ? []
             : [
                 this.btn('Leave a gift', () => {
@@ -2820,10 +2998,12 @@ export class FarmGame {
                 }),
                 this.btn('Battle their band', () => this.challenge(v.name, v.farm)),
               ]),
+          ...(v.up ? [this.btn('Go up', () => goUp(this))] : []),
           this.btn('Go home', () => this.goHome(), 'go'),
         );
       }
     }
+    if (!out.length && v.kind === 'mine' && v.up && !this.tray) out.push(note('Everything glows down here'), this.btn('Go up', () => goUp(this), 'go'));
     this.el.bar2.replaceChildren(...out);
     this.el.bar2.hidden = !out.length;
   }
@@ -2867,7 +3047,7 @@ export class FarmGame {
       !(await confirmBox(`Sell the ${decoOf(it.k)!.name.toLowerCase()}?`, `You get ${fmt(refundOf(it.k, it.l))} coins, half of what it cost.`, 'Sell it'))
     )) {
       this.picked = null;
-      this.act(() => remove(this.mine, it.i));
+      this.act(() => remove(this.land, it.i));
       this.refresh();
     }
   }
@@ -2882,14 +3062,16 @@ export class FarmGame {
         this.icon(44, 38, draw),
         label,
       );
-    if (!d.childElementCount || d.dataset.on !== String(this.tray) + (this.mine.gig ? gigDone(this.mine, this.now()) : '')) {
+    let mail = ordersReady(this.mine),
+      on = String(this.tray) + (this.mine.gig ? gigDone(this.mine, this.now()) : '') + mail + !!this.view.up;
+    if (!d.childElementCount || d.dataset.on !== on) {
       let had = document.activeElement && d.contains(document.activeElement) ? [...d.children].indexOf(document.activeElement) : -1;
-      d.dataset.on = String(this.tray) + (this.mine.gig ? gigDone(this.mine, this.now()) : '');
+      d.dataset.on = on;
       d.replaceChildren(
         b2('seeds', 'Plant', (c: any) => {
           c.translate(22, 34);
           c.scale(0.72, 0.72);
-          crop(c, 'pick', 3);
+          crop(c, this.view.up ? 'ember' : 'pick', 3);
         }),
         b2('shop', 'Decorate', (c: any) => {
           c.translate(22, 30);
@@ -2910,6 +3092,7 @@ export class FarmGame {
           zombie(c, lookFor(1), { walk: 0, bang: 0, face: 1, back: false, horns: true, blink: false });
         }),
       );
+      if (mail) d.children[0].append(h('span', { class: 'fr-badge go' }, mail === 1 ? 'Order!' : `${mail} orders!`));
       if (this.mine.gig) {
         d.children[2].append(h('span', { class: 'fr-badge' + (gigDone(this.mine, this.now()) ? ' go' : '') }, gigDone(this.mine, this.now()) ? 'Back!' : 'Away'));
       }
@@ -2930,7 +3113,7 @@ export class FarmGame {
   }
   renderTray() {
     let t = this.el.tray,
-      f = this.mine,
+      f = this.land,
       kind = this.tray,
       level = levelOf(f.xp).level;
     t.hidden = !kind;
@@ -2943,23 +3126,27 @@ export class FarmGame {
     }
     let head = (title?: any, ...more: any) =>
       h('header', null, h('h2', null, title), ...more, h('button', { type: 'button', class: 'fr-x', 'aria-label': 'Close', onclick: () => this.clear() }, '✕'));
-    if (kind === 'seeds') {
+    const mail = ordersReady(this.mine), seedTabs = () => this.tabs(this.seedTab, [['crops', 'Crops'], ['orders', mail ? `Mail orders (${mail} ready)` : 'Mail orders']], (q: any) => { this.seedTab = q; });
+    if (kind === 'seeds' && this.seedTab === 'orders' && !this.view.up) renderOrders(this, t, head, seedTabs());
+    else if (kind === 'seeds') {
       let plot = this.picked?.k === 'plot' && !this.picked.c ? this.picked : null,
         cards2 = seasonAt(this.now()),
         level2 = (b?: any) => !!b.season && b.season !== cards2,
-        cards3 = [...CROPS]
+        cards3 = CROPS.filter((c) => c.realm === f.realm)
           .sort((b, m) => Number(level2(b)) - Number(level2(m)) || +!!f.bag[m.id] - +!!f.bag[b.id])
           .map((c) =>
             this.card(
               this.icon(74, 66, (q) => {
-                let s = c.id === 'pick' || c.id === 'vest' ? 0.92 : c.id === 'cymbal' ? 0.68 : 0.78;
+                let s = c.id === 'pick' || c.id === 'vest' ? 0.92 : c.id === 'cymbal' ? 0.68 : c.id === 'melon' ? 0.56 : c.id === 'amptree' ? 0.6 : c.id === 'soul' || c.id === 'hell' ? 0.68 : 0.78;
                 q.translate(c.id === 'vest' ? 33 : 37, 50 + 14 * (1 - s));
                 q.scale(s, s);
-                plotTile(q, false);
+                pepperColor.now = 3;
+                if (c.id === 'melon') for (const [x, y] of [[0, -16], [32, 0], [-32, 0], [0, 16]]) { q.save(); q.translate(x, y); plotTile(q, false); q.restore(); }
+                else if (c.realm) { q.fillStyle = '#4a3448'; q.fillRect(-99, -120, 198, 198); hellPlot(q, false); } else plotTile(q, false);
                 crop(q, c.id, 3);
               }),
               c.name,
-              [`${roughly(c.ms * (1 - growthBonus(f)))}${c.sell ? ` · sells for ${c.sell}${c.harvests > 1 ? ` ×${c.harvests}` : ''}` : ''}`, c.note],
+              [`${roughly(c.ms * (1 - growthBonus(f)))}${c.sell ? ` · sells for ${c.sell}${c.harvests > 1 && !c.again ? ` ×${c.harvests}` : ''}` : ''}`, c.note],
               level2(c) ? `In ${SEASON_NAMES[c.season!]}` : level < c.level ? `Level ${c.level}` : f.bag[c.id] ? `${f.bag[c.id]} free` : fmt(c.cost),
               () => {
                 this.tray = null;
@@ -2993,11 +3180,12 @@ export class FarmGame {
               ]
             : []),
         ),
+        ...(this.view.up || plot ? [] : [seedTabs()]),
         h('div', { class: 'fr-cards' }, ...cards3),
       );
     } else if (kind === 'visitor') this.renderVisitor(t, head);
     else if (kind === 'gift') this.renderGift(t, head);
-    else if (kind === 'shop' && this.shopTab === 'pets') {
+    else if (kind === 'shop' && this.shopTab === 'pets' && !this.view.up) {
       let l = PETS.map((d) => {
         let h = f.pets.find((u) => u.k === d.id);
         return this.card(
@@ -3027,7 +3215,7 @@ export class FarmGame {
         h('p', null, 'Pets follow your zombies around and dig up a rare pick now and then, also while you’re away. Picks buy outfits, and visitors trade for them.'),
       );
     } else if (kind === 'shop') {
-      let land = this.shopTab === 'builds',
+      let land = this.shopTab === 'builds' && !this.view.up,
         land2 = nextLand(f),
         cards2 = [];
       if (!land) {
@@ -3035,13 +3223,14 @@ export class FarmGame {
           this.card(
             this.icon(74, 66, (q) => {
               q.translate(37, 40);
-              plotTile(q, false);
+              if (f.realm) hellPlot(q, false);
+              else plotTile(q, false);
             }),
             'Plot',
             [`${plotCount(f)} of ${plotLimit(f)} used`, 'Grow things in it'],
             fmt(PLOT_COST),
             () => this.pick('plot'),
-            plotCount(f) >= plotLimit(f) ? (level < 10 ? 'Level up for more plots' : 'That’s every plot a farm can have') : '',
+            plotCount(f) >= plotLimit(f) ? (level < 10 && !f.realm ? 'Level up for more plots' : 'That’s every plot that fits here') : '',
           ),
         );
       }
@@ -3051,10 +3240,11 @@ export class FarmGame {
             this.icon(74, 66, (q) => {
               q.translate(37, 58);
               q.scale(0.62, 0.62);
-              woods(q, 0);
+              if (f.realm) crag(q, 0);
+              else woods(q, 0);
             }),
             'More land',
-            [`${f.size}×${f.size} to ${land2.size}×${land2.size}`, 'Pushes the woods back'],
+            [`${f.size}×${f.size} to ${land2.size}×${land2.size}`, f.realm ? 'Cools the lava' : 'Pushes the woods back'],
             fmt(land2.cost),
             () => {
               this.buyLand();
@@ -3063,7 +3253,7 @@ export class FarmGame {
           ),
         );
       }
-      for (let d of [...DECOS.filter((q) => this.mine.stash[q.id]), ...DECOS.filter((q) => !q.gig && !this.mine.stash[q.id])].filter((b) => !!BUILDINGS[b.id] === land)) {
+      for (let d of [...DECOS.filter((q) => this.mine.stash[q.id]), ...DECOS.filter((q) => !q.gig && !this.mine.stash[q.id])].filter((b) => (f.realm ? !BUILDINGS[b.id] : !b.realm && !!BUILDINGS[b.id] === land)).sort((a, b) => (f.realm ? +!!b.realm - +!!a.realm : 0))) {
         let d2 = f.items.find((g) => BUILDINGS[g.k] && g.k === d.id),
           f2 = f.stash[d.id];
         cards2.push(
@@ -3091,7 +3281,7 @@ export class FarmGame {
           ),
         );
       }
-      t.replaceChildren(head('Decorate'), this.shopTabs(), h('div', { class: 'fr-cards' }, ...cards2));
+      t.replaceChildren(head('Decorate'), ...(f.realm ? [] : [this.shopTabs()]), h('div', { class: 'fr-cards' }, ...cards2));
     } else if (kind === 'band') this.renderBand(t, head);
     else if (kind === 'goals' && this.goalTab === 'found') this.renderFound(t, head);
     else if (kind === 'goals') {
@@ -3121,11 +3311,11 @@ export class FarmGame {
     } else if (this.friendTab === 'book') this.renderBook(t, head);
     else if (this.friendTab === 'mine') renderMyFarm(this, t, head, this.friendTabs());
     else {
-      let row = (name?: any, sub?: any, left?: any, go?: any, look?: any, festive = false) =>
+      let row = (name?: any, sub?: any, left?: any, go?: any, look?: any, festive = false, band?: any) =>
         h(
           'button',
           { type: 'button', class: 'fr-friend', onclick: go },
-          this.icon(46, 46, (c) => {
+          band ? logoIcon(this, band.logo, 46) : this.icon(46, 46, (c) => {
             c.translate(21, 66);
             zombie(c, lookFor(look), { walk: 0, bang: 0, face: 1, back: false, horns: false, blink: false });
           }),
@@ -3141,13 +3331,14 @@ export class FarmGame {
           ...this.friends.map((q) =>
             row(
               q.name,
-              `Level ${q.level} · ${q.stage} · ${q.zombies} zombie${q.zombies === 1 ? '' : 's'}`,
+              `${q.band ? q.band.name + ' · ' : ''}Level ${q.level} · ${q.stage} · ${q.zombies} zombie${q.zombies === 1 ? '' : 's'}`,
               this.left[q.key] ?? WATER.perFriend,
               () => {
                 this.visit(q);
               },
               hash(q.name.length, q.name.charCodeAt(0)) % 9999,
               this.fests.some((x) => x.host === q.key && festLive(x, this.now())),
+              q.band,
             ),
           ),
           row('Old Mort', 'The neighbor. Been at it since the 80s', watersLeft(f.mort, this.now()), () => this.visitMort(), 1234),
@@ -3161,6 +3352,9 @@ export class FarmGame {
         ),
       );
     }
+    // on a phone the tabs scroll sideways: keep the open one in view
+    const row = t.querySelector<HTMLElement>('.fr-tabs'), open = row?.querySelector<HTMLElement>('.go');
+    if (row && open) row.scrollLeft = open.offsetLeft - row.offsetLeft - (row.clientWidth - open.offsetWidth) / 2;
     let cards = t.querySelector('.fr-cards');
     if (cards) {
       cards.scrollLeft = keep;
@@ -3180,7 +3374,10 @@ export class FarmGame {
       t.translate(1, -8);
       t.scale(0.72, 0.72);
     } else {
-      if (o.g === 'hair' || o.g === 'doom' || o.g === 'scene' || o.g === 'beat') {
+      if (mythOf(o.g)) {
+        t.translate(1, -7);
+        t.scale(0.7, 0.7);
+      } else if (o.g === 'hair' || o.g === 'doom' || o.g === 'scene' || o.g === 'beat') {
         t.translate(1, -3);
         t.scale(0.84, 0.84);
       }
@@ -3418,7 +3615,7 @@ export class FarmGame {
     }
     this.tray = 'band';
     this.bandTab = 'battle';
-    this.faceOff({ name: `${t}’s band`, band: a });
+    this.faceOff({ name: bandTitle(o, t), band: a });
   }
   faceOff(t?: any) {
     let o = this.mine.zombies.filter((n) => !isAway(this.mine, n.i)).sort((n, r) => r.xp - n.xp),
@@ -3464,7 +3661,7 @@ export class FarmGame {
     this.tray = null;
     this.fight = null;
     this.refresh();
-    this.stageShow = new BattleShow(this.root, a, 'Your band', calm(), (i: any) => {
+    this.stageShow = new BattleShow(this.root, a, this.mine.more?.band?.name ?? 'Your band', calm(), (i: any) => {
       this.stageShow?.close();
       this.stageShow = null;
       this.music.mood = 'chill';
@@ -3587,7 +3784,7 @@ export class FarmGame {
           );
         }),
         ...this.friends.map((d) =>
-          l(`${d.name}’s band`, `Level ${d.level} · ${d.zombies} zombie${d.zombies === 1 ? '' : 's'}`, { look: hash(d.name.length, d.name.charCodeAt(0)) % 9999 }, 'Battle', () => {
+          l(d.band?.name ?? `${d.name}’s band`, `Level ${d.level} · ${d.zombies} zombie${d.zombies === 1 ? '' : 's'}`, { look: hash(d.name.length, d.name.charCodeAt(0)) % 9999 }, 'Battle', () => {
             this.challengeFriend(d);
           }),
         ),
@@ -3595,6 +3792,10 @@ export class FarmGame {
     );
   }
   renderTour(t?: any, o?: any, a?: any) {
+    if (this.trip) {
+      renderTrip(this, t, this.trayHead);
+      return;
+    }
     let n = this.mine,
       r = STOPS.find((h) => !n.tour.includes(h.id)) ?? STOPS[STOPS.length - 1],
       i = stopOf(this.stop ?? '') ?? r,
@@ -3646,6 +3847,7 @@ export class FarmGame {
         ),
         this.btn('Book it', () => this.book(i), 'go', !!s),
       ),
+      ...tripButton(this),
     );
   }
   renderStyle(t?: any, o?: any, a?: any) {
@@ -3777,8 +3979,10 @@ export class FarmGame {
         { class: 'fr-found' },
         ...CROPS.filter((n) => n.id !== 'vest').map((n) =>
           a(n.id, RARE_NAMES[n.id], `Rare ${n.name.toLowerCase()}`, (r: any) => {
-            r.translate(42, 72);
-            r.scale(0.76, 0.76);
+            const s = n.id === 'melon' ? 0.72 : n.id === 'amptree' ? 0.68 : 0.76;
+            r.translate(42, n.id === 'melon' ? 68 : 74);
+            r.scale(s, s);
+            pepperColor.now = 0;
             crop(r, n.id, 3, true);
           }),
         ),
@@ -3795,6 +3999,7 @@ export class FarmGame {
           }),
         ),
       ),
+      ...mythList(this),
     );
   }
   renderCombine(t?: any, o?: any, a?: any, n?: any) {
@@ -3809,10 +4014,10 @@ export class FarmGame {
         h(
           'div',
           { class: 'fr-result' },
-          h('h3', null, b ? `${i.name} went ${x!.name.toLowerCase()}!` : `${i.name} got stronger`),
+          h('h3', null, this.made.myth ? `${i.name} is mythic: ${x!.name.toLowerCase()}!` : b ? `${i.name} went ${x!.name.toLowerCase()}!` : `${i.name} got stronger`),
           this.icon(130, 118, (M) => {
             M.translate(64, 108);
-            M.scale(1.16, 1.16);
+            M.scale(mythOf(i.g) ? 1 : 1.16, mythOf(i.g) ? 1 : 1.16);
             zombie(M, lookFor(i.look, i.g, i.wear), { walk: 0, bang: 0, face: 1, back: false, horns: true, blink: false });
           }),
           h('p', null, `${g} is part of ${i.name} now. ${PART_NAME[i.part as Part]}, skill ${skillOf(i.xp)}.${x ? ' ' + x.perk + '.' : ''}`),
@@ -3863,8 +4068,11 @@ export class FarmGame {
         );
       }),
       h2 = genreOf(s?.g ?? f?.g),
+      two = mixCost(s, f) > MIX.cost,
       u = s
-        ? f
+        ? f && two
+          ? `Two rare genres! If they click, something mythic comes out. If not, it’s ${fmt(MIX.cost)}`
+          : f
           ? `${s.name} gets ${f.name}’s skill too, ${h2 ? `and is ${h2.name.toLowerCase()} for sure` : `with a ${l}% chance to come out rare`}`
           : `${s.name} stays. Now pick who joins in`
         : 'Pick the one that stays first';
@@ -3878,7 +4086,7 @@ export class FarmGame {
         { class: 'fr-send' },
         h('span', null, u),
         this.btn(
-          `Combine for ${fmt(MIX.cost)}`,
+          `Combine for ${two ? 'up to ' : ''}${fmt(mixCost(s, f))}`,
           () => {
             this.mix(s!.i, f!.i);
           },
@@ -3886,6 +4094,7 @@ export class FarmGame {
           !s || !f,
         ),
       ),
+      ...(r.found.filter((b) => GENRES.some((m) => m.id === b)).length >= 2 || r.more?.myth?.length ? mythList(this) : []),
     );
   }
   async mix(t?: any, o?: any) {
@@ -3893,24 +4102,26 @@ export class FarmGame {
       n = a.zombies.find((l) => l.i === t),
       r = a.zombies.find((l) => l.i === o);
     if (!n || !r) return;
-    if (a.coins < MIX.cost) {
-      this.say(`You need ${fmt(MIX.cost - a.coins)} more coins`);
+    const need = mixCost(n, r);
+    if (a.coins < need) {
+      this.say(`You need ${fmt(need - a.coins)} more coins`);
       return;
     }
-    let i = n.g && r.g && n.g !== r.g ? ` ${r.name}’s ${genreOf(r.g)!.name} side is lost.` : '';
+    let i = n.g && r.g && n.g !== r.g ? ` ${r.name}’s ${genreOf(r.g)!.name} side is lost${need > MIX.cost ? ' unless the two click' : ''}.` : '';
     if (!(await confirmBox(`Combine ${n.name} and ${r.name}?`, `${r.name} becomes part of ${n.name} for good.${i}`, 'Combine them'))) return;
     let s = null;
     if (
       !this.act(() => {
         let l = combine(this.mine, t, o);
         if (!l.why && 'zombie' in l) {
-          s = { id: l.zombie.i, other: r.name, rare: l.rare, fresh: l.fresh };
+          s = { id: l.zombie.i, other: r.name, rare: l.rare, fresh: l.fresh, myth: l.myth };
         }
         return l.why;
       })
     )
       return;
     this.made = s;
+    if ((s as any)?.rare === false && need > MIX.cost) toast('They get along, but nothing new came out of it', 4_000);
     this.mixing = [];
     this.syncWalkers();
     let f = this.walkers.get(t);
@@ -3933,7 +4144,9 @@ export class FarmGame {
       PART_NAME[p],
     );
   }
+  trayHead: any;
   renderBand(t?: any, head?: any) {
+    this.trayHead = head;
     let f = this.mine,
       now = this.now(),
       g2 = f.gig,
@@ -3941,6 +4154,7 @@ export class FarmGame {
         this.btn(
           label,
           () => {
+            this.shut();
             this.bandTab = id;
             this.booking = null;
             this.draft = null;
@@ -3953,7 +4167,7 @@ export class FarmGame {
         ),
       tabs = h(
         'div',
-        { class: 'fr-tabs' },
+        { class: 'fr-tabs fr-many' },
         tab('gigs', 'Gigs'),
         tab('tour', 'Tour'),
         tab('battle', 'Battle'),
@@ -3963,6 +4177,9 @@ export class FarmGame {
         ...(f.albums.length || f.rec || countOf(f, 'studio') ? [tab('records', 'Records')] : []),
         ...(countOf(f, 'stage') || this.fests.some((q) => now < q.end) ? [tab('festival', 'Festival')] : []),
         ...(f.fame.length || f.zombies.some((z) => skillOf(z.xp) >= HALL.skill) ? [tab('hall', 'Hall of Fame')] : []),
+        ...(countOf(f, 'venue') ? [tab('venue', 'Venue')] : []),
+        ...(f.albums.length >= 2 || f.more?.label ? [tab('label', 'Label')] : []),
+        ...(levelOf(f.xp).level >= 20 || f.more?.fare ? [tab('farewell', 'Farewell')] : []),
         h('span', null, `${fmt(f.fans)} fan${f.fans === 1 ? '' : 's'}`),
       ),
       row = (z?: any, sub?: any, right?: any, onclick?: any, on = false, off = false) =>
@@ -3982,6 +4199,14 @@ export class FarmGame {
     if (this.bandTab === 'style') {
       this.bandTab = 'crew';
     }
+    if (this.naming) { renderNaming(this, t, head); return; }
+    if (this.sending) { renderSending(this, t, head); return; }
+    const picky = this.choosing !== null && f.zombies.find((z) => z.i === this.choosing);
+    if (picky) { renderPath(this, t, head, picky); return; }
+    if (this.bandTab === 'venue' && !countOf(f, 'venue')) this.bandTab = 'gigs';
+    if (this.bandTab === 'venue') { renderClub(this, t, head, tabs); return; }
+    if (this.bandTab === 'label') { renderLabel(this, t, head, tabs); return; }
+    if (this.bandTab === 'farewell') { renderFarewell(this, t, head, tabs); return; }
     if (this.bandTab === 'records') { renderRecords(this, t, head, tabs); return; }
     if (this.bandTab === 'festival') { renderFestival(this, t, head, tabs); return; }
     if (this.bandTab === 'hall') { renderHall(this, t, head, tabs); return; }
@@ -4026,11 +4251,12 @@ export class FarmGame {
             h(
               'small',
               null,
-              `${z.g ? genreOf(z.g)!.name + ' · ' : ''}Skill ${skillOf(z.xp)}${away ? ' · busy with the band' : job ? (isUp(z, now) || z.job === 'roadie' ? '' : ' · waiting for night') : ' · free for gigs'}`,
+              `${z.g ? genreOf(z.g)!.name + ' · ' : ''}Skill ${skillOf(z.xp)}${z.p ? ` · ${pathOf(z.p)!.name}` : ''}${away ? ' · busy with the band' : job ? (isUp(z, now) || z.job === 'roadie' ? '' : ' · waiting for night') : ' · free for gigs'}`,
             ),
             z.g ? h('small', { class: 'fr-perk' }, genreOf(z.g)!.perk) : null,
           ),
           this.partTag(z.part),
+          ...(canChoose(z) ? [this.btn('Specialty', () => choose(this, z.i), 'go')] : z.p ? [this.btn('Specialty', () => choose(this, z.i))] : []),
           this.btn('Style', () => this.style(z.i)),
           sel,
         );
@@ -4047,7 +4273,8 @@ export class FarmGame {
         h(
           'div',
           { class: 'fr-result ' + g2.how },
-          h('h3', null, v!.name),
+          h('h3', null, g2.stops ? 'Home from the bus tour' : v!.name),
+          ...(g2.stops ? [h('p', null, g2.stops.map((q) => stopOf(q)!.city).join(' → '))] : []),
           h('p', null, how),
           h(
             'div',
@@ -4089,7 +4316,7 @@ export class FarmGame {
         h(
           'div',
           { class: 'fr-result' },
-          h('h3', null, `On the road: ${v!.name}`),
+          h('h3', null, g2.stops ? `Bus tour: ${g2.stops.map((q) => stopOf(q)!.city).join(' → ')}` : `On the road: ${v!.name}`),
           h(
             'p',
             null,
@@ -4101,6 +4328,7 @@ export class FarmGame {
           h('div', { class: 'fr-xp fr-long' }, h('i', { style: `width:${Math.round((1 - left / g2.d) * 100)}%` })),
           h('p', null, `Back in ${timeLeft(left)}`),
         ),
+        ...(this.bandTab === 'gigs' ? [bandRow(this), buskRow(this)] : []),
       );
       return;
     }
@@ -4149,14 +4377,14 @@ export class FarmGame {
             ids.length ? `About ${fmt(p.pay)} coins and ${p.fans} fans. ${pct(p.great)} chance of a great show, ${pct(p.rough)} of a rough one` : 'Nobody picked yet',
           ),
           this.btn(
-            `Hit the road, ${timeLeft(v.ms)}`,
+            `Hit the road, ${timeLeft(p.ms)}`,
             () => {
               if (this.act(() => startGig(f, v.id, ids, this.now()))) {
                 this.told = false;
                 this.booking = null;
                 this.tray = null;
                 this.syncWalkers();
-                toast(`The band is off to ${stopOf(v.id)?.city ?? `the ${v.name.toLowerCase()}`}. Back in ${timeLeft(v.ms)}`, 4500);
+                toast(`The band is off to ${stopOf(v.id)?.city ?? `the ${v.name.toLowerCase()}`}. Back in ${timeLeft(p.ms)}`, 4500);
                 this.refresh();
               }
             },
@@ -4193,7 +4421,7 @@ export class FarmGame {
         f.fans < v.needs ? `${v.name} wants a band with ${v.needs} fans. You have ${f.fans}` : '',
       ),
     );
-    t.replaceChildren(head('Band'), tabs, h('div', { class: 'fr-cards' }, ...cards));
+    t.replaceChildren(head('Band'), tabs, bandRow(this), h('div', { class: 'fr-cards' }, ...cards), buskRow(this));
   }
   welcome() {
     let before = levelOf(this.mine.xp).level,
@@ -4220,10 +4448,10 @@ export class FarmGame {
     }
   }
   async buyLand() {
-    const l = nextLand(this.mine);
+    const l = nextLand(this.land);
     if (!l) return;
-    if (l.cost >= 5000 && !(await confirmBox('Buy more land?', `${fmt(l.cost)} coins for a ${l.size}×${l.size} farm.`, 'Buy it'))) return;
-    if (this.act(() => expand(this.mine))) {
+    if (l.cost >= 5000 && !(await confirmBox('Buy more land?', `${fmt(l.cost)} coins for a ${l.size}×${l.size} ${this.view.up ? 'Underworld' : 'farm'}.`, 'Buy it'))) return;
+    if (this.act(() => expand(this.land))) {
       this.tray = null;
       this.fitCamera();
       this.refresh();

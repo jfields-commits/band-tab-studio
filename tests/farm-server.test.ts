@@ -13,7 +13,7 @@ vi.mock('@netlify/blobs', () => ({
 // @ts-ignore .mts import path is fine for vite, tsc needs the extension flag
 import farmFn from '../netlify/functions/farm.mts';
 import { makeToken } from '../netlify/lib/auth';
-import { DATA_V, WATER, cleanFarm, newFarm, plant } from '../src/farm/rules';
+import { DATA_V, WATER, cleanFarm, newFarm, plant, takeGifts } from '../src/farm/rules';
 import { FEST, takeFests } from '../src/farm/late';
 
 const KEYS = ['SITE_ID', 'BAND_PASSCODE', 'SESSION_SECRET'];
@@ -192,5 +192,50 @@ describe('festival day', () => {
       expect(f.coins).toBe(before + got[0].coins);
       expect(takeFests(cleanFarm(JSON.parse(JSON.stringify(f)))!, r.fests, me.id, Date.now())).toHaveLength(0);
     }
+  });
+});
+
+describe('venues, band names and farewells', () => {
+  const band = (f: any, n = 0) => { f.zombies.forEach((z: any) => { z.xp = 200 + n; }); return f; };
+  it('a friend booked at a venue gets paid once a day, without using up a gift', async () => {
+    const joe = await create('Joe'), sam = await create('Sam'), a = band(growing()), b = band(growing());
+    b.more = { band: { name: 'Mulch', logo: { shape: 1, mark: 2, bg: 3, ink: 4 } } };
+    await save(sam, b);
+    await save(joe, a);
+    expect((await call('x', joe, 'POST', { book: sam.id })).status).toBe(400); // no venue yet
+    a.items = [{ i: 900, k: 'venue', x: 0, y: 0 }]; a.stats.planted++;
+    await save(joe, a, 2);
+    const r = await call('x', joe, 'POST', { book: sam.id });
+    expect(r.body).toMatchObject({ ok: true, name: 'Mulch' });
+    expect(r.body.band.length).toBeGreaterThan(0);
+    expect((await call('x', joe, 'POST', { book: sam.id })).status).toBe(429);
+    expect((await call('x', joe, 'POST', { book: joe.id })).status).toBe(400);
+    expect((await call('x', joe, 'GET', undefined, `?of=${sam.id}`)).body.gifts).toBe(5);
+    const me = (await call('x', sam)).body.me, f = cleanFarm(me.farm)!, had = f.coins;
+    takeGifts(f, me.gifts); takeGifts(f, me.gifts);
+    expect(f.coins).toBe(had + r.body.fee);
+  });
+  it('friends see the name of a band', async () => {
+    const joe = await create('Joe'), sam = await create('Sam'), f = growing();
+    f.more = { band: { name: 'Mulch', logo: { shape: 1, mark: 2, bg: 3, ink: 4 } } };
+    await save(joe, f);
+    expect((await call('x', sam)).body.friends[0].band.name).toBe('Mulch');
+  });
+  it('the farm before a farewell tour is kept, whatever happens later, and can come back', async () => {
+    const joe = await create('Joe'), f = growing();
+    await save(joe, f);
+    expect((await call('x', joe, 'POST', { keep: 'farewell', rev: 1 })).status).toBe(409); // not the farm on the server
+    expect((await call('x', joe, 'POST', { keep: 'farewell', rev: 2 })).body.ok).toBe(true);
+    const next = { ...newFarm(() => 0.5), stats: { ...f.stats, planted: 50 }, more: { fare: 1 } };
+    let rev = 2;
+    for (let d = 0; d < 12; d++) {
+      vi.useFakeTimers({ now: Date.now() + 86_400_000, toFake: ['Date'] });
+      rev = (await save(joe, next as any, rev)).body.rev;
+    }
+    const list = (await call('x', joe, 'GET', undefined, '?backups=1')).body.backups.map((b: any) => b.id);
+    expect(list).toContain('farewell-1');
+    expect(list.length).toBeLessThanOrEqual(8);
+    const back = await call('x', joe, 'POST', { restore: 'farewell-1' });
+    expect(back.body.farm.stats.planted).toBe(6);
   });
 });

@@ -100,7 +100,7 @@ export interface Stats {
 }
 export interface Farm {
   more?: More; // early.ts and big.ts
-  realm?: Realm; // only on the Underworld's view of a farm, never saved
+  realm?: Realm; up?: Farm; // only on the Underworld's view of a farm, never saved
   albums: Album[];
   rec?: Session; // in the studio right now
   fame: Legend[];
@@ -409,7 +409,7 @@ export const growthBonus = (f?: any) => Math.min(0.25, vibeOf(f) / 2_000) + perk
 export const crewBonus = (f: Farm) => Math.min(MAX_CREW, f.zombies.length) * 0.02;
 
 export const barnBonus = (e?: any) => {
-  let t = e.items.find((o: any) => o.k === 'barn');
+  let t = (e.realm ? e.up : e).items.find((o: any) => o.k === 'barn');
   return t ? (t.l ?? 1) * 0.1 : 0;
 };
 
@@ -583,7 +583,7 @@ export function combine(e?: any, t?: any, o?: any, a = Math.random) {
   if (i) return { why: `${i.name} is busy with the band` };
   const cost = mixCost(n, r), myth = cost > MIX.cost ? mythFrom(n.g, r.g) : undefined;
   if (e.coins < cost) return { why: 'Not enough coins' };
-  e.coins -= cost;
+  e.coins -= myth ? cost : MIX.cost; // nothing new, no extra charge
   e.stats.combined++;
   e.xp += 20;
   let s = myth?.id ?? (mythOf(n.g) ? n.g : mythOf(r.g) ? r.g : (n.g ?? r.g)),

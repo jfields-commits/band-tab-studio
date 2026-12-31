@@ -48,19 +48,19 @@ export interface Bill { key: string; name: string; band: Player[]; draw: number;
 export function billsToday(f: Farm, now: number): Bill[] {
   const day = Math.floor(now / DAY), lv = Math.max(1, levelOfItem(f, 'venue'));
   return [0, 1, 2].map((k) => {
-    const h = pickHash(day, k + 5), draw = 0.7 + ((h >> 3) % 9) / 10, g = GENRE_IDS[(h >> 5) % 10];
+    const h = pickHash(day, k + 5), draw = 0.7 + ((h >>> 3) % 9) / 10, g = GENRE_IDS[(h >>> 5) % 10];
     return { key: `npc${k}`, name: ACT_NAMES[(day * 3 + k) % ACT_NAMES.length], draw, fee: Math.round(150 * lv * draw * draw),
       band: (['vocals', 'guitar', 'bass', 'drums'] as const).map((part, n) => ({ name: part, look: pickHash(h, n) % 9999, part, xp: 100, ...(n === 0 || n === 1 ? { g } : {}) })) };
   });
 }
 export const skillIn = (band: Player[]) => (band.length ? band.reduce((s, z) => s + skillOf(z.xp), 0) / band.length : 0);
-export const ownBill = (f: Farm): Bill => ({ key: 'own', name: bandTitle(f, 'Your farm').replace('Your farm’s band', 'Your band'), band: lineupOf(f).map((z) => cleanPlayer(z)!), draw: 0.6 + skillIn(lineupOf(f) as Player[]) * 0.06, fee: 0 });
+export const ownBill = (f: Farm): Bill => ({ key: 'own', name: bandTitle(f, 'Your farm').replace('Your farm’s band', 'Your band'), band: lineupOf(f).map((z) => cleanPlayer(z)!), draw: 0.4 + skillIn(lineupOf(f) as Player[]) * 0.04, fee: 0 });
 export const friendBill = (name: string, band: Player[], key: string): Bill => ({ key, name, band, draw: 0.8 + skillIn(band) * 0.08, fee: friendFee(band) });
 /** What a friend's band gets for a night: the same sum the host pays */
 export const friendFee = (band: Player[]) => 300 + Math.round(skillIn(band) * 100);
 export function crowdFor(f: Farm, b: Bill, price: number) {
   const lv = Math.max(1, levelOfItem(f, 'venue')), cap = CLUB.cap[lv - 1], p = CLUB.prices[price] ?? CLUB.prices[1];
-  return { cap, want: Math.round((70 + Math.min(5_000, f.fans) * 0.12) * b.draw * p.pull * [1, 1.6, 2.4][lv - 1]), coins: p.coins };
+  return { cap, want: Math.round((50 + Math.min(5_000, f.fans) * 0.06) * b.draw * p.pull * [1, 1.35, 2][lv - 1]), coins: p.coins };
 }
 export function openDoors(f: Farm, b: Bill, price: number, now: number, rand: () => number = Math.random): string {
   const m = more(f);
@@ -100,8 +100,8 @@ export interface Prospect { key: number; name: string; g: GenreId; look: number;
 export function prospects(now: number): Prospect[] {
   const day = Math.floor(now / DAY);
   return [0, 1, 2].map((k) => {
-    const h = pickHash(day * 7 + 3, k + 31), tal = 1 + (h % 5), buzz = Math.max(1, Math.min(5, tal + ((h >> 4) % 3) - 1));
-    return { key: day * 10 + k, name: `${BAND_A[(h >> 3) % 10]} ${BAND_B[(h >> 7) % 10]}`, g: GENRE_IDS[(h >> 5) % 10], look: h % 9999, tal, buzz, fee: 1_500 + buzz * 1_500 };
+    const h = pickHash(day * 7 + 3, k + 31), tal = 1 + (h % 5), buzz = Math.max(1, Math.min(5, tal + ((h >>> 4) % 3) - 1));
+    return { key: day * 10 + k, name: `${BAND_A[(h >>> 3) % 10]} ${BAND_B[(h >>> 7) % 10]}`, g: GENRE_IDS[(h >>> 5) % 10], look: h % 9999, tal, buzz, fee: 1_500 + buzz * 1_500 };
   });
 }
 export function foundLabel(f: Farm, now: number): string {
@@ -165,7 +165,7 @@ export function underOf(f: Farm): Farm {
   more(f).under ??= { size: 8, items: [6, 7].flatMap((y, r) => [2, 3, 4].map((x, k) => ({ i: f.seq + r * 3 + k, k: 'plot' as const, x, y: y - 3 }))) };
   for (const it of f.more!.under!.items) f.seq = Math.max(f.seq, it.i + 1);
   return new Proxy(f, {
-    get: (t, k) => (k === 'items' || k === 'size' ? t.more!.under![k] : k === 'realm' ? 'under' : (t as any)[k]),
+    get: (t, k) => (k === 'items' || k === 'size' ? t.more!.under![k] : k === 'realm' ? 'under' : k === 'up' ? t : (t as any)[k]),
     set: (t, k, v) => { if (k === 'items' || k === 'size') (t.more!.under as any)[k] = v; else (t as any)[k] = v; return true; },
   });
 }
