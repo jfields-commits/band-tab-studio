@@ -1,6 +1,6 @@
-// Early and mid game: the band's name and logo, busking, mail orders, the junk pile, specialties. No DOM in here; the server uses it too.
+// Early and mid game: the band's name and logo, busking, mail orders, specialties. No DOM in here; the server uses it too.
 // rules.ts and this file import each other, so nothing at the top level here may use something from rules.ts.
-import { CROPS, addFound, countOf, cropOf, isAway, itemAt, levelOf, skillOf, vibeOf, type Crop, type CropId, type DecoId, type Farm, type GenreId, type Item, type Part, type Zombie } from './rules';
+import { CROPS, addFound, cropOf, isAway, levelOf, skillOf, vibeOf, type CropId, type Farm, type GenreId, type Item, type Part, type Zombie } from './rules';
 import { pickHash, seasonAt } from './world';
 import type { Bus, Club, Label, Under } from './big';
 
@@ -16,7 +16,6 @@ export interface More {
   orders?: Order[];
   sent?: number;
   busk?: Busk;
-  junk?: number; // when the next pile turns up
   pep?: number; // pedal pepper colours picked since the last full set, one bit each
   myth?: string[];
   bus?: Bus;
@@ -124,48 +123,6 @@ export function sendOrder(f: Farm, i: number, now: number): Order | null {
 }
 export function skipOrder(f: Farm, i: number, now: number) { if (f.more?.orders?.[i]?.k) f.more.orders[i] = { at: now + ORDER.skip }; }
 
-// ---------- the junk pile ----------
-export const JUNK = { every: 40 * HOUR, most: 3 };
-export function dumpJunk(f: Farm, n: number, rand: () => number = Math.random, from = 0): number {
-  let done = 0;
-  for (let tries = 0; tries < 60 && done < n; tries++) {
-    const x = Math.floor(rand() * f.size), y = Math.floor(rand() * f.size);
-    if ((x < from && y < from) || itemAt(f, x, y)) continue;
-    f.items.push({ i: f.seq++, k: 'junk', x, y });
-    done++;
-  }
-  return done;
-}
-/** Someone dumps something on the lot every other day. Never more than a few at once. */
-export function junkTime(f: Farm, now: number, rand: () => number = Math.random): boolean {
-  const m = more(f);
-  if (m.junk !== undefined && now < m.junk) return false;
-  const first = m.junk === undefined, free = JUNK.most - countOf(f, 'junk');
-  m.junk = now + JUNK.every;
-  return free > 0 && dumpJunk(f, first ? Math.min(2, free) : 1, rand) > 0;
-}
-export interface Loot { coins?: number; rp?: number; seeds?: Crop; deco?: DecoId; n?: number }
-export function clearJunk(f: Farm, id: number, rand: () => number = Math.random): Loot | null {
-  const it = f.items.find((i) => i.i === id && i.k === 'junk');
-  if (!it) return null;
-  f.items = f.items.filter((i) => i !== it);
-  f.xp += 3;
-  const r = rand(), level = levelOf(f.xp).level;
-  if (r < 0.5) { const coins = 15 + Math.floor(rand() * 30) + level * 5; f.coins += coins; f.stats.earned += coins; return { coins }; }
-  if (r < 0.7) {
-    const pool = CROPS.filter((c) => c.level <= level && !c.realm && !c.season && c.cost <= 150), c = pool[Math.min(pool.length - 1, Math.floor(rand() * pool.length))];
-    f.bag[c.id] = (f.bag[c.id] ?? 0) + 3;
-    return { seeds: c, n: 3 };
-  }
-  if (r < 0.9) {
-    const [deco, n] = ([['vinyl', 4], ['fence', 5], ['lights', 1], ['lights', 1], ['amp', 1]] as [DecoId, number][])[Math.min(4, Math.floor(rand() * 5))];
-    f.stash[deco] = (f.stash[deco] ?? 0) + n;
-    return { deco, n };
-  }
-  f.rp++;
-  return { rp: 1 };
-}
-
 // ---------- pedal peppers ----------
 export const EFFECTS = [
   { name: 'Fuzz', color: '#ff7a1f' }, { name: 'Delay', color: '#3aa0ff' }, { name: 'Chorus', color: '#38d6c4' },
@@ -242,7 +199,6 @@ export function cleanEarly(f: Farm, raw: any): void {
     return { at, k: c.id, n: int(o.n, 1, 50), from: int(o.from, 0, 1e9), pay: int(o.pay, 0, 100_000), xp: int(o.xp, 0, 10_000), who: int(o.who, 0, CLIENTS.length - 1), ...(o.rp ? { rp: 1 as const } : {}) };
   });
   for (const k of ['sent', 'trips'] as const) if (r[k]) m[k] = int(r[k], 0, 1e9);
-  if (typeof r.junk === 'number') m.junk = int(r.junk, 0, T_MAX);
   if (r.pep) m.pep = int(r.pep, 0, 63);
   if (r.fare) m.fare = int(r.fare, 0, 99);
   if (Array.isArray(r.myth)) m.myth = MYTHS.map((q) => q.id as string).filter((id) => r.myth.includes(id));

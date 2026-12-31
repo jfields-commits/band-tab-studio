@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { CROPS, GENRES, STOPS, addZombie, battle, cleanFarm, combine, expand, finishGig, genreOf, growthBonus, harvest, isAway, isRare, itemAt, jobMs, levelOf, mixCost, newFarm, place, planGig, plant, plotCount, plotLimit, progressOf, readyAt, remove, runJobs, skillOf, startGig, takeGifts, venueOf, type Farm } from '../src/farm/rules';
-import { EFFECTS, JUNK, MYTHS, PATHS, PEPPERS, bandTitle, buskNow, choosePath, clearJunk, crowdNow, junkTime, bandLines, cleanBand, nameBand, orderHas, sendOrder, skipOrder, startBusk, stockOrders, stopBusk, takeTips, workCrowd } from '../src/farm/early';
+import { EFFECTS, MYTHS, PATHS, PEPPERS, bandTitle, buskNow, choosePath, crowdNow, bandLines, cleanBand, nameBand, orderHas, sendOrder, skipOrder, startBusk, stockOrders, stopBusk, takeTips, workCrowd } from '../src/farm/early';
 import { CLUB, LABEL, billsToday, busStops, closeShow, crowdFor, cutsDue, farewell, farewellNeeds, foundLabel, openDoors, ownBill, planTrip, prospects, pushBand, signBand, startTrip, takeCuts, underOf } from '../src/farm/big';
 import { festPay } from '../src/farm/late';
 
@@ -72,32 +72,6 @@ describe('mail orders', () => {
     stockOrders(f, T + 60_000); expect(f.more!.orders![0].k).toBeUndefined();
     stockOrders(f, T + HOUR); expect(f.more!.orders![0].k).toBe('pick');
     skipOrder(f, 0, T + HOUR); expect(f.more!.orders![0].k).toBeUndefined();
-  });
-});
-describe('junk', () => {
-  it('is on a new lot, turns up now and then, and never piles up', () => {
-    const f = newFarm(() => 0.3);
-    expect(f.items.filter((i) => i.k === 'junk')).toHaveLength(4);
-    const g = big(); let t = T;
-    for (let i = 0; i < 30; i++) { junkTime(g, t); t += JUNK.every; }
-    expect(g.items.filter((i) => i.k === 'junk')).toHaveLength(JUNK.most);
-    expect(junkTime(g, t - JUNK.every + 1)).toBe(false);
-  });
-  it('always has something in it', () => {
-    for (let i = 0; i < 100; i++) {
-      const f = newFarm(() => 0.3), before = JSON.stringify([f.coins, f.rp, f.bag, f.stash]);
-      const it = f.items.find((q) => q.k === 'junk')!;
-      expect(clearJunk(f, it.i)).toBeTruthy();
-      expect(JSON.stringify([f.coins, f.rp, f.bag, f.stash])).not.toBe(before);
-      expect(clearJunk(f, it.i)).toBeNull();
-    }
-  });
-  it('new land comes with some, none of it on old land', () => {
-    const f = newFarm(() => 0.3); f.coins = 5_000; f.items = [];
-    expand(f);
-    const j = f.items.filter((i) => i.k === 'junk');
-    expect(j).toHaveLength(3);
-    expect(j.every((i) => i.x >= 8 || i.y >= 8)).toBe(true);
   });
 });
 describe('new crops', () => {

@@ -2,10 +2,10 @@
 // the bus tour, your own venue, the record label, the Underworld and the farewell tour. Rules: early.ts and big.ts. Drawings: moreart.ts.
 import { confirmBox, h, toast } from '../ui';
 import { fmt, listNames, roughly, timeLeft, wx, wy, PLAY_ACTS, type FarmGame } from './farm';
-import { BUSK, CLIENTS, LOGO, MYTHS, ORDER, PATH, PATHS, bandTitle, buskNow, buskRate, canChoose, choosePath, clearJunk, crowdNow, more, nameBand, orderHas, pathOf, sendOrder, skipOrder, startBusk, stockOrders, stopBusk, takeTips, workCrowd, type Logo } from './early';
+import { BUSK, CLIENTS, LOGO, MYTHS, ORDER, PATH, PATHS, bandTitle, buskNow, buskRate, canChoose, choosePath, crowdNow, more, nameBand, orderHas, pathOf, sendOrder, skipOrder, startBusk, stockOrders, stopBusk, takeTips, workCrowd, type Logo } from './early';
 import { CLUB, FAREWELL, LABEL, PUSHES, billsToday, busStops, closeShow, crowdFor, cutPerHour, cutsDue, farewell, farewellNeeds, foundLabel, friendBill, openDoors, ownBill, planTrip, prospects, pushBand, showDone, signBand, startTrip, takeCuts, underOf, type Bill, type Signed } from './big';
 import { BUS_PAINT, LOGO_BGS, LOGO_INKS, LOGO_MARKS, LOGO_SHAPES, busLook, goldGate, guitarCase, logoArt, pathPin, pepperColor, road, signPost, tourBus } from './moreart';
-import { MAX_BAND, PARTS, STOPS, buildingOf, cropOf, decoOf, genreOf, isAway, levelOf, levelOfBuilding, lineupOf, skillOf, stopLocked, stopOf, type Farm, type Item, type Zombie } from './rules';
+import { MAX_BAND, PARTS, STOPS, buildingOf, cropOf, genreOf, isAway, levelOf, levelOfBuilding, lineupOf, skillOf, stopLocked, stopOf, type Farm, type Zombie } from './rules';
 import { coin, crop, lookFor, zombie } from './art';
 import { noteBox, tourMap } from './props';
 import { cleanPlayer, type Player } from './late';
@@ -134,13 +134,6 @@ export function tapRoad(g: G, w: { x: number; y: number }): boolean {
   }
   if (mine && f.more?.band?.sign && near(o.sign, 42, 108)) { editBand(g); return true; }
   return false;
-}
-export function openJunk(g: G, it: Item) {
-  const f = g.mine, before = levelOf(f.xp).level, r = clearJunk(f, it.i), x = it.x + 0.5, y = it.y + 0.5;
-  if (!r) return;
-  if (r.coins) g.float(x, y, `+${r.coins}`, '#ffe08a');
-  toast(r.coins ? `Under the junk: ${r.coins} coins` : r.seeds ? `Under the junk: ${r.n} free ${r.seeds.name.toLowerCase()} seeds` : r.deco ? `Still good! ${r.n === 1 ? '' : `${r.n} × `}${decoOf(r.deco)!.name.toLowerCase()} in storage, under Decorate` : 'Under the junk: a rare pick!', 4000);
-  g.levelCheck(before); g.changed();
 }
 
 // ---------- specialties ----------

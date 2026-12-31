@@ -1,6 +1,6 @@
-// Drawings for the early, mid and late game that came with version 4: new crops, junk, the road with its sign,
+// Drawings for the early, mid and late game that came with version 4: new crops, the road with its sign,
 // logos, the tour bus, the venue, mythic zombies and everything in the Underworld. Same style as art.ts: bold outlines, two-tone shading.
-import { INK, P, SKULL, TAU, ampBox, axe, box, dark, flames, glow, hornsHand, inBold, inside, leaf, light, lin, mix, onLeft, onRight, oval, pick, poly, reseed, rr, shadow, shape, speaker, st, stem, tuft, wheel, coin } from './art';
+import { INK, P, SKULL, TAU, axe, box, dark, flames, glow, hornsHand, inBold, inside, leaf, light, lin, mix, onLeft, onRight, oval, pick, poly, reseed, rr, shadow, shape, speaker, st, stem, wheel, coin } from './art';
 import { EFFECTS, mythOf, pathOf, type Logo } from './early';
 import type { Bus } from './big';
 
@@ -181,16 +181,6 @@ export function portalShape(c: C) {
   for (const s of [-1, 1]) shape(c, () => { c.moveTo(s * 18, -68); c.quadraticCurveTo(s * 34, -74, s * 33, -94); c.quadraticCurveTo(s * 24, -82, s * 10, -76); c.closePath(); }, lin(c, 0, -94, 0, -68, '#fff3d6', '#c9a870'), INK, 2);
   c.save(); c.translate(0, -58); c.scale(0.78, 0.78); shape(c, () => SKULL(c), '#f4f0e2', INK, 2.2); oval(c, -7, -17, 4.6, 5, '#ff5a2a', INK, 1.4); oval(c, 7, -17, 4.6, 5, '#ff5a2a', INK, 1.4); grin(c); c.restore();
   c.restore();
-}
-export function junkPile(c: C, v: number) {
-  reseed(40 + v);
-  shadow(c, 25, 11, 0, 2);
-  oval(c, 0, 1, 24, 10, '#7a5a34', INK, 1.4);
-  const tire = (x: number, y: number) => { shape(c, () => c.ellipse(x, y, 14, 8, 0, 0, TAU), '#2b2733', INK, 1.8); shape(c, () => c.ellipse(x, y - 5, 14, 8, 0, 0, TAU), '#4a4654', INK, 1.8); shape(c, () => c.ellipse(x, y - 5, 6.5, 3.6, 0, 0, TAU), '#17131c', INK, 1.2); };
-  if (v === 0) { tire(-6, -4); tire(-4, -14); shape(c, () => c.roundRect(7, -15, 13, 14, 2), '#c9ccd8', INK, 1.6); st(c, [9, -10, 18, -10], '#8a8ea0', 1.4); st(c, [-14, -24, -20, -36, -10, -40], '#8a8ea0', 2.6); }
-  if (v === 1) { c.save(); c.rotate(-0.2); ampBox(c, -0.35, -0.3, 0.7, 0.55, 1, 27); c.restore(); st(c, [14, -4, 22, -14, 14, -22, 24, -28], '#2b2733', 2.4); shape(c, () => c.rect(12, -8, 11, 8), '#b0743b', INK, 1.5); st(c, [-8, -20, 2, -12], '#ff5d4a', 2); }
-  if (v === 2) { shape(c, () => c.roundRect(-21, -15, 20, 15, 2), '#d9a262', INK, 1.7); st(c, [-21, -10, -1, -10], '#855226', 1.4); shape(c, () => { c.moveTo(0, -1); c.lineTo(4, -22); c.lineTo(20, -20); c.lineTo(19, 0); c.closePath(); }, '#8fa0b8', INK, 1.7); oval(c, 11, -21, 8, 3, '#cfd5e2', INK, 1.4); c.save(); c.translate(-9, -13); c.rotate(0.7); axe(c, false, 0, 0, -1.2, 0.72); c.restore(); }
-  oval(c, 13, 5, 3, 1.6, '#c9ccd8', INK, 0.9); tuft(c, -20, 7, 0.6); tuft(c, 21, 5, 0.5);
 }
 export function underDeco(c: C, id: string): boolean {
   if (id === 'lavalamp') {

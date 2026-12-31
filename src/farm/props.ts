@@ -1,4 +1,4 @@
-import { junkPile, portalShape, tourBus, underDeco, venueShape } from './moreart';
+import { portalShape, tourBus, underDeco, venueShape } from './moreart';
 import { statueIcon, studio } from './lateart';
 import {
   CHROME,
@@ -650,7 +650,6 @@ export function building(e?: any, t?: any) {
   else if (a === 'bus') tourBus(e, o);
   else if (a === 'venue') venueShape(e, o);
   else if (a === 'portal') portalShape(e);
-  else if (a === 'junk') junkPile(e, Math.max(0, o - 1));
   else if (underDeco(e, a)) return;
   else if (a === 'statue') statueIcon(e);
   else if (a === 'boot') {

@@ -35,7 +35,7 @@ Code: https://github.com/jfields-commits/band-tab-studio (branch `main`).
   goal and is shared with the server; `late.ts` the late game (records, festival day, Hall of Fame); `world.ts` seasons, outfits, pets, rivals, visitors;
   `art.ts`, `props.ts`, `lateart.ts` draw everything with canvas paths; `farm.ts` is the screen, controls and saving; `lateui.ts` the late-game menus and
   "My farm"; `gate.ts` + `key.ts` the PIN screens and this device's farm key; `battle.ts` battle of the bands; `music.ts` its music.
-  Version 4 (Dec 30, 2026): `early.ts` (band name and logo, busking, mail orders, junk, specialties, mythic zombies) and `big.ts` (tour bus, own venue,
+  Version 4 (Dec 30, 2026): `early.ts` (band name and logo, busking, mail orders, specialties, mythic zombies) and `big.ts` (tour bus, own venue,
   record label, Underworld, farewell tour) hold the rules, `moreart.ts` the drawings, `moreui.ts` the menus and the road. All their save data is in `farm.more`.
   The Underworld is the same farm seen through `underOf(farm)`: its own `items` and `size`, everything else shared. In `farm.ts` use `this.land` for
   building and planting and `this.mine` for the band, coins and goals.
@@ -90,6 +90,7 @@ Code: https://github.com/jfields-commits/band-tab-studio (branch `main`).
   away, so it never needs its own save) and using decorations (`spots()` in farm.ts). "Reduce motion" only stops sparkles, swaying and light shows, never what the zombies do.
   The band name sign is off unless the player turns it on (it stands across the road, out of the way); the name shows up in messages and in what the crew says
   (`bandLines`, `ourBand` in `early.ts`). Mail orders are a button at the edge of the screen, not an object on the farm (Joe's picks, Dec 30, 2026).
+  Nothing on the farm ever needs cleaning up: junk piles were tried and removed before they went live (Joe's call). Don't bring them back.
   It never polls: a farm is saved about 12 s after a change and on leaving, and friends' farms load when opened.
 - Riff Ranch progress must never be lost (Joe's rule), not by closing and reopening and not by an update of Tabulous:
   - A farm belongs to a permanent id, not to the sign-in name. A device proves it once with a 4-digit farm PIN and then keeps a key (`bts-farm-key`).

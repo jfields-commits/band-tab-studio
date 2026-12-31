@@ -60,7 +60,6 @@ describe('building', () => {
   it('limits plots by level', () => {
     const f = fresh();
     f.coins = 10_000;
-    f.items = f.items.filter((i) => i.k !== 'junk');
     for (let x = 0; plotCount(f) < plotLimit(f); x++) expect(place(f, 'plot', x, 6)).toBe('');
     const before = f.coins;
     expect(place(f, 'plot', 7, 7)).toMatch(/Level up/);

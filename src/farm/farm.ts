@@ -53,11 +53,11 @@ import { HALL, type Act as FestAct, type Fest, MORT_ACT, festLive, placeStatue, 
 import { type Draft, describeFarm, renderFestival, renderHall, renderMyFarm, renderRecords, royalties, statuePic } from './lateui';
 import { stranger } from './lateart';
 import { farmCall, farmKey } from './key';
-import { EFFECTS, PEPPERS, canChoose, effectOf, hasG, junkTime, mythFrom, mythOf, ordersReady, ourBand, pathOf, stockOrders, bandTitle, bandLines, type Logo } from './early';
+import { EFFECTS, PEPPERS, canChoose, effectOf, hasG, mythOf, ordersReady, ourBand, pathOf, stockOrders, bandTitle, bandLines, type Logo } from './early';
 import { CLUB, busStops, showDone, underOf } from './big';
 import { actTitle, type Player } from './late';
 import { chainPost, crag, hellPlot, lavaTexture, pathPin, pepperColor } from './moreart';
-import { bandRow, busButtons, buskRow, buskSpot, choose, cropIcon, drawBus, drawRoad, goDown, goUp, logoIcon, mythList, openJunk, pathBtn, renderClub, renderFarewell, renderLabel, renderNaming, renderOrders, renderPath, renderSending, renderTrip, roadThings, tapRoad, tripButton } from './moreui';
+import { bandRow, busButtons, buskRow, buskSpot, choose, drawBus, drawRoad, goDown, goUp, logoIcon, mythList, pathBtn, renderClub, renderFarewell, renderLabel, renderNaming, renderOrders, renderPath, renderSending, renderTrip, roadThings, tapRoad, tripButton } from './moreui';
 export type Tool = { t: 'seed'; k: CropId } | { t: 'paint'; k: Item['k'] } | { t: 'ghost'; k: Item['k']; id?: number; x: number; y: number; flip: boolean; h?: number };
 export type Tray = 'seeds' | 'shop' | 'band' | 'goals' | 'friends' | 'visitor' | 'gift' | 'orders';
 export interface Float {
@@ -124,7 +124,6 @@ export const TALL: Record<string, any> = {
   bus: 92,
   venue: 132,
   portal: 100,
-  junk: 40,
   lavalamp: 58,
   crystal: 52,
   skullfount: 62,
@@ -677,9 +676,7 @@ export class FarmGame {
         this.changed(true);
       }
       this.lookAround();
-      const busy = !!this.tool || !!this.drag;
       if (stockOrders(this.mine, now)) this.changed(true);
-      if (!busy && junkTime(this.mine, now)) { toast('Someone dumped junk on your lot. Tap it, there may be something good in there', 5_000); this.changed(true); }
       if (showDone(this.mine, now) && !this.clubTold) { this.clubTold = true; toast('The show at your venue is over. Open Band, Venue', 6_000); this.refresh(); }
       if (recordDone(this.mine, now) && !this.recTold) {
         this.recTold = true;
@@ -1116,10 +1113,7 @@ export class FarmGame {
         this.picked = it;
         this.tray = 'seeds';
       } else {
-        if (it?.k === 'junk') {
-          this.tray = null;
-          openJunk(this, it);
-        } else if (it) {
+        if (it) {
           this.picked = it;
           this.tray = null;
           if (it.k === 'venue' && showDone(f, this.now())) {
@@ -2161,7 +2155,7 @@ export class FarmGame {
     }
     let o = decoOf(k),
       half = ((o!.w + o!.d) * TW) / 4 + 26,
-      k2 = (BUILDINGS[k] || k === 'junk') && s > 1 ? k + s : k,
+      k2 = BUILDINGS[k] && s > 1 ? k + s : k,
       g = this.season === 'winter' && !FLAT.includes(k) && !this.view.up;
     if (k === 'bus') {
       drawBus(this, s, this.view.farm.more?.bus ?? { paint: 0, stripe: 0 });
@@ -2343,7 +2337,7 @@ export class FarmGame {
                 this.outline(it.x, it.y, s2.w, s2.d, '#ffffff40', '#fff3d6');
               }
               if (it.k === 'statue') this.drawStatue(it, X, Y);
-              else this.drawDecoAt(it.k, it.x, it.y, !!it.f, t, true, it.k === 'junk' ? 1 + (it.i % 3) : it.l);
+              else this.drawDecoAt(it.k, it.x, it.y, !!it.f, t, true, it.l);
               if (s && ((it.k === 'merch' && tillNow(f, now) >= 10) || (it.k === 'studio' && royaltiesDue(f, now) >= 10) || (it.k === 'venue' && showDone(f, now)))) {
                 c.save();
                 c.translate(X, Y - (it.k === 'studio' ? 104 : it.k === 'venue' ? 140 : 74) + Math.sin(t * 3) * 3);

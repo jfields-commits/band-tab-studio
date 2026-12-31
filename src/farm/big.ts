@@ -189,7 +189,7 @@ export function farewell(f: Farm, keep: number, rand: () => number = Math.random
   const star = f.zombies.find((z) => z.i === keep);
   if (!star) return 'Pick who stays with you';
   const fresh = newFarm(rand), m = more(f);
-  for (const it of [...f.items, ...(m.under?.items ?? [])]) if (DECOS.find((d) => d.id === it.k)?.gig && it.k !== 'statue' && it.k !== 'junk') f.stash[it.k as 'gold'] = (f.stash[it.k as 'gold'] ?? 0) + 1;
+  for (const it of [...f.items, ...(m.under?.items ?? [])]) if (DECOS.find((d) => d.id === it.k)?.gig && it.k !== 'statue') f.stash[it.k as 'gold'] = (f.stash[it.k as 'gold'] ?? 0) + 1;
   for (const d of DECOS) if (!d.gig) delete f.stash[d.id];
   m.fare = (m.fare ?? 0) + 1;
   delete star.job; delete star.b;

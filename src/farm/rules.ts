@@ -2,7 +2,7 @@ import type { Season } from './world';
 
 
 import { cleanFame, cleanLate, fameBonus, type Album, type Legend, type Session } from './late';
-import { MYTH_COST, PATH, addMyth, cleanEarly, dumpJunk, effectOf, hasG, more, mythFrom, mythOf, pathOf, pathsIn, pickEffect, type More, type MythId, type PathId } from './early';
+import { MYTH_COST, PATH, addMyth, cleanEarly, effectOf, hasG, more, mythFrom, mythOf, pathOf, pathsIn, pickEffect, type More, type MythId, type PathId } from './early';
 import { cleanBig, fareBonus, UNDER_LAND, UNDER_LEVEL, UNDER_PLOTS, type Realm } from './big';
 import { DIG, RIVALS, ROUNDS, SEASON_NAMES, WEAR, bestFriend, petOf, pickHash, rainBetween, seasonAt, visitorAt, wearOf } from './world';
 
@@ -31,7 +31,7 @@ export interface Crop {
 }
 export type DecoId = 'fence' | 'vinyl' | 'lights' | 'amp' | 'barrel' | 'drums' | 'pond' | 'van' | 'ramp' | 'wall' | 'stage' | 'gold' | 'gnome' | 'neon'
   | 'gym' | 'board' | 'pc' | 'hall' | 'house' | 'barn' | 'garage' | 'merch' | 'boot' | 'calavera' | 'booth' | 'bear' | 'ice' | 'parrot' | 'cat' | 'surf' | 'studio' | 'statue'
-  | 'junk' | 'bus' | 'venue' | 'portal' | 'lavalamp' | 'crystal' | 'skullfount' | 'throne' | 'organ';
+  | 'bus' | 'venue' | 'portal' | 'lavalamp' | 'crystal' | 'skullfount' | 'throne' | 'organ';
 export type GenreId = 'thrash' | 'black' | 'doom' | 'hair' | 'nu' | 'prog' | 'beat' | 'hard' | 'emo' | 'scene' | MythId;
 export type Wear = Partial<Record<'hat' | 'shirt' | 'face' | 'axe', string>>;
 /** gig: only found at gigs, never sold. Those wait in storage until they are placed. */
@@ -232,7 +232,6 @@ export const DECOS: Deco[] = [
   { id: 'bus', name: 'Tour bus', cost: 45_000, vibe: 90, w: 4, d: 2, note: 'Several cities in one trip' },
   { id: 'venue', name: 'Your own venue', cost: 120_000, vibe: 150, w: 4, d: 3, note: 'Book bands, sell tickets' },
   { id: 'portal', name: 'Gate to the Underworld', cost: 200_000, vibe: 120, w: 2, d: 2, note: 'A second farm, down below' },
-  { id: 'junk', name: 'Junk pile', cost: 0, vibe: 0, w: 1, d: 1, note: 'Who knows what’s in there', gig: true },
   { id: 'lavalamp', name: 'Lava lamp', cost: 3_000, vibe: 25, w: 1, d: 1, note: 'Actual lava', realm: 'under' },
   { id: 'crystal', name: 'Feedback crystals', cost: 6_000, vibe: 40, w: 1, d: 1, note: 'They hum in drop D', realm: 'under' },
   { id: 'skullfount', name: 'Skull fountain', cost: 15_000, vibe: 90, w: 2, d: 2, note: 'Refreshing, probably', realm: 'under' },
@@ -354,7 +353,6 @@ export function newFarm(rand: () => number = Math.random): Farm {
   };
   for (let y = 3; y < 5; y++) for (let x = 2; x < 5; x++) f.items.push({ i: f.seq++, k: 'plot', x, y });
   f.items.push({ i: f.seq++, k: 'amp', x: 6, y: 2 });
-  for (const [x, y] of [[7, 6], [0, 6], [6, 7], [1, 0]]) f.items.push({ i: f.seq++, k: 'junk', x, y });
   addZombie(f, rand);
   return f;
 }
@@ -479,7 +477,7 @@ export function remove(f?: any, id?: any) {
   return it
     ? it.c || it.m
       ? 'Harvest it first'
-      : ((f.items = f.items.filter((i: any) => i !== it)), it.k !== 'plot' && it.k !== 'statue' && it.k !== 'junk' && decoOf(it.k)?.gig && (f.stash[it.k] = (f.stash[it.k] ?? 0) + 1), (f.coins += refundOf(it.k, it.l)), '')
+      : ((f.items = f.items.filter((i: any) => i !== it)), it.k !== 'plot' && it.k !== 'statue' && decoOf(it.k)?.gig && (f.stash[it.k] = (f.stash[it.k] ?? 0) + 1), (f.coins += refundOf(it.k, it.l)), '')
     : 'That is gone';
 }
 
@@ -930,7 +928,7 @@ export function startGig(f?: any, venue?: any, ids?: any, now?: any, rand = Math
     how = roll < p.rough ? 'rough' : roll > 1 - p.great ? 'great' : 'good',
     k = how === 'rough' ? 0.6 : how === 'great' ? 1.5 : 1,
     chance = v.loot * (how === 'great' ? 2 : how === 'rough' ? 0.5 : 1) * (1 + roadies(f) * 0.15),
-    finds = DECOS.filter((d) => d.gig && !d.city && d.id !== 'statue' && d.id !== 'junk');
+    finds = DECOS.filter((d) => d.gig && !d.city && d.id !== 'statue');
   f.gig = { v: v.id, crew, t: now, d: p.ms, how, pay: Math.round(p.pay * k), fans: Math.round(p.fans * k) };
   if (rand2) {
     if (how !== 'rough' && !f.tour.includes(rand2.id)) {
@@ -982,10 +980,8 @@ export function expand(f: Farm): string {
   const l = nextLand(f);
   if (!l) return 'This is all the land there is';
   if (f.coins < l.cost) return 'Not enough coins';
-  const was = f.size;
   f.coins -= l.cost;
   f.size = l.size;
-  if (!f.realm) dumpJunk(f, 3, Math.random, was); // what the woods were hiding
   return '';
 }
 
