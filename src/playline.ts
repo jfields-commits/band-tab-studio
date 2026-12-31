@@ -147,10 +147,12 @@ export class PlayLine implements alphaTab.ICursorHandler {
       at = next;
     }
     const el = this.element;
-    if (el?.animate && ms > 0 && Number.isFinite(ms)) {
-      const transform = (px: number) => `translate(${px}px, ${r.y}px) scale(1, ${r.h})`;
-      const frames = this.steps.map(s => ({ transform: transform(s.x), offset: s.ms / ms }));
-      frames.push({ transform: transform(r.x + r.w), offset: 1 });
+    if (el?.animate && 'translate' in el.style && ms > 0 && Number.isFinite(ms)) {
+      // alphaTab sizes and centers a scaled cursor with transform. Keep that intact
+      // and animate only the separate horizontal translation from the row origin.
+      this.line!.setBounds(0, r.y, 1, r.h);
+      const frames = this.steps.map(s => ({ translate: `${s.x}px`, offset: s.ms / ms }));
+      frames.push({ translate: `${r.x + r.w}px`, offset: 1 });
       this.animation = el.animate(frames, { duration: ms, easing: 'linear', fill: 'both' });
       this.animation.currentTime = lineX(0, first.duration / rate, first.start, first.tickDuration, tick);
     }

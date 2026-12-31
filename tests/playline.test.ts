@@ -85,3 +85,29 @@ it('positions the line and bar from the same tick through full-bar rests, late c
   play.follow(960, 0.75, true);
   expect([barX, lineX]).toEqual([0, 25]);
 });
+
+it('leaves cursor scaling and centering to alphaTab while animating across a row', () => {
+  const settings = new alphaTab.Settings();
+  const score = alphaTab.importer.ScoreLoader.loadAlphaTex('r.1', settings);
+  const beat = score.tracks[0].staves[0].bars[0].voices[0].beats[0];
+  const visualBounds = { x: 35, y: 80, w: 320, h: 124.8 };
+  const api = {
+    tracks: score.tracks, playerState: alphaTab.synth.PlayerState.Playing,
+    tickCache: generateMidi(score, settings).gen.tickLookup,
+    boundsLookup: { findBeat: () => ({ beat, barBounds: { masterBarBounds: { visualBounds } } }) },
+  } as unknown as alphaTab.AlphaTabApi;
+  let frames: Keyframe[] = [], bounds: number[] = [];
+  const element = {
+    style: { translate: '' },
+    animate(keys: Keyframe[]) { frames = keys; return { playbackRate: 1, currentTime: 0, cancel() {} }; },
+  };
+  const host = { offsetTop: 0, querySelector: () => element, getElementsByClassName: () => [] } as unknown as HTMLElement;
+  const play = new PlayLine(api, host, { scrollTop: 0, clientHeight: 500 } as HTMLElement);
+  const beatCursor = { setBounds(...args: number[]) { bounds = args; }, stopAnimation() {} } as unknown as alphaTab.platform.IContainer;
+  play.onAttach({ beatCursor, barCursor: { setBounds() {} } as unknown as alphaTab.platform.IContainer });
+  play.follow(1920, 1, false);
+  expect(bounds).toEqual([0, 80, 1, 124.8]);
+  expect(frames).toEqual([{ translate: '35px', offset: 0 }, { translate: '355px', offset: 1 }]);
+  play.hold();
+  expect(bounds).toEqual([195, 80, 1, 124.8]);
+});
