@@ -57,7 +57,7 @@ import { EFFECTS, PEPPERS, canChoose, effectOf, hasG, junkTime, mythFrom, mythOf
 import { CLUB, busStops, showDone, underOf } from './big';
 import { actTitle, type Player } from './late';
 import { chainPost, crag, hellPlot, lavaTexture, pathPin, pepperColor } from './moreart';
-import { bandRow, busButtons, buskRow, choose, cropIcon, drawBus, drawRoad, goDown, goUp, logoIcon, mythList, openJunk, pathBtn, renderClub, renderFarewell, renderLabel, renderNaming, renderOrders, renderPath, renderSending, renderTrip, roadThings, tapRoad, tripButton } from './moreui';
+import { bandRow, busButtons, buskRow, buskSpot, choose, cropIcon, drawBus, drawRoad, goDown, goUp, logoIcon, mythList, openJunk, pathBtn, renderClub, renderFarewell, renderLabel, renderNaming, renderOrders, renderPath, renderSending, renderTrip, roadThings, tapRoad, tripButton } from './moreui';
 export type Tool = { t: 'seed'; k: CropId } | { t: 'paint'; k: Item['k'] } | { t: 'ghost'; k: Item['k']; id?: number; x: number; y: number; flip: boolean; h?: number };
 export type Tray = 'seeds' | 'shop' | 'band' | 'goals' | 'friends' | 'visitor' | 'gift' | 'orders';
 export interface Float {
@@ -2735,10 +2735,10 @@ export class FarmGame {
         let q = this.walkerPos(w);
         if (this.chat?.z !== z.i) say(z.name, q.X, q.Y - (z.wear?.hat ? 90 : mythOf(z.g) ? 96 : z.g === 'hair' || z.g === 'doom' ? 80 : 68));
       }
-      if (w && this.chat?.z === z.i) {
+      if (this.chat?.z === z.i && (w || this.view.farm.more?.busk?.z === z.i)) {
         if (Date.now() > this.chat.until) this.chat = null;
         else {
-          const q = this.walkerPos(w);
+          const q = w ? this.walkerPos(w) : buskSpot(this.view.farm);
           say(this.chat.text, q.X, q.Y - (z.wear?.hat ? 90 : mythOf(z.g) ? 96 : z.g === 'hair' || z.g === 'doom' ? 80 : 68));
         }
       }
@@ -3152,7 +3152,9 @@ export class FarmGame {
     const name = this.view.farm.more?.band?.name, t = Date.now();
     if (!name || (!id && t < this.chatAt)) return;
     this.chatAt = t + 100_000 + Math.random() * 120_000;
-    const crew = [...this.walkers.keys()], z = id ?? crew[Math.floor(Math.random() * crew.length)], lines = bandLines(name);
+    const crew = [...this.walkers.keys()], busker = !this.view.up && this.view.farm.more?.busk?.z;
+    if (busker) crew.push(busker);
+    const z = id ?? crew[Math.floor(Math.random() * crew.length)], lines = bandLines(name);
     if (z === undefined || !lines.length) return;
     const text = lines[Math.floor(Math.random() * lines.length)];
     this.chat = { z, text, until: t + 4500 };

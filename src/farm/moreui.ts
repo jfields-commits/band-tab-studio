@@ -93,6 +93,7 @@ function tips(g: G) {
 // ---------- the road along the farm ----------
 /** Where the things by the road stand, in tiles */
 const at = (f: Farm) => ({ sign: [f.size + 3.4, f.size * 0.6], busk: [f.size + 0.72, f.size * 0.26], gate: [f.size + 0.6, -0.4] }) as Record<string, [number, number]>;
+export const buskSpot = (f: Farm) => { const [x, y] = at(f).busk; return { X: wx(x, y), Y: wy(x, y) }; };
 export const drawRoad = (g: G, season: string) => road(g.c, g.view.farm.size, season);
 export function roadThings(g: G, t: number, things: { k: number; draw: () => void }[]) {
   const f = g.view.farm, c = g.c, now = g.now(), mine = g.view.kind === 'mine', o = at(f);
