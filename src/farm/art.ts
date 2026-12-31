@@ -1,4 +1,5 @@
 
+import { bigCrop, moreCrop, mythBack, mythFront } from './moreart';
 import { BUILDING_GLOWS, SEASON_GLOW, SHIRT_CLOTH, building, facePaint, fancyAxe, hat, seasonCrop, shirt } from './props';
 
 export type C = CanvasRenderingContext2D;
@@ -820,6 +821,10 @@ export function cropShape(c?: any, id?: any, stage?: any, full?: any) {
   c.save();
   c.translate(0, -2);
   let vest = id === 'vest';
+  if (bigCrop(c, id, stage, !!full && stage === 3)) {
+    c.restore();
+    return;
+  }
   if (stage === 0) {
     for (let [x, y] of [P(-0.24, -0.08), P(0.16, -0.2), P(0.14, 0.2), P(-0.14, 0.26)] as any[]) {
       oval(c, x, y + 0.5, 6.5, 3.2, '#9d6638', '#472511', 0.8);
@@ -881,7 +886,7 @@ export function cropShape(c?: any, id?: any, stage?: any, full?: any) {
   if (!vest) {
     shadow(c, full2 ? 27 : 20, full2 ? 12 : 9, 0, 2, 0.5);
   }
-  if (!seasonCrop(c, id, full2, full))
+  if (!moreCrop(c, id, full2, !!full) && !seasonCrop(c, id, full2, full))
     if (id === 'pick') {
       skirt(c, full2 ? 1 : 0.8);
       (full2
@@ -3211,9 +3216,21 @@ export const GENRE_LOOKS: Record<string, any> = {
   },
 };
 
+/** Mythic zombies dress like one of their two genres, in colours of their own */
+export const MYTH_LOOKS: Record<string, any> = {
+  gloom: { base: 'doom', cloth: '#4a58b8', vest: ['#8a98f0', '#4a58b8', '#222a66'], tee: '#39458f', pants: ['#39458f', '#262f66', '#131838'], patch: ['#cfe0ff', '#ff7a9a', '#cfe0ff'], sleeve: '#4150a8', skin: ['#d8e4ff', '#94a4d8', '#4a568e'] },
+  frost: { base: 'hair', cloth: '#d8f4ff', skin: ['#ffffff', '#cfe6f4', '#7a9ab8'], vest: ['#e8faff', '#7fd0f0', '#2f7aa8'], tee: '#2a3a5c', pants: ['#9fe8ff', '#4aa8d8', '#1f5a88'], patch: ['#ffffff', '#5fd1ff', '#ffffff'], shoe: ['#ffffff', '#9fe8ff'] },
+  cyber: { base: 'prog', cloth: '#123a44', vest: ['#2a5a66', '#123a44', '#081c22'], tee: '#0f2a30', pants: ['#2ff0c0', '#128a78', '#0a443e'], patch: ['#2ff0c0', '#ff4fd8', '#2ff0c0'], shoe: ['#2ff0c0', '#128a78'], skin: ['#d0fff0', '#7fd0b8', '#357a68'] },
+  crush: { base: 'beat', cloth: '#8a1a10', vest: ['#ff9a5a', '#e0401a', '#7a1a08'], tee: '#2b1a16', pants: ['#4a4040', '#2b2424', '#141010'], patch: ['#ffd04a', '#ffd04a', '#ffd04a'], shoe: ['#ffd04a', '#c98a14'], skin: ['#ffb08a', '#d8603a', '#7a2a1a'] },
+  turbo: { base: 'scene', cloth: '#ff4fd8', vest: ['#ffe45c', '#ff9a1f', '#a84a08'], tee: '#2a1a4a', pants: ['#5fd1ff', '#2f7fd8', '#1a3f7a'], patch: ['#5fff8a', '#ff4fd8', '#5fd1ff'], shoe: ['#5fff8a', '#1fa84a'] },
+  wizard: { base: 'doom', cloth: '#5a2fc8', vest: ['#b98aff', '#6a3fd8', '#2f1a78'], tee: '#4a28a0', pants: ['#4a28a0', '#30186e', '#180a3c'], patch: ['#ffe45c', '#ffe45c', '#ffe45c'], sleeve: '#5a34c0', skin: ['#f0e0ff', '#b89ad8', '#6a4a92'] },
+  vamp: { base: 'black', cloth: '#7a0f26', skin: ['#fff4f4', '#e4d4dc', '#94788a'], vest: ['#c8284a', '#7a0f26', '#360410'], tee: '#1c0a10', pants: ['#4a2430', '#2a1018', '#120408'], patch: ['#ffd0da', '#ff5d7a', '#ffd0da'] },
+  dragon: { base: 'hair', cloth: '#ff8a1f', skin: ['#d0f08a', '#6fb83a', '#2f6a1c'], vest: ['#fff0a0', '#ffc02a', '#a8640a'], tee: '#8a1a10', pants: ['#ff7a4a', '#d8321a', '#6a0f08'], patch: ['#5fd1ff', '#ffffff', '#5fd1ff'], shoe: ['#ffd84a', '#c98a14'] },
+};
+
 export function lookFor(e?: any, t?: any, o?: any) {
   let a = lookOf(e),
-    n = t ? { ...a, ...GENRE_LOOKS[t], genre: t, key: t + a.key[1] } : a;
+    n = t ? (MYTH_LOOKS[t] ? { ...a, ...GENRE_LOOKS[MYTH_LOOKS[t].base], ...MYTH_LOOKS[t], genre: MYTH_LOOKS[t].base, myth: t, key: t + a.key[1] } : { ...a, ...GENRE_LOOKS[t], genre: t, key: t + a.key[1] }) : a;
   return o
     ? {
         ...n,
@@ -3258,7 +3275,11 @@ export function lookOf(n: number): Look {
 }
 
 export function zombie(e?: any, t?: any, o?: any) {
-  inBold(() => zombieShape(e, t, o));
+  inBold(() => {
+    if (t.myth) mythBack(e, t.myth);
+    zombieShape(e, t, o);
+    if (t.myth && o.act !== 'nap') mythFront(e, t.myth, !!t.wear?.hat);
+  });
 }
 
 export function zombieShape(e?: any, t?: any, o?: any) {

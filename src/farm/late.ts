@@ -1,5 +1,6 @@
 // Late game: records, festival day and the Hall of Fame. No DOM in here; the server uses it too.
 // rules.ts and this file import each other, so nothing at the top level here may use something from rules.ts.
+import { bandTitle, pathOf, pathsIn, type PathId } from './early';
 import { MAX_BAND, countOf, decoOf, fits, genreOf, isAway, levelOfBuilding, lineupOf, skillOf, type Farm, type GenreId, type Part, type Wear, type Zombie } from './rules';
 
 const HOUR = 60 * 60_000, DAY = 24 * HOUR, PARTS_: Part[] = ['guitar', 'bass', 'drums', 'vocals'];
@@ -8,12 +9,12 @@ const str = (v: any, max: number) => (typeof v === 'string' ? v.replace(/[\u0000
 const T_MAX = 100_000_000_000_000;
 
 /** Someone in a band, without their farm life */
-export interface Player { name: string; look: number; part: Part; xp: number; g?: GenreId; wear?: Wear }
+export interface Player { name: string; look: number; part: Part; xp: number; g?: GenreId; wear?: Wear; p?: PathId }
 export function cleanPlayer(raw: any): Player | null {
   if (!raw || typeof raw !== 'object') return null;
   const g = genreOf(raw.g)?.id, wear: Record<string, string> = {};
   if (raw.wear && typeof raw.wear === 'object') for (const s of ['hat', 'shirt', 'face', 'axe']) { const w = str(raw.wear[s], 20); if (/^[a-z]+$/.test(w)) wear[s] = w; }
-  return { name: str(raw.name, 16) || 'Zombie', look: int(raw.look, 0, 9999), part: PARTS_.includes(raw.part) ? raw.part : 'guitar', xp: int(raw.xp, 0, 1_000_000), ...(g ? { g } : {}), ...(Object.keys(wear).length ? { wear } : {}) };
+  return { name: str(raw.name, 16) || 'Zombie', look: int(raw.look, 0, 9999), part: PARTS_.includes(raw.part) ? raw.part : 'guitar', xp: int(raw.xp, 0, 1_000_000), ...(g ? { g } : {}), ...(Object.keys(wear).length ? { wear } : {}), ...(pathOf(raw.p) ? { p: raw.p } : {}) };
 }
 
 // ---------- records ----------
@@ -72,7 +73,7 @@ export function releaseRecord(f: Farm, now: number): Album | null {
   if (!s || !r || !recordDone(f, now)) return null;
   const band = f.zombies.filter((z) => s.crew.includes(z.i)).sort((a, b) => Number(b.part === 'vocals') - Number(a.part === 'vocals') || b.xp - a.xp);
   const star = cleanPlayer(band[0]);
-  const a: Album = { i: f.seq++, name: s.name, kind: s.kind, cover: s.cover, t: now, q: s.q, total: royaltiesFor(r.cost, s.q), paid: 0, fans: s.fans, by: band.map((z) => z.name), ...(star ? { star } : {}) };
+  const a: Album = { i: f.seq++, name: s.name, kind: s.kind, cover: s.cover, t: now, q: s.q, total: Math.round(royaltiesFor(r.cost, s.q) * (pathsIn(band, 'front') ? 1.1 : 1)), paid: 0, fans: s.fans, by: band.map((z) => z.name), ...(star ? { star } : {}) };
   f.albums.push(a);
   f.fans += s.fans;
   f.xp += Math.round(r.cost / 50);
@@ -125,7 +126,7 @@ export function placeStatue(f: Farm, legend: number, x: number, y: number, flip 
 
 // ---------- festival day ----------
 // The server keeps festivals and who plays them. Pay is worked out from that, the same on every device, and taken once.
-export interface Act { key: string; name: string; band: Player[] }
+export interface Act { key: string; name: string; band: Player[]; title?: string }
 export interface Fest { id: string; host: string; name: string; start: number; end: number; acts: Act[] }
 export const FEST = { show: 3 * HOUR, every: 3 * DAY, keep: 30 * DAY, waits: [6 * HOUR, DAY, 3 * DAY], acts: 12 };
 export const MORT_ACT: Act = { key: 'mort', name: 'Old Mort', band: [
@@ -135,9 +136,10 @@ export const festLive = (q: Fest, now: number) => now >= q.start && now < q.end;
 const actSkill = (a: Act) => (a.band.length ? a.band.reduce((s, z) => s + skillOf(z.xp), 0) / a.band.length : 0);
 export function festPay(q: Fest, me: string): { coins: number; fans: number } | null {
   const guests = q.acts.filter((a) => a.key !== q.host);
+  const front = (a?: Act) => (a && pathsIn(a.band, 'front') ? 1.15 : 1);
   if (q.host === me) return { coins: 4_000 + guests.reduce((s, a) => s + 3_000 + Math.round(actSkill(a) * 100), 0), fans: 40 + guests.length * 60 };
   const mine = guests.find((a) => a.key === me);
-  return mine ? { coins: 2_500 + Math.round(actSkill(mine) * 250), fans: 50 + guests.length * 10 } : null;
+  return mine ? { coins: Math.round((2_500 + actSkill(mine) * 250) * front(mine)), fans: 50 + guests.length * 10 } : null;
 }
 /** Pays for every festival that is over and not paid yet */
 export function takeFests(f: Farm, fests: Fest[], me: string, now: number): { fest: Fest; coins: number; fans: number }[] {
@@ -154,6 +156,9 @@ export function takeFests(f: Farm, fests: Fest[], me: string, now: number): { fe
   return out;
 }
 export const actOf = (f: Farm): Player[] => lineupOf(f).map((z) => cleanPlayer(z)!);
+/** What the posters say: the band's own name, or whose it is */
+export const actTitle = (a: Act) => a.title ?? `${a.name}’s band`;
+export { bandTitle };
 export const hasStage = (f: Farm) => countOf(f, 'stage') > 0;
 
 // ---------- saves ----------
@@ -165,7 +170,7 @@ export function cleanLate(f: Farm, raw: any, id: (v: any) => number) {
   for (const a of (Array.isArray(raw.albums) ? raw.albums : []).slice(0, MAX_ALBUMS)) {
     const r = recordOf(a?.kind);
     if (!r) continue;
-    const q = int(a.q, 1, 5), total = int(a.total, 0, royaltiesFor(r.cost, 5)), star = cleanPlayer(a.star);
+    const q = int(a.q, 1, 5), total = int(a.total, 0, Math.round(royaltiesFor(r.cost, 5) * 1.1)), star = cleanPlayer(a.star);
     f.albums.push({ i: id(a.i), name: str(a.name, 28) || 'Untitled', kind: r.id, cover: cleanCover(a.cover), t: int(a.t, 0, T_MAX), q, total, paid: int(a.paid, 0, total), fans: int(a.fans, 0, 10_000),
       by: (Array.isArray(a.by) ? a.by : []).slice(0, MAX_BAND).map((n: any) => str(n, 16)).filter(Boolean), ...(star ? { star } : {}) });
   }

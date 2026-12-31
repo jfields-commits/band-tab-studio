@@ -233,7 +233,7 @@ describe('saved gigs and old saves', () => {
     a.job = 'harvest'; a.b = T;
     f.gig!.crew = [a.i, 999, b.i]; f.gig!.pay = 1e12; f.gig!.fans = 1e12;
     const c = trip(f), v = venueOf('house')!;
-    expect(c.gig).toMatchObject({ crew: [a.i, b.i], pay: v.pay * 5, fans: v.fans * 4 });
+    expect(c.gig).toMatchObject({ crew: [a.i, b.i], pay: v.pay * 8, fans: v.fans * 8 });
     expect('job' in c.zombies[0] || 'b' in c.zombies[0]).toBe(false);
     f.gig!.crew = [999];
     expect(trip(f).gig).toBeUndefined();

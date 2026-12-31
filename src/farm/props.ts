@@ -1,3 +1,4 @@
+import { junkPile, portalShape, tourBus, underDeco, venueShape } from './moreart';
 import { statueIcon, studio } from './lateart';
 import {
   CHROME,
@@ -234,7 +235,7 @@ export function seasonCrop(e?: any, t?: any, o?: any, a?: any) {
   return false;
 }
 
-export const SEASON_GLOW: Record<string, any> = { bell: '#9fd8f4', pumpkin: '#f0953a', keys: '#fffbe8' };
+export const SEASON_GLOW: Record<string, any> = { bell: '#9fd8f4', pumpkin: '#f0953a', keys: '#fffbe8', tube: '#ffcf8a', pepper: '#ffe9b0', ember: '#ff7a2a', bone: '#fff6e0', soul: '#7ff0dc', hell: '#ff4a2a', amptree: '#c9a25a' };
 
 export const CREAM = '#fff6e0';
 
@@ -646,6 +647,11 @@ export function building(e?: any, t?: any) {
   else if (a === 'garage') garage(e, o);
   else if (a === 'merch') merchStand(e, o);
   else if (a === 'studio') studio(e, o);
+  else if (a === 'bus') tourBus(e, o);
+  else if (a === 'venue') venueShape(e, o);
+  else if (a === 'portal') portalShape(e);
+  else if (a === 'junk') junkPile(e, Math.max(0, o - 1));
+  else if (underDeco(e, a)) return;
   else if (a === 'statue') statueIcon(e);
   else if (a === 'boot') {
     shadow(e, 24, 11);
@@ -1088,6 +1094,9 @@ export function building(e?: any, t?: any) {
 }
 
 export const BUILDING_GLOWS: Record<string, any> = {
+  venue: [[-20, -50, 90, '#ffd98a'], [50, -40, 60, '#ff9ad0']],
+  bus: [[-20, -30, 60, '#bfe6ff']],
+  portal: [[0, -34, 66, '#ff7a3a']],
   barn: [[10, -50, 44, '#ffc85a']],
   garage: [[-6, -20, 52, '#ffd98a']],
   studio: [[-26, -22, 48, '#ffd98a']],

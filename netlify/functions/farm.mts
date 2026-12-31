@@ -3,7 +3,8 @@ import { getStore } from '@netlify/blobs';
 import { json, requireSession } from '../lib/auth';
 import { Owner, checkPin, checkToken, farmName, farmToken, idOk, newId, pinOk, randomPin, setPin } from '../lib/farm';
 import { DATA_V, Farm, Gift, WATER, Water, applyWaters, cleanFarm, giftCost, giftsLeft, isReady, itemAt, newFarm, progressOf, summary, watersLeft, GIFT } from '../../src/farm/rules';
-import { FEST, Fest, actOf, hasStage } from '../../src/farm/late';
+import { CLUB, friendFee } from '../../src/farm/big';
+import { FEST, Fest, actOf, bandTitle, hasStage } from '../../src/farm/late';
 
 // Riff Ranch farms. Every person writes only their own keys, so nobody's save can overwrite somebody else's:
 //   farm-owner/<id>           name, PIN hash          farm/<id>                   the farm and its revision
@@ -25,7 +26,7 @@ const readAll = async (s: Store, prefix: string) => Promise.all((await keys(s, p
 const watersOf = async (s: Store, id: string): Promise<Water[]> => (await readAll(s, `farm-water/${id}/`)).flatMap((x) => x.v?.list ?? []).sort((a, b) => a.at - b.at);
 const giftsOf = async (s: Store, id: string): Promise<Gift[]> => (await readAll(s, `farm-gift/${id}/`)).flatMap((x) => x.v?.list ?? []).sort((a, b) => a.at - b.at);
 const waterLeft = async (s: Store, id: string, friend: string, now: number) => watersLeft(((await read(s, `farm-water/${id}/${friend}`))?.list ?? []).map((w: Water) => w.at), now);
-const giftLeft = async (s: Store, id: string, friend: string, now: number) => giftsLeft(((await read(s, `farm-gift/${id}/${friend}`))?.list ?? []).map((w: Gift) => w.at), now);
+const giftLeft = async (s: Store, id: string, friend: string, now: number) => giftsLeft(((await read(s, `farm-gift/${id}/${friend}`))?.list ?? []).filter((w: Gift) => w.kind !== 'show').map((w: Gift) => w.at), now);
 
 async function festsOf(s: Store, now: number): Promise<Fest[]> {
   const out = await Promise.all((await readAll(s, 'farm-fest/')).map(async ({ key, v }) => {
@@ -39,7 +40,8 @@ async function festsOf(s: Store, now: number): Promise<Fest[]> {
 
 async function backUp(s: Store, id: string, rec: Rec, extra = '') {
   await s.setJSON(`farm-backup/${id}/${new Date().toISOString().slice(0, extra ? 19 : 10).replace(/:/g, '.')}${extra}`, { farm: rec.farm, at: rec.updated, dv: rec.dv });
-  const all = (await keys(s, `farm-backup/${id}/`)).sort().reverse(), daily = all.filter((k) => last(k).length === 10), other = all.filter((k) => last(k).length !== 10);
+  // the farm before a farewell tour is kept for good
+  const all = (await keys(s, `farm-backup/${id}/`)).filter((k) => !last(k).startsWith('farewell-')).sort().reverse(), daily = all.filter((k) => last(k).length === 10), other = all.filter((k) => last(k).length !== 10);
   for (const k of [...daily.slice(BACKUPS), ...other.slice(EXTRA_BACKUPS)]) await s.delete(k);
 }
 
@@ -176,13 +178,35 @@ export default async (req: Request, context?: Context) => {
       return json({ pin, name: theirs.name });
     }
     if (body.restore !== undefined) {
-      const back = /^[\dT.x-]{10,24}$/.test(String(body.restore)) ? await read(s, `farm-backup/${me}/${body.restore}`) : null;
+      const back = /^([\dT.x-]{10,24}|farewell-\d{1,2})$/.test(String(body.restore)) ? await read(s, `farm-backup/${me}/${body.restore}`) : null;
       const farm = cleanFarm(back?.farm), rec: Rec | null = await read(s, `farm/${me}`);
       if (!farm || !rec) return json({ error: 'That copy is gone' }, 404);
       await backUp(s, me, rec, 'x');
       const rev = rec.rev + 1;
       await s.setJSON(`farm/${me}`, { ...rec, farm, rev, dev: '', updated: now, dv: DATA_V });
       return json({ farm, rev, now });
+    }
+    if (body.keep === 'farewell') {
+      const rec: Rec | null = await read(s, `farm/${me}`);
+      if (!rec || rec.rev !== body.rev) return json({ error: 'conflict' }, 409);
+      const n = Math.min(99, (rec.farm.more?.fare ?? 0) + 1);
+      await s.setJSON(`farm-backup/${me}/farewell-${n}`, { farm: rec.farm, at: now, dv: rec.dv });
+      return json({ ok: true });
+    }
+    // ---------- a friend's band at your venue ----------
+    if (body.book !== undefined) {
+      if (!idOk(body.book) || body.book === me) return json({ error: 'bad request' }, 400);
+      const mine = cleanFarm((await read(s, `farm/${me}`))?.farm), theirs: Rec | null = await read(s, `farm/${body.book}`), farm = cleanFarm(theirs?.farm);
+      if (!mine || !mine.items.some((i) => i.k === 'venue')) return json({ error: 'You need a venue first' }, 400);
+      if (!farm || !theirs) return json({ error: 'not found' }, 404);
+      const band = actOf(farm);
+      if (!band.length) return json({ error: 'They have no band yet' }, 400);
+      const at = `farm-gift/${body.book}/${me}`, list: Gift[] = ((await read(s, at))?.list ?? []).filter((g: Gift) => now - g.at < KEEP_GIFT);
+      if (list.some((g) => g.kind === 'show' && now - g.at < GIFT.windowMs)) return json({ error: `${theirs.name}’s band already played for you today. Book them again tomorrow.` }, 429);
+      const fee = friendFee(band);
+      list.push({ from: me, by: owner.name, at: Math.max(now, (list.at(-1)?.at ?? 0) + 1), kind: 'show', id: String(fee) });
+      await s.setJSON(at, { list });
+      return json({ ok: true, name: bandTitle(farm, theirs.name), band, fee, ms: CLUB.ms });
     }
     // ---------- festival day ----------
     if (body.fest) {
@@ -201,7 +225,7 @@ export default async (req: Request, context?: Context) => {
       if (!q.acts.some((a) => a.key === me) && q.acts.length >= FEST.acts) return json({ error: 'The bill is full' }, 409);
       const band = actOf(farm);
       if (!band.length) return json({ error: 'You need a band first' }, 400);
-      await s.setJSON(`farm-act/${q.id}/${me}`, { key: me, name: owner.name, band });
+      await s.setJSON(`farm-act/${q.id}/${me}`, { key: me, name: owner.name, band, ...(farm.more?.band ? { title: farm.more.band.name } : {}) });
       return json({ fests: await festsOf(s, now), now });
     }
     // ---------- on a friend's farm ----------
@@ -214,10 +238,10 @@ export default async (req: Request, context?: Context) => {
       const { kind, id } = body.gift, note = typeof body.gift.note === 'string' ? body.gift.note.replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, GIFT.note) : '';
       if (giftCost(kind, id) === null || (kind === 'note' && !note)) return json({ error: 'bad request' }, 400);
       const at = `farm-gift/${of}/${me}`, list: Gift[] = ((await read(s, at))?.list ?? []).filter((g: Gift) => now - g.at < KEEP_GIFT);
-      if (!giftsLeft(list.map((g) => g.at), now)) return json({ error: `You can leave ${GIFT.perFriend} gifts here a day. Come back tomorrow.` }, 429);
+      if (!giftsLeft(list.filter((g) => g.kind !== 'show').map((g) => g.at), now)) return json({ error: `You can leave ${GIFT.perFriend} gifts here a day. Come back tomorrow.` }, 429);
       list.push({ from: me, by: owner.name, at: Math.max(now, (list.at(-1)?.at ?? 0) + 1), kind, ...(kind === 'note' ? {} : { id }), ...(note ? { note } : {}) });
       await s.setJSON(at, { list });
-      return json({ ok: true, gifts: giftsLeft(list.map((g) => g.at), now) });
+      return json({ ok: true, gifts: giftsLeft(list.filter((g) => g.kind !== 'show').map((g) => g.at), now) });
     }
     const { x, y, t } = body;
     if (!Number.isInteger(x) || !Number.isInteger(y) || !Number.isFinite(t)) return json({ error: 'bad request' }, 400);

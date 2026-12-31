@@ -2,6 +2,8 @@ import type { Season } from './world';
 
 
 import { cleanFame, cleanLate, fameBonus, type Album, type Legend, type Session } from './late';
+import { MYTH_COST, PATH, addMyth, cleanEarly, dumpJunk, effectOf, hasG, more, mythFrom, mythOf, pathOf, pathsIn, pickEffect, type More, type MythId, type PathId } from './early';
+import { cleanBig, fareBonus, UNDER_LAND, UNDER_LEVEL, UNDER_PLOTS, type Realm } from './big';
 import { DIG, RIVALS, ROUNDS, SEASON_NAMES, WEAR, bestFriend, petOf, pickHash, rainBetween, seasonAt, visitorAt, wearOf } from './world';
 
 
@@ -9,11 +11,11 @@ import { DIG, RIVALS, ROUNDS, SEASON_NAMES, WEAR, bestFriend, petOf, pickHash, r
 // tests all use this file, so prices and limits live in one place.
 /** Which version of the save format this code writes. Raise it when a farm can hold something older code would drop: the server
     then refuses saves from older code instead of losing it (tests/farm-saves.test.ts has the farm that must survive every update). */
-export const DATA_V = 3;
+export const DATA_V = 4;
 /** Only ever goes up as you play. A save with less of it than the one before is not the same farm carried on. */
-export const progressOf = (f: Farm) => f.stats.planted + f.stats.harvested + f.stats.watered + f.stats.gigs + f.stats.combined + f.stats.wins + f.stats.fests;
+export const progressOf = (f: Farm) => f.stats.planted + f.stats.harvested + f.stats.watered + f.stats.gigs + f.stats.combined + f.stats.wins + f.stats.fests + (f.more?.sent ?? 0);
 
-export type CropId = 'pick' | 'stick' | 'string' | 'cymbal' | 'vest' | 'bell' | 'pumpkin' | 'keys';
+export type CropId = 'pick' | 'stick' | 'string' | 'cymbal' | 'vest' | 'bell' | 'pumpkin' | 'keys' | 'tube' | 'pepper' | 'melon' | 'amptree' | 'ember' | 'bone' | 'soul' | 'hell';
 export interface Crop {
   id: CropId;
   name: string;
@@ -23,14 +25,18 @@ export interface Crop {
   ms: number;
   level: number;
   harvests: number;
-  note: string; season?: Season }
+  note: string; season?: Season;
+  again?: number; // how long it takes from the second harvest on
+  realm?: Realm; // only grows down there
+}
 export type DecoId = 'fence' | 'vinyl' | 'lights' | 'amp' | 'barrel' | 'drums' | 'pond' | 'van' | 'ramp' | 'wall' | 'stage' | 'gold' | 'gnome' | 'neon'
-  | 'gym' | 'board' | 'pc' | 'hall' | 'house' | 'barn' | 'garage' | 'merch' | 'boot' | 'calavera' | 'booth' | 'bear' | 'ice' | 'parrot' | 'cat' | 'surf' | 'studio' | 'statue';
-export type GenreId = 'thrash' | 'black' | 'doom' | 'hair' | 'nu' | 'prog' | 'beat' | 'hard' | 'emo' | 'scene';
+  | 'gym' | 'board' | 'pc' | 'hall' | 'house' | 'barn' | 'garage' | 'merch' | 'boot' | 'calavera' | 'booth' | 'bear' | 'ice' | 'parrot' | 'cat' | 'surf' | 'studio' | 'statue'
+  | 'junk' | 'bus' | 'venue' | 'portal' | 'lavalamp' | 'crystal' | 'skullfount' | 'throne' | 'organ';
+export type GenreId = 'thrash' | 'black' | 'doom' | 'hair' | 'nu' | 'prog' | 'beat' | 'hard' | 'emo' | 'scene' | MythId;
 export type Wear = Partial<Record<'hat' | 'shirt' | 'face' | 'axe', string>>;
 /** gig: only found at gigs, never sold. Those wait in storage until they are placed. */
 export interface Deco {
-  gig?: true; city?: string;
+  gig?: true; city?: string; realm?: Realm;
   id: DecoId;
   name: string;
   cost: number;
@@ -50,6 +56,7 @@ export interface Growing {
 // planted at, takes, harvests left, watered by a friend, by a zombie
 export interface Item {
   h?: number; // a statue's legend
+  m?: number; // the plot a melon grows from, which also lies on this one
   i: number;
   k: 'plot' | DecoId;
   x: number;
@@ -66,12 +73,13 @@ export interface Zombie {
   look: number;
   part: Part;
   xp: number;
-  job?: Job; g?: GenreId; wear?: Wear; n?: number;
+  job?: Job; p?: PathId; g?: GenreId; wear?: Wear; n?: number;
   b?: number;
 }
 export type How = 'rough' | 'good' | 'great';
 /** A band on the road. How it goes is settled when they leave and told when they are back. */
 export interface Gig {
+  stops?: string[]; // a bus tour: every city on it
   v: string;
   crew: number[];
   t: number;
@@ -91,6 +99,8 @@ export interface Stats {
   earned: number;
 }
 export interface Farm {
+  more?: More; // early.ts and big.ts
+  realm?: Realm; // only on the Underworld's view of a farm, never saved
   albums: Album[];
   rec?: Session; // in the studio right now
   fame: Legend[];
@@ -160,9 +170,17 @@ export const CROPS: Crop[] = [
   { id: 'string', name: 'String vines', cost: 40, sell: 40, xp: 5, ms: 2 * HOUR, level: 3, harvests: 3, note: 'Pays out 3 times' },
   { id: 'cymbal', name: 'Cymbal sunflowers', cost: 60, sell: 190, xp: 12, ms: 8 * HOUR, level: 4, harvests: 1, note: 'Plant before bed' },
   { id: 'vest', name: 'Battle vest patch', cost: 500, sell: 0, xp: 40, ms: 24 * HOUR, level: 3, harvests: 1, note: 'Grows a metalhead zombie' },
+  { id: 'tube', name: 'Tube bulbs', cost: 90, sell: 260, xp: 14, ms: 5 * HOUR, level: 6, harvests: 1, note: 'Sell for 40% more after dark' },
+  { id: 'pepper', name: 'Pedal peppers', cost: 120, sell: 330, xp: 17, ms: 6 * HOUR, level: 8, harvests: 1, note: 'Pick all 6 effects for a bonus' },
+  { id: 'melon', name: 'Kick drum melons', cost: 500, sell: 1_900, xp: 60, ms: 12 * HOUR, level: 10, harvests: 1, note: 'Needs 4 plots in a square' },
+  { id: 'amptree', name: 'Amp tree', cost: 2_500, sell: 900, xp: 45, ms: 48 * HOUR, again: 24 * HOUR, level: 12, harvests: 30, note: 'Then a harvest every day' },
   { id: 'bell', name: 'Frozen cowbells', cost: 25, sell: 85, xp: 5, ms: 45 * MIN, level: 2, harvests: 1, note: 'Only in winter', season: 'winter' },
   { id: 'pumpkin', name: 'Jack-o’-amps', cost: 30, sell: 115, xp: 6, ms: HOUR, level: 2, harvests: 1, note: 'Only in October', season: 'spooky' },
   { id: 'keys', name: 'Skeleton keys', cost: 80, sell: 270, xp: 14, ms: 8 * HOUR, level: 3, harvests: 1, note: 'Only in October', season: 'spooky' },
+  { id: 'ember', name: 'Ember picks', cost: 100, sell: 300, xp: 8, ms: HOUR, level: 1, harvests: 1, note: 'Too hot to hold', realm: 'under' },
+  { id: 'bone', name: 'Bone flutes', cost: 250, sell: 800, xp: 20, ms: 3 * HOUR, level: 1, harvests: 1, note: 'They play themselves', realm: 'under' },
+  { id: 'soul', name: 'Soul vines', cost: 600, sell: 620, xp: 25, ms: 6 * HOUR, level: 1, harvests: 3, note: 'Pays out 3 times', realm: 'under' },
+  { id: 'hell', name: 'Hellfire horns', cost: 1_500, sell: 5_200, xp: 120, ms: 20 * HOUR, level: 1, harvests: 1, note: 'The loudest thing you can grow', realm: 'under' },
 ];
 
 export const RARE_NAMES: Record<string, string> = {
@@ -174,6 +192,14 @@ export const RARE_NAMES: Record<string, string> = {
   bell: 'Golden cowbells',
   pumpkin: 'Ghost-o’-amps',
   keys: 'Keys of doom',
+  tube: 'Golden tubes',
+  pepper: 'Boutique peppers',
+  melon: 'Double kick melon',
+  amptree: 'Full stack tree',
+  ember: 'Blue embers',
+  bone: 'Golden flutes',
+  soul: 'Screaming vines',
+  hell: 'Horns of legend',
 };
 
 export const RARE = { chance: 0.03, watered: 0.06, times: 8 };
@@ -203,6 +229,15 @@ export const DECOS: Deco[] = [
   { id: 'barn', name: 'Barn', cost: 4_000, vibe: 40, w: 3, d: 2, note: 'Crops sell for 10% more per level' },
   { id: 'garage', name: 'Practice garage', cost: 6_000, vibe: 40, w: 2, d: 2, note: 'Free zombies get better at playing' },
   { id: 'merch', name: 'Merch stand', cost: 5_000, vibe: 40, w: 2, d: 1, note: 'Your fans buy shirts all day' },
+  { id: 'bus', name: 'Tour bus', cost: 45_000, vibe: 90, w: 4, d: 2, note: 'Several cities in one trip' },
+  { id: 'venue', name: 'Your own venue', cost: 120_000, vibe: 150, w: 4, d: 3, note: 'Book bands, sell tickets' },
+  { id: 'portal', name: 'Gate to the Underworld', cost: 200_000, vibe: 120, w: 2, d: 2, note: 'A second farm, down below' },
+  { id: 'junk', name: 'Junk pile', cost: 0, vibe: 0, w: 1, d: 1, note: 'Who knows what’s in there', gig: true },
+  { id: 'lavalamp', name: 'Lava lamp', cost: 3_000, vibe: 25, w: 1, d: 1, note: 'Actual lava', realm: 'under' },
+  { id: 'crystal', name: 'Feedback crystals', cost: 6_000, vibe: 40, w: 1, d: 1, note: 'They hum in drop D', realm: 'under' },
+  { id: 'skullfount', name: 'Skull fountain', cost: 15_000, vibe: 90, w: 2, d: 2, note: 'Refreshing, probably', realm: 'under' },
+  { id: 'throne', name: 'Throne of cables', cost: 25_000, vibe: 130, w: 1, d: 1, note: 'Nobody can untangle it', realm: 'under' },
+  { id: 'organ', name: 'Bone organ', cost: 60_000, vibe: 260, w: 3, d: 2, note: 'Shakes the whole cave', realm: 'under' },
   { id: 'studio', name: 'Album studio', cost: 25_000, vibe: 70, w: 3, d: 2, note: 'Record albums that earn royalties' },
   { id: 'statue', name: 'Legend statue', cost: 0, vibe: 60, w: 1, d: 1, note: 'From the Hall of Fame', gig: true },
   ...[
@@ -217,7 +252,7 @@ export const DECOS: Deco[] = [
   ].map(([e, t, o, a], n) => ({ id: e as DecoId, name: t, cost: 0, vibe: 45 + n * 5, w: 1, d: 1, note: `From ${a}`, gig: true as const, city: o })),
 ];
 
-export const BUILDINGS: Record<string, { up: number[] }> = { barn: { up: [12_000, 36_000] }, garage: { up: [18_000, 50_000] }, merch: { up: [15_000, 45_000] }, studio: { up: [60_000, 150_000] } };
+export const BUILDINGS: Record<string, { up: number[] }> = { barn: { up: [12_000, 36_000] }, garage: { up: [18_000, 50_000] }, merch: { up: [15_000, 45_000] }, studio: { up: [60_000, 150_000] }, bus: { up: [40_000, 90_000] }, venue: { up: [200_000, 450_000] }, portal: { up: [] } };
 
 export const decoOf = (e?: any) => DECOS.find((t) => t.id === e);
 
@@ -261,7 +296,11 @@ export const GENRES: { id: GenreId; name: string; perk: string }[] = [
   { id: 'scene', name: 'MySpace metalcore', perk: 'Watering friends’ crops pays double, and its gigs win 10% more fans' },
 ];
 
-export const genreOf = (e?: any) => GENRES.find((t) => t.id === e);
+const mythGenre = (id: any): { id: GenreId; name: string; perk: string } | undefined => {
+  const m = mythOf(id);
+  return m && { id: m.id, name: m.name, perk: `Mythic. ${m.of.map((g) => GENRES.find((t) => t.id === g)!.perk).join('. ')}` };
+};
+export const genreOf = (e?: any) => GENRES.find((t) => t.id === e) ?? mythGenre(e);
 
 export const NAMES = [
   'Gorb',
@@ -315,6 +354,7 @@ export function newFarm(rand: () => number = Math.random): Farm {
   };
   for (let y = 3; y < 5; y++) for (let x = 2; x < 5; x++) f.items.push({ i: f.seq++, k: 'plot', x, y });
   f.items.push({ i: f.seq++, k: 'amp', x: 6, y: 2 });
+  for (const [x, y] of [[7, 6], [0, 6], [6, 7], [1, 0]]) f.items.push({ i: f.seq++, k: 'junk', x, y });
   addZombie(f, rand);
   return f;
 }
@@ -350,7 +390,7 @@ export function levelOf(xp: number): { level: number; into: number; need: number
   return { level, into: left, need: xpFor(level) };
 }
 
-export const plotLimit = (f: Farm) => Math.min(MAX_PLOTS, 9 + 3 * (levelOf(f.xp).level - 1));
+export const plotLimit = (f: Farm) => f.realm ? UNDER_PLOTS : Math.min(MAX_PLOTS, 9 + 3 * (levelOf(f.xp).level - 1));
 
 export const plotCount = (f: Farm) => f.items.filter((i) => i.k === 'plot').length;
 
@@ -361,7 +401,7 @@ export function vibeOf(f?: any) {
   return Math.round(DECOS.reduce((sum, d) => sum + d.vibe * Math.min(10, countOf(f, d.id)), 0) * (1 + t * 0.1));
 }
 
-export const perkCount = (e?: any, t?: any, o?: any) => Math.min(3, e.zombies.filter((a: any) => a.g === t && a !== o).length);
+export const perkCount = (e?: any, t?: any, o?: any) => Math.min(3, e.zombies.filter((a: any) => hasG(a, t) && a !== o).length);
 
 export const growthBonus = (f?: any) => Math.min(0.25, vibeOf(f) / 2_000) + perkCount(f, 'emo') * 0.05 + fameBonus(f, 'drums');
 
@@ -402,7 +442,10 @@ export const priceOf = (k: string) => (k === 'plot' ? PLOT_COST : (decoOf(k)?.co
 export function place(f?: any, k?: any, x?: any, y?: any, flip = false) {
   if (!fits(f, k, x, y, flip)) return 'Something is in the way';
   if (k === 'plot' && plotCount(f) >= plotLimit(f))
-    return plotCount(f) >= MAX_PLOTS ? `${MAX_PLOTS} plots is the most a farm can have` : `Level up for more plots (${plotLimit(f)} for now)`;
+    return f.realm ? `${UNDER_PLOTS} plots is all the lava leaves room for` : plotCount(f) >= MAX_PLOTS ? `${MAX_PLOTS} plots is the most a farm can have` : `Level up for more plots (${plotLimit(f)} for now)`;
+  if (k !== 'plot' && decoOf(k)?.realm !== f.realm && (decoOf(k)?.realm || BUILDINGS[k])) return decoOf(k)?.realm ? 'That would melt up here' : 'Buildings stay up on the farm';
+  if (k === 'bus' && !f.stash.bus && !countOf(f, 'van')) return 'Park a tour van first. The bus is what comes after';
+  if (k === 'portal' && levelOf(f.xp).level < UNDER_LEVEL) return `The gate only opens for level ${UNDER_LEVEL} and up`;
   if (BUILDINGS[k] && countOf(f, k)) return 'One of those is enough for any farm';
   let cost = k !== 'plot' && !!f.stash[k],
     cost2 = cost ? 0 : priceOf(k);
@@ -431,16 +474,33 @@ export const refundOf = (e?: any, t = 1) => (e === 'plot' ? 0 : Math.floor((pric
 
 export function remove(f?: any, id?: any) {
   let it = f.items.find((i: any) => i.i === id);
+  if (it?.k === 'portal' && f.more?.under?.items.some((i: any) => i.k !== 'plot' || i.c)) return 'There’s still a farm down there. Clear it out first';
+  if (it?.k === 'venue' && f.more?.club?.show) return 'There’s a show on. Wait until it’s over';
   return it
-    ? it.c
+    ? it.c || it.m
       ? 'Harvest it first'
-      : ((f.items = f.items.filter((i: any) => i !== it)), it.k !== 'plot' && it.k !== 'statue' && decoOf(it.k)?.gig && (f.stash[it.k] = (f.stash[it.k] ?? 0) + 1), (f.coins += refundOf(it.k, it.l)), '')
+      : ((f.items = f.items.filter((i: any) => i !== it)), it.k !== 'plot' && it.k !== 'statue' && it.k !== 'junk' && decoOf(it.k)?.gig && (f.stash[it.k] = (f.stash[it.k] ?? 0) + 1), (f.coins += refundOf(it.k, it.l)), '')
     : 'That is gone';
 }
 
+/** The four empty plots a melon planted here would lie on, the one it grows from first */
+export function melonPatch(f: Farm, x: number, y: number): Item[] | null {
+  for (const [ox, oy] of [[0, 0], [-1, 0], [0, -1], [-1, -1]]) {
+    const at = [[0, 0], [1, 0], [0, 1], [1, 1]].map(([dx, dy]) => f.items.find((i) => i.k === 'plot' && !i.c && !i.m && i.x === x + ox + dx && i.y === y + oy + dy));
+    if (at.every(Boolean)) return at as Item[];
+  }
+  return null;
+}
+/** The plot a crop is saved on: a melon covers three more */
+export const rootOf = (f: Farm, it: Item | undefined) => (it?.m ? f.items.find((i) => i.i === it.m) : it);
+export const isDark = (t: number) => nextNight(t) === t;
+
 export function plant(f?: any, it?: any, crop?: any, now?: any) {
   let c = cropOf(crop);
-  if (it.k !== 'plot' || it.c || !c) return 'Plant it in an empty plot';
+  if (it.k !== 'plot' || it.c || it.m || !c) return 'Plant it in an empty plot';
+  if (c.realm !== f.realm) return c.realm ? `${c.name} only grow in the Underworld` : 'Nothing from up there grows down here';
+  const patch = crop === 'melon' ? melonPatch(f, it.x, it.y) : null;
+  if (crop === 'melon' && !patch) return 'A melon needs 4 empty plots in a square';
   if (levelOf(f.xp).level < c.level) return `${c.name} unlock at level ${c.level}`;
   if (c.season && seasonAt(now) !== c.season) return `${c.name} only grow in ${SEASON_NAMES[c.season]}`;
   if (crop === 'vest' && f.zombies.length + f.items.filter((i: any) => i.c?.k === 'vest').length >= MAX_CREW) return `Your crew is full (${MAX_CREW})`;
@@ -448,6 +508,7 @@ export function plant(f?: any, it?: any, crop?: any, now?: any) {
   return !r && f.coins < c.cost
     ? 'Not enough coins'
     : (r ? ((f.bag[crop] = f.bag[crop] - 1), f.bag[crop] || delete f.bag[crop]) : (f.coins -= c.cost),
+      patch && (patch.slice(1).forEach((q: any) => (q.m = patch[0].i)), (it = patch[0])),
       (it.c = { k: crop, t: now, d: Math.round(c.ms * (1 - growthBonus(f)) * (r ? 0.5 : 1)), n: c.harvests }),
       f.stats.planted++,
       '');
@@ -477,12 +538,12 @@ export function rollGenre(e?: any, t?: any) {
   return o[Math.min(o.length - 1, Math.floor(t() * o.length))];
 }
 
-export function harvest(f?: any, it?: any, now?: any, rand = Math.random, n = 1): { coins: number; xp: number; zombie?: Zombie; rare?: any; fresh?: boolean } | null {
+export function harvest(f?: any, it?: any, now?: any, rand = Math.random, n = 1): { coins: number; xp: number; zombie?: Zombie; rare?: any; fresh?: boolean; effect?: number; set?: boolean } | null {
   let g2 = it.c;
   if (!g2 || !isReady(g2, now)) return null;
   let c = cropOf(g2.k),
     coins = isRare(it),
-    coins2 = Math.round(c!.sell * n * (coins ? RARE.times : 1) * (1 + (g2.w ? WATER.worth : 0)) * (1 + crewBonus(f)) * (1 + barnBonus(f)) * (1 + fameBonus(f, 'bass')));
+    coins2 = Math.round(c!.sell * n * (coins ? RARE.times : 1) * (1 + (g2.w ? WATER.worth : 0)) * (1 + crewBonus(f)) * (1 + barnBonus(f)) * (1 + fameBonus(f, 'bass')) * (1 + 0.03 * Math.min(3, pathsIn(f.zombies, 'low'))) * (1 + fareBonus(f)) * (g2.k === 'tube' && isDark(now) ? 1.4 : 1));
   f.coins += coins2;
   f.xp += c!.xp;
   f.stats.harvested++;
@@ -490,12 +551,16 @@ export function harvest(f?: any, it?: any, now?: any, rand = Math.random, n = 1)
   if (g2.k === 'pick') {
     f.stats.picks++;
   }
+  const got = (more(f).got ??= {});
+  got[g2.k as CropId] = (got[g2.k as CropId] ?? 0) + 1;
+  const effect = g2.k === 'pepper' ? effectOf(it) : undefined, set = effect !== undefined && pickEffect(f, effect);
+  if (g2.k === 'melon') for (const q of f.items) if (q.m === it.i) delete q.m;
   if (g2.n > 1) {
-    it.c = { k: g2.k, t: now, d: Math.round(c!.ms * (1 - growthBonus(f))), n: g2.n - 1 };
+    it.c = { k: g2.k, t: now, d: Math.round((c!.again ?? c!.ms) * (1 - growthBonus(f))), n: g2.n - 1 };
   } else {
     delete it.c;
   }
-  if (g2.k !== 'vest') return { coins: coins2, xp: c!.xp, ...(coins ? { rare: coins, fresh: addFound(f, g2.k) } : {}) };
+  if (g2.k !== 'vest') return { coins: coins2, xp: c!.xp, ...(coins ? { rare: coins, fresh: addFound(f, g2.k) } : {}), ...(effect !== undefined ? { effect, set } : {}) };
   let l = addZombie(f, rand);
   if (coins) {
     l.g = rollGenre(f, rand);
@@ -507,18 +572,22 @@ export const MIX = { cost: 1_000, chance: 0.35, perMiss: 0.2, xp: 30 };
 
 export const mixChance = (e?: any) => Math.min(1, MIX.chance + MIX.perMiss * e.luck);
 
+/** Two different rare genres cost more: nobody knows what comes out */
+export const mixCost = (a?: Zombie, b?: Zombie) => (a?.g && b?.g && a.g !== b.g && !mythOf(a.g) && !mythOf(b.g) ? MYTH_COST : MIX.cost);
+
 export function combine(e?: any, t?: any, o?: any, a = Math.random) {
   let n = e.zombies.find((l: any) => l.i === t),
     r = e.zombies.find((l: any) => l.i === o);
   if (!n || !r || n === r) return { why: 'Pick two zombies' };
   let i = [n, r].find((l) => isAway(e, l.i));
   if (i) return { why: `${i.name} is busy with the band` };
-  if (e.coins < MIX.cost) return { why: 'Not enough coins' };
-  e.coins -= MIX.cost;
+  const cost = mixCost(n, r), myth = cost > MIX.cost ? mythFrom(n.g, r.g) : undefined;
+  if (e.coins < cost) return { why: 'Not enough coins' };
+  e.coins -= cost;
   e.stats.combined++;
   e.xp += 20;
-  let s = n.g ?? r.g,
-    f = false;
+  let s = myth?.id ?? (mythOf(n.g) ? n.g : mythOf(r.g) ? r.g : (n.g ?? r.g)),
+    f = !!myth;
   if (s) {
     n.g = s;
   } else {
@@ -534,7 +603,7 @@ export function combine(e?: any, t?: any, o?: any, a = Math.random) {
   delete n.job;
   delete n.b;
   e.zombies = e.zombies.filter((l: any) => l !== r);
-  return { why: '', zombie: n, rare: f, fresh: f && addFound(e, n.g) };
+  return { why: '', zombie: n, rare: f, myth: !!myth, fresh: f && (myth ? addMyth(e, myth.id) : addFound(e, n.g)) };
 }
 
 export const HARVEST_MS = 2 * MIN;
@@ -550,7 +619,7 @@ export const RAIN_FASTER_EMO = 0.2;
 export const jobMs = (e?: any, t?: any, o?: any) =>
   Math.round(
     (o === 'harvest' ? HARVEST_MS : WATER_MS) *
-      (t.g === 'thrash' ? 1 / 2 : t.g === 'black' ? 1 / 3 : t.g === 'doom' ? 3 : t.g === 'beat' ? 2 : 1) *
+      (hasG(t, 'thrash') ? 1 / 2 : 1) * (hasG(t, 'black') ? 1 / 3 : 1) * (hasG(t, 'doom') ? 3 : 1) * (hasG(t, 'beat') ? 2 : 1) * (t.p === 'blast' ? 0.7 : 1) *
       (1 - perkCount(e, 'hard', t) * 0.15),
   );
 
@@ -562,10 +631,10 @@ export function nextNight(e?: any) {
   return o >= NIGHT.from || o < NIGHT.to ? e : t.setHours(NIGHT.from, 0, 0, 0);
 }
 
-export const isUp = (e?: any, t?: any) => e.g !== 'black' || nextNight(t) === t;
+export const isUp = (e?: any, t?: any) => !hasG(e, 'black') || nextNight(t) === t;
 
 /** Out playing a gig right now */
-export const isAway = (f: Farm, id: number) => !!f.gig?.crew.includes(id) || !!f.rec?.crew.includes(id);
+export const isAway = (f: Farm, id: number) => !!f.gig?.crew.includes(id) || !!f.rec?.crew.includes(id) || f.more?.busk?.z === id;
 
 export function setJob(f?: any, id?: any, job?: any, now?: any) {
   let z = f.zombies.find((q: any) => q.i === id);
@@ -598,7 +667,7 @@ export function runJobs(f?: any, now?: any): Work[] {
             if (c.z) continue;
             at2 = Math.max(free, c.t);
           }
-          if (z2.g === 'black') {
+          if (hasG(z2, 'black')) {
             at2 = nextNight(at2);
           }
           if (z2.job === 'water' && at2 >= readyAt(c)) continue;
@@ -617,12 +686,12 @@ export function runJobs(f?: any, now?: any): Work[] {
     let { at, z, it } = best;
     if (z.job === 'harvest') {
       z.b = at + jobMs(f, z, 'harvest');
-      for (let it2 of z.g === 'beat' ? [it, ...f.items.filter((d: any) => d !== it && d.y === it.y && d.c && d.c.k !== 'vest' && isReady(d.c, at))] : [it]) {
-        if (z.g === 'prog') {
+      for (let it2 of hasG(z, 'beat') ? [it, ...f.items.filter((d: any) => d !== it && d.y === it.y && d.c && d.c.k !== 'vest' && isReady(d.c, at))] : [it]) {
+        if (hasG(z, 'prog')) {
           z.n = ((z.n ?? 0) + 1) % 7;
         }
         let d = it2.c.k,
-          h = harvest(f, it2, at, Math.random, z.g === 'doom' ? 2 : z.g === 'prog' && !z.n ? 7 : 1);
+          h = harvest(f, it2, at, Math.random, (hasG(z, 'doom') ? 2 : 1) * (hasG(z, 'prog') && !z.n ? 7 : 1));
         done.push({ z: z.i, x: it2.x, y: it2.y, coins: h?.coins ?? 0, ...(h?.rare ? { rare: d, fresh: h.fresh } : {}) });
       }
     } else {
@@ -825,16 +894,17 @@ export function planGig(f?: any, v?: any, ids?: any) {
   let band = f.zombies.filter((z: any) => ids.includes(z.i)),
     parts = new Set(band.map((z: any) => z.part)).size,
     skill = band.length ? band.reduce((s: any, z: any) => s + skillOf(z.xp), 0) / band.length : 0,
-    pay = Math.round(v.pay * (1 + Math.max(0, parts - 1) * 0.1 + skill * 0.03 + roadies(f) * 0.05 + practice(f) + (countOf(f, 'van') ? 0.2 : 0) + fameBonus(f, 'guitar'))),
-    edge = (skill - v.skill) * 0.08 + (parts - 1) * 0.04,
+    pay = Math.round(v.pay * (1 + Math.max(0, parts - 1) * 0.1 + skill * 0.03 + roadies(f) * 0.05 + practice(f) + (countOf(f, 'van') || countOf(f, 'bus') ? 0.2 : 0) + fameBonus(f, 'guitar') + pathsIn(band, 'riff') * 0.08) * (1 + fareBonus(f))),
+    edge = (skill - v.skill) * 0.08 + (parts - 1) * 0.04 + pathsIn(band, 'groove') * 0.06,
+    ms = Math.round(v.ms * (1 - 0.12 * Math.min(2, pathsIn(band, 'time')))),
     within = (x?: any, lo?: any, hi?: any) => Math.max(lo, Math.min(hi, x)),
     pay2 = Math.round(
       v.fans *
-        (1 + band.filter((d: any) => d.g === 'nu').length * 0.25 + band.filter((d: any) => d.g === 'scene').length * 0.1) *
-        (band.some((d: any) => d.g && d.g === stopOf(v.id)?.loves) ? 1.3 : 1) *
+        (1 + band.filter((d: any) => hasG(d, 'nu')).length * 0.25 + band.filter((d: any) => hasG(d, 'scene')).length * 0.1 + pathsIn(band, 'scream') * 0.2) *
+        (band.some((d: any) => !!stopOf(v.id) && hasG(d, stopOf(v.id)!.loves)) ? 1.3 : 1) *
         (1 + fameBonus(f, 'vocals')),
     );
-  return { pay, fans: pay2, parts, skill, rough: within(0.25 - edge, 0.05, 0.7), great: within(0.15 + edge, 0.05, 0.5) };
+  return { pay, fans: pay2, ms, parts, skill, rough: within(0.25 - edge, 0.05, 0.7), great: within(0.15 + edge, 0.05, 0.5) };
 }
 
 export function startGig(f?: any, venue?: any, ids?: any, now?: any, rand = Math.random) {
@@ -860,8 +930,8 @@ export function startGig(f?: any, venue?: any, ids?: any, now?: any, rand = Math
     how = roll < p.rough ? 'rough' : roll > 1 - p.great ? 'great' : 'good',
     k = how === 'rough' ? 0.6 : how === 'great' ? 1.5 : 1,
     chance = v.loot * (how === 'great' ? 2 : how === 'rough' ? 0.5 : 1) * (1 + roadies(f) * 0.15),
-    finds = DECOS.filter((d) => d.gig && !d.city && d.id !== 'statue');
-  f.gig = { v: v.id, crew, t: now, d: v.ms, how, pay: Math.round(p.pay * k), fans: Math.round(p.fans * k) };
+    finds = DECOS.filter((d) => d.gig && !d.city && d.id !== 'statue' && d.id !== 'junk');
+  f.gig = { v: v.id, crew, t: now, d: p.ms, how, pay: Math.round(p.pay * k), fans: Math.round(p.fans * k) };
   if (rand2) {
     if (how !== 'rough' && !f.tour.includes(rand2.id)) {
       f.gig.loot = rand2.deco;
@@ -882,14 +952,16 @@ export function finishGig(f?: any, now?: any) {
   if (!g2 || !v || !gigDone(f, now)) return null;
   f.coins += g2.pay;
   f.fans += g2.fans;
-  f.xp += v.xp;
+  const legs = (g2.stops ?? []).map((c: string) => stopOf(c)).filter(Boolean), xp = legs.length ? legs.reduce((s: number, l: any) => s + l.xp, 0) : v.xp;
+  f.xp += xp;
+  if (legs.length) { more(f).trips = (more(f).trips ?? 0) + 1; f.rp += legs.length - 1; }
   f.stats.gigs++;
   f.stats.earned += g2.pay;
   let better = [];
   for (let z of f.zombies)
     if (g2.crew.includes(z.i)) {
       let was = skillOf(z.xp);
-      z.xp += v.xp;
+      z.xp += xp;
       if (skillOf(z.xp) > was) {
         better.push(z.name);
       }
@@ -897,21 +969,23 @@ export function finishGig(f?: any, now?: any) {
   if (g2.loot) {
     f.stash[g2.loot] = (f.stash[g2.loot] ?? 0) + 1;
   }
-  if (stopOf(v.id) && g2.how !== 'rough' && !f.tour.includes(v.id)) {
+  if (!legs.length && stopOf(v.id) && g2.how !== 'rough' && !f.tour.includes(v.id)) {
     f.tour.push(v.id);
   }
   delete f.gig;
   return { gig: g2, venue: v, better };
 }
 
-export const nextLand = (f: Farm) => LAND.find((l) => l.size > f.size);
+export const nextLand = (f: Farm) => (f.realm ? UNDER_LAND : LAND).find((l) => l.size > f.size);
 
 export function expand(f: Farm): string {
   const l = nextLand(f);
   if (!l) return 'This is all the land there is';
   if (f.coins < l.cost) return 'Not enough coins';
+  const was = f.size;
   f.coins -= l.cost;
   f.size = l.size;
+  if (!f.realm) dumpJunk(f, 3, Math.random, was); // what the woods were hiding
   return '';
 }
 
@@ -970,6 +1044,12 @@ export const GOALS: Goal[] = [
   { stage: 'Legend', text: 'Record a full album', reward: 20_000, at: (f?: any) => [f.albums.filter((a: any) => a.kind === 'album').length, 1] },
   { stage: 'Legend', text: 'Host a festival day', reward: 20_000, at: (f?: any) => [f.stats.fests, 1] },
   { stage: 'Legend', text: 'Put a zombie in the Hall of Fame', reward: 40_000, at: (f?: any) => [f.fame.length, 1] },
+  { stage: 'Legend', text: 'Take the bus on a tour of several cities', reward: 25_000, at: (f?: any) => [f.more?.trips ?? 0, 1] },
+  { stage: 'Legend', text: 'Put on 5 shows at your own venue', reward: 30_000, at: (f?: any) => [f.more?.club?.n ?? 0, 5] },
+  { stage: 'Legend', text: 'Discover a mythic zombie', reward: 30_000, at: (f?: any) => [f.more?.myth?.length ?? 0, 1] },
+  { stage: 'Legend', text: 'Score a hit with your record label', reward: 40_000, at: (f?: any) => [f.more?.label?.hits ?? 0, 1] },
+  { stage: 'Legend', text: 'Harvest 20 crops in the Underworld', reward: 50_000, at: (f?: any) => [['ember', 'bone', 'soul', 'hell'].reduce((s, k) => s + (f.more?.got?.[k] ?? 0), 0), 20] },
+  { stage: 'Legend', text: 'Play a farewell tour', reward: 50_000, at: (f?: any) => [f.more?.fare ?? 0, 1] },
 ];
 
 export const FINDS = [...CROPS.filter((e) => e.id !== 'vest').map((e) => e.id), ...GENRES.map((e) => e.id)];
@@ -1081,17 +1161,19 @@ export function cleanFarm(raw?: any): Farm | null {
       ids.add(n);
       f.seq = Math.max(f.seq, n + 1);
       return n;
-    },
-    plots = 0;
+    };
   cleanFame(f, raw, id);
-  for (let r of raw.items.slice(0, 400)) {
+  const cleanItems = (f: Farm, items: any[]) => {
+  let plots = 0;
+  for (let r of items.slice(0, 400)) {
     if (
       !r ||
       (r.k !== 'plot' && !decoOf(r.k)) ||
       !Number.isInteger(r.x) ||
       !Number.isInteger(r.y) ||
       !fits(f, r.k, r.x, r.y, !!r.f) ||
-      (r.k === 'plot' && ++plots > MAX_PLOTS) ||
+      (r.k === 'plot' && ++plots > (f.realm ? UNDER_PLOTS : MAX_PLOTS)) ||
+      (r.k !== 'plot' && decoOf(r.k)!.realm !== f.realm && (decoOf(r.k)!.realm || BUILDINGS[r.k])) ||
       (BUILDINGS[r.k] && countOf(f, r.k)) ||
       (r.k === 'statue' && (!f.fame.some((l) => l.i === r.h) || f.items.some((i) => i.h === r.h)))
     )
@@ -1105,7 +1187,7 @@ export function cleanFarm(raw?: any): Farm | null {
     }
     if (r.k === 'statue') it.h = r.h;
     let c = r.c && r.k === 'plot' ? cropOf(r.c.k) : undefined;
-    if (c) {
+    if (c && c.realm === f.realm) {
       it.c = { k: c.id, t: num(r.c.t, 0, 100_000_000_000_000), d: num(r.c.d, 1_000, c.ms, c.ms), n: num(r.c.n, 1, c.harvests) };
       let by = text(r.c.w, 40);
       if (by) {
@@ -1120,6 +1202,13 @@ export function cleanFarm(raw?: any): Farm | null {
     }
     f.items.push(it);
   }
+  // a melon's other three plots, as long as the melon is really there
+  for (const r of items.slice(0, 400)) {
+    const it = r?.m && f.items.find((i) => i.k === 'plot' && i.x === r.x && i.y === r.y), root = it && f.items.find((i) => i.i === r.m && i.c?.k === 'melon');
+    if (it && root && !it.c && it.x - root.x >= 0 && it.x - root.x < 2 && it.y - root.y >= 0 && it.y - root.y < 2) it.m = root.i;
+  }
+  };
+  cleanItems(f, raw.items);
   for (let z of (Array.isArray(raw.zombies) ? raw.zombies : []).slice(0, MAX_CREW))
     if (z) {
       let i = id(z.i),
@@ -1131,11 +1220,13 @@ export function cleanFarm(raw?: any): Farm | null {
       let b = genreOf(z.g);
       if (b) {
         q.g = b.id;
-        addFound(f, b.id);
-        if (b.id === 'prog' && z.n) {
+        if (!mythOf(b.id)) addFound(f, b.id);
+        if (hasG(q, 'prog') && z.n) {
           q.n = num(z.n, 0, 6);
         }
       }
+      const path = pathOf(z.p);
+      if (path && path.part === q.part && skillOf(q.xp) >= PATH.skill) q.p = path.id;
       let m: Record<string, string> = {};
       if (z.wear && typeof z.wear == 'object')
         for (let g of Object.values(z.wear)) {
@@ -1163,15 +1254,17 @@ export function cleanFarm(raw?: any): Farm | null {
   let g2 = raw.gig,
     v = g2 && venueOf(g2.v),
     crew = v && Array.isArray(g2.crew) ? g2.crew.filter((n: any) => f.zombies.some((z) => z.i === n)).slice(0, MAX_BAND) : [];
+  const stops: string[] = v && Array.isArray(g2.stops) ? g2.stops.filter((c: any) => stopOf(c)).slice(0, 4) : [];
   if (v && crew.length) {
     f.gig = {
       v: v.id,
       crew,
       t: num(g2.t, 0, 100_000_000_000_000),
-      d: num(g2.d, 0, v.ms, v.ms),
+      d: num(g2.d, 0, v.ms * 4, v.ms),
       how: ['rough', 'good', 'great'].includes(g2.how) ? g2.how : 'good',
-      pay: num(g2.pay, 0, v.pay * 5),
-      fans: num(g2.fans, 0, v.fans * 4),
+      pay: num(g2.pay, 0, v.pay * (stops.length ? 60 : 8)),
+      fans: num(g2.fans, 0, v.fans * (stops.length ? 60 : 8)),
+      ...(stops.length > 1 ? { stops } : {}),
     };
     if (decoOf(g2.loot)?.gig) {
       f.gig.loot = g2.loot;
@@ -1184,10 +1277,12 @@ export function cleanFarm(raw?: any): Farm | null {
     }
   }
   cleanLate(f, raw, id);
+  cleanEarly(f, raw);
+  cleanBig(f, raw, cleanItems);
   return f;
 }
 
-export const summary = (e?: any) => ({ level: levelOf(e.xp).level, zombies: e.zombies.length, vibe: vibeOf(e), stage: (GOALS[e.goal] ?? GOALS[GOALS.length - 1]).stage });
+export const summary = (e?: any) => ({ level: levelOf(e.xp).level, zombies: e.zombies.length, vibe: vibeOf(e), band: e.more?.band as import('./early').Band | undefined, stage: (GOALS[e.goal] ?? GOALS[GOALS.length - 1]).stage });
 
 export function mortFarm(now: number): Farm {
   let f = newFarm(() => 0.35);
@@ -1368,7 +1463,7 @@ export const battlesLeft = (e?: any, t?: any) => Math.max(0, BATTLE.perDay - e.f
 
 export function roundScore(e?: any, t?: any, o = 0) {
   let a = ROUNDS[t];
-  return e.reduce((n: any, r: any) => n + (4 + skillOf(r.xp) * 2) * (a.parts.includes(r.part) ? 1.5 : 1) + (r.g && a.genres.includes(r.g) ? 6 : 0), 0) + o * 3;
+  return e.reduce((n: any, r: any) => n + (4 + skillOf(r.xp) * 2) * (a.parts.includes(r.part) ? 1.5 : 1) + (r.g && a.genres.some((g: any) => hasG(r, g)) ? 6 : 0) + (r.p === 'shred' ? 6 : 0), 0) * (1 + 0.06 * Math.min(3, pathsIn(e, 'groove'))) + o * 3;
 }
 
 export const palsIn = (e?: any, t?: any) =>
@@ -1382,7 +1477,7 @@ export const lineupOf = (e?: any) =>
   [...e.zombies]
     .sort((t, o) => o.xp - t.xp)
     .slice(0, MAX_BAND)
-    .map(({ name: t, look: o, part: a, xp: n, g: r, wear: i }) => ({ name: t, look: o, part: a, xp: n, ...(r ? { g: r } : {}), ...(i ? { wear: i } : {}) }));
+    .map(({ name: t, look: o, part: a, xp: n, g: r, wear: i, p }) => ({ name: t, look: o, part: a, xp: n, ...(r ? { g: r } : {}), ...(i ? { wear: i } : {}), ...(p ? { p } : {}) }));
 
 export const rivalOpen = (e?: any, t?: any) => RIVALS.indexOf(t) <= e.rivals;
 
@@ -1450,9 +1545,9 @@ export function battle(e?: any, t?: any, o?: any, a?: any, n = Math.random) {
 
 export const GIFT = { perFriend: 5, windowMs: 20 * 3_600_000, note: 120, book: 40 };
 
-export const GIFT_CROPS = CROPS.filter((e) => e.id !== 'vest' && !e.season);
+export const GIFT_CROPS = CROPS.filter((e) => e.id !== 'vest' && !e.season && !e.realm && e.cost <= 150);
 
-export const GIFT_DECOS = DECOS.filter((e) => !e.gig && !BUILDINGS[e.id] && e.cost <= 9_000);
+export const GIFT_DECOS = DECOS.filter((e) => !e.gig && !e.realm && !BUILDINGS[e.id] && e.cost <= 9_000);
 
 export const giftCost = (e?: any, t?: any) =>
   e === 'note' ? 0 : e === 'crop' ? (GIFT_CROPS.some((o) => o.id === t) ? cropOf(t)!.cost * 2 : null) : (GIFT_DECOS.find((o) => o.id === t)?.cost ?? null);
@@ -1464,6 +1559,14 @@ export const giftName = (e?: any) => (e.kind === 'crop' ? cropOf(e.id)?.name.toL
 export function takeGifts(e?: any, t?: any) {
   let o = [];
   for (let a of [...t].sort((n, r) => n.at - r.at)) {
+    if (a.kind === 'show' && a.at > (e.mail[a.from] ?? 0)) {
+      // a friend booked the band at their venue
+      const coins = Math.max(0, Math.min(2_000, Math.round(Number(a.id) || 0)));
+      e.mail[a.from] = a.at; e.coins += coins; e.stats.earned += coins; e.fans += 20;
+      e.book.push({ by: a.by, at: a.at, note: 'Your band played at our venue. What a night!', got: `${coins} coins` });
+      o.push({ ...a, coins });
+      continue;
+    }
     if (!(a.at <= (e.mail[a.from] ?? 0) || giftCost(a.kind, a.id) === null)) {
       e.mail[a.from] = a.at;
       if (a.kind === 'crop') {
