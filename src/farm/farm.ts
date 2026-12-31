@@ -53,13 +53,13 @@ import { HALL, type Act as FestAct, type Fest, MORT_ACT, festLive, placeStatue, 
 import { type Draft, describeFarm, renderFestival, renderHall, renderMyFarm, renderRecords, royalties, statuePic } from './lateui';
 import { stranger } from './lateart';
 import { farmCall, farmKey } from './key';
-import { EFFECTS, PEPPERS, canChoose, effectOf, hasG, junkTime, mythFrom, mythOf, ordersReady, pathOf, stockOrders, bandTitle, type Logo } from './early';
+import { EFFECTS, PEPPERS, canChoose, effectOf, hasG, junkTime, mythFrom, mythOf, ordersReady, ourBand, pathOf, stockOrders, bandTitle, bandLines, type Logo } from './early';
 import { CLUB, busStops, showDone, underOf } from './big';
 import { actTitle, type Player } from './late';
 import { chainPost, crag, hellPlot, lavaTexture, pathPin, pepperColor } from './moreart';
 import { bandRow, busButtons, buskRow, choose, cropIcon, drawBus, drawRoad, goDown, goUp, logoIcon, mythList, openJunk, pathBtn, renderClub, renderFarewell, renderLabel, renderNaming, renderOrders, renderPath, renderSending, renderTrip, roadThings, tapRoad, tripButton } from './moreui';
 export type Tool = { t: 'seed'; k: CropId } | { t: 'paint'; k: Item['k'] } | { t: 'ghost'; k: Item['k']; id?: number; x: number; y: number; flip: boolean; h?: number };
-export type Tray = 'seeds' | 'shop' | 'band' | 'goals' | 'friends' | 'visitor' | 'gift';
+export type Tray = 'seeds' | 'shop' | 'band' | 'goals' | 'friends' | 'visitor' | 'gift' | 'orders';
 export interface Float {
   x: number;
   y: number;
@@ -181,6 +181,30 @@ export function deviceId(): string {
   }
 }
 
+/** An envelope with a red seal */
+function letter(c: CanvasRenderingContext2D) {
+  c.lineJoin = c.lineCap = 'round';
+  c.fillStyle = '#fff6dc';
+  c.strokeStyle = '#1d0f07';
+  c.lineWidth = 2.4;
+  c.beginPath();
+  c.roundRect(3, 4, 22, 16, 3);
+  c.fill();
+  c.stroke();
+  c.lineWidth = 2;
+  c.beginPath();
+  c.moveTo(4, 6);
+  c.lineTo(14, 14);
+  c.lineTo(24, 6);
+  c.stroke();
+  c.fillStyle = '#e8443f';
+  c.lineWidth = 1.4;
+  c.beginPath();
+  c.arc(14, 13.6, 3.2, 0, 7);
+  c.fill();
+  c.stroke();
+}
+
 export class FarmGame {
   constructor(user?: any) {
     this.user = user;
@@ -200,7 +224,7 @@ export class FarmGame {
         h('div', { class: 'fr-chip fr-money' }, h('div', { class: 'fr-coins' }, coinIcon, this.el.coins), this.el.vibe),
       ),
       this.el.goal,
-      h('div', { class: 'fr-sky' }, this.el.note, this.el.sky),
+      h('div', { class: 'fr-sky' }, this.el.note, this.el.mail, this.el.sky),
       h('div', { class: 'fr-bottom' }, this.el.bar2, this.el.tray, this.el.dock),
       this.el.live,
     );
@@ -233,8 +257,9 @@ export class FarmGame {
   pickedZombie: number | null = null;
   tray: Tray | null = null;
   bandTab: 'gigs' | 'tour' | 'battle' | 'crew' | 'style' | 'combine' | 'records' | 'festival' | 'hall' | 'venue' | 'label' | 'farewell' = 'gigs';
-  seedTab: 'crops' | 'orders' = 'crops';
-  naming: { name: string; logo: Logo } | null = null;
+  chat: { z: number; text: string; until: number } | null = null; // something a zombie says about the band
+  chatAt = 0;
+  naming: { name: string; logo: Logo; sign: boolean } | null = null;
   sending = false; // picking who plays by the road
   choosing: number | null = null; // whose specialty
   trip: { cities: string[]; ids: number[] } | null = null;
@@ -298,6 +323,7 @@ export class FarmGame {
     bar2: h('div', { class: 'fr-bar', role: 'group' }),
     live: h('div', { class: 'fr-live', 'aria-live': 'polite' }),
     sky: h('span'),
+    mail: h('button', { type: 'button', class: 'fr-music fr-mail', title: 'Mail orders', onclick: () => this.openTray('orders') }),
     note: h('button', {
       type: 'button',
       class: 'fr-music',
@@ -502,7 +528,7 @@ export class FarmGame {
     }
     try {
       const k = 'bts-farm-fests', seen: string[] = JSON.parse(localStorage.getItem(k) ?? '[]'), news = this.fests.filter((q) => q.host !== me && now < q.start && !seen.includes(q.id));
-      if (news.length) { toast(`${news[0].name} is throwing a festival! Send your band under Band, Festival`, 6_000); localStorage.setItem(k, JSON.stringify([...seen, ...news.map((q) => q.id)].slice(-60))); }
+      if (news.length) { toast(`${news[0].name} is throwing a festival! Send ${ourBand(this.mine, 'your band')} under Band, Festival`, 6_000); localStorage.setItem(k, JSON.stringify([...seen, ...news.map((q) => q.id)].slice(-60))); }
     } catch { /* fine */ }
   }
   async fest(body: unknown, done: string) {
@@ -574,7 +600,7 @@ export class FarmGame {
         ? a.kind === 'note'
           ? `${a.by} signed your guestbook`
           : a.kind === 'show'
-            ? `Your band played at ${a.by}’s venue: +${fmt(a.coins)} coins and 20 fans`
+            ? `${ourBand(this.mine, 'Your band')} played at ${a.by}’s venue: +${fmt(a.coins)} coins and 20 fans`
             : `${a.by} left you a gift: ${giftName(a)}`
         : `${listNames(o.map((n) => n.by))} left you ${o.length} things. See your guestbook under Friends`,
       5500,
@@ -665,11 +691,13 @@ export class FarmGame {
       if (this.fests.some((q) => this.festAt < q.start && now >= q.start) && !this.saving) { this.festAt = now; void this.load(); }
       if (gigDone(this.mine, now) && !this.told) {
         this.told = true;
-        toast('The band is back from the gig! Open Band to hear how it went', 6_000);
+        toast(`${ourBand(this.mine, 'The band')} made it back from the gig! Open Band to hear how it went`, 6_000);
         this.refresh();
       }
     }
-    if (this.tray === 'seeds' && this.seedTab === 'orders' && !this.picked) this.renderTray();
+    this.renderMail();
+    if (!this.tray && !this.tool && !this.drag) this.chatter();
+    if (this.tray === 'orders') this.renderTray();
     else if (this.tray === 'band' && !this.booking && !this.draft && !this.naming && !this.sending && !this.trip && ((this.bandTab === 'gigs' && this.mine.gig && !gigDone(this.mine, now)) || (this.bandTab === 'records' && this.mine.rec && !recordDone(this.mine, now)) || (this.bandTab === 'venue' && this.mine.more?.club?.show && !showDone(this.mine, now)))) {
       this.renderTray();
     } else {
@@ -1128,7 +1156,9 @@ export class FarmGame {
       this.tray = null;
       this.pickedPet = null;
       this.pickedZombie = id;
+      this.chat = null;
       this.live(`${z.name} throws the horns`);
+      if (Math.random() < 0.35) this.chatter(id);
       this.refresh();
     }
   }
@@ -2064,7 +2094,7 @@ export class FarmGame {
             h1 = hash(x + 40, y + 71),
             r = h1 % 100,
             k = (h1 >> 7) % 100;
-          if (x >= n - 1 && x <= n + 3 && y < n + 14) continue; // the road
+          if (x >= n - 1 && x <= n + 4 && y < n + 14) continue; // the road
           const back = out >= 1 && front < 2,
             far = front >= 6;
           const tall = k < 22 ? 0 : k < 40 ? 1 : k < 50 ? 2 : k < 62 ? 3 : k < 64 ? 4 : k < 66 ? 5 : k < 75 ? 10 : LOW_WOODS[k % 4];
@@ -2703,7 +2733,14 @@ export class FarmGame {
       let w = this.walkers.get(z.i);
       if (w && this.pickedZombie === z.i) {
         let q = this.walkerPos(w);
-        say(z.name, q.X, q.Y - (z.wear?.hat ? 90 : mythOf(z.g) ? 96 : z.g === 'hair' || z.g === 'doom' ? 80 : 68));
+        if (this.chat?.z !== z.i) say(z.name, q.X, q.Y - (z.wear?.hat ? 90 : mythOf(z.g) ? 96 : z.g === 'hair' || z.g === 'doom' ? 80 : 68));
+      }
+      if (w && this.chat?.z === z.i) {
+        if (Date.now() > this.chat.until) this.chat = null;
+        else {
+          const q = this.walkerPos(w);
+          say(this.chat.text, q.X, q.Y - (z.wear?.hat ? 90 : mythOf(z.g) ? 96 : z.g === 'hair' || z.g === 'doom' ? 80 : 68));
+        }
       }
     }
     for (let r of this.view.farm.pets) {
@@ -2734,7 +2771,6 @@ export class FarmGame {
   }
   clear() {
     this.shut();
-    this.seedTab = 'crops';
     this.tray = null;
     this.booking = null;
     this.draft = null;
@@ -2776,6 +2812,7 @@ export class FarmGame {
       f2 = SEASON_NAMES[seasonAt(this.now())];
     e.sky.hidden = !!v.up;
     e.sky.textContent = `${f2[0].toUpperCase()}${f2.slice(1)}${s === 'clear' ? '' : `, ${s}`}`;
+    this.renderMail();
     if (!e.note.childElementCount) {
       e.note.append(
         this.icon(24, 24, (l) => {
@@ -3062,8 +3099,7 @@ export class FarmGame {
         this.icon(44, 38, draw),
         label,
       );
-    let mail = ordersReady(this.mine),
-      on = String(this.tray) + (this.mine.gig ? gigDone(this.mine, this.now()) : '') + mail + !!this.view.up;
+    let on = String(this.tray) + (this.mine.gig ? gigDone(this.mine, this.now()) : '') + !!this.view.up;
     if (!d.childElementCount || d.dataset.on !== on) {
       let had = document.activeElement && d.contains(document.activeElement) ? [...d.children].indexOf(document.activeElement) : -1;
       d.dataset.on = on;
@@ -3092,7 +3128,6 @@ export class FarmGame {
           zombie(c, lookFor(1), { walk: 0, bang: 0, face: 1, back: false, horns: true, blink: false });
         }),
       );
-      if (mail) d.children[0].append(h('span', { class: 'fr-badge go' }, mail === 1 ? 'Order!' : `${mail} orders!`));
       if (this.mine.gig) {
         d.children[2].append(h('span', { class: 'fr-badge' + (gigDone(this.mine, this.now()) ? ' go' : '') }, gigDone(this.mine, this.now()) ? 'Back!' : 'Away'));
       }
@@ -3100,6 +3135,28 @@ export class FarmGame {
         (d.children[had] as HTMLElement).focus();
       }
     }
+  }
+  /** The mail order button at the edge of the screen, with how many can be sent */
+  renderMail() {
+    const e = this.el.mail, n = ordersReady(this.mine), on = this.tray === 'orders', key = `${n}${on}`;
+    e.hidden = this.view.kind !== 'mine';
+    if (e.dataset.on === key) return;
+    e.dataset.on = key;
+    e.classList.toggle('on', on);
+    e.setAttribute('aria-expanded', String(on));
+    e.setAttribute('aria-label', n ? `Mail orders, ${n} ready to send` : 'Mail orders');
+    e.replaceChildren(this.icon(28, 24, letter), ...(n ? [h('span', { class: 'fr-badge go' }, String(n))] : []));
+  }
+  /** Now and then someone in the crew brings up the band */
+  chatter(id?: number) {
+    const name = this.view.farm.more?.band?.name, t = Date.now();
+    if (!name || (!id && t < this.chatAt)) return;
+    this.chatAt = t + 100_000 + Math.random() * 120_000;
+    const crew = [...this.walkers.keys()], z = id ?? crew[Math.floor(Math.random() * crew.length)], lines = bandLines(name);
+    if (z === undefined || !lines.length) return;
+    const text = lines[Math.floor(Math.random() * lines.length)];
+    this.chat = { z, text, until: t + 4500 };
+    if (id) this.live(text);
   }
   card(art: HTMLElement, title: string, lines: string[], price: string, onclick: () => void, off = '') {
     return h(
@@ -3126,8 +3183,7 @@ export class FarmGame {
     }
     let head = (title?: any, ...more: any) =>
       h('header', null, h('h2', null, title), ...more, h('button', { type: 'button', class: 'fr-x', 'aria-label': 'Close', onclick: () => this.clear() }, '✕'));
-    const mail = ordersReady(this.mine), seedTabs = () => this.tabs(this.seedTab, [['crops', 'Crops'], ['orders', mail ? `Mail orders (${mail} ready)` : 'Mail orders']], (q: any) => { this.seedTab = q; });
-    if (kind === 'seeds' && this.seedTab === 'orders' && !this.view.up) renderOrders(this, t, head, seedTabs());
+    if (kind === 'orders') renderOrders(this, t, head);
     else if (kind === 'seeds') {
       let plot = this.picked?.k === 'plot' && !this.picked.c ? this.picked : null,
         cards2 = seasonAt(this.now()),
@@ -3180,7 +3236,6 @@ export class FarmGame {
               ]
             : []),
         ),
-        ...(this.view.up || plot ? [] : [seedTabs()]),
         h('div', { class: 'fr-cards' }, ...cards3),
       );
     } else if (kind === 'visitor') this.renderVisitor(t, head);
@@ -3558,7 +3613,7 @@ export class FarmGame {
           i.translate(48, 98);
           zombie(i, lookFor(n!.look, n!.g, n!.wear), { walk: 0, bang: 0, face: 1, back: false, horns: false, blink: false });
         }),
-        h('p', null, `“${n!.hello}”`),
+        h('p', null, `“${(r.more?.band && a.n % 2 === 0 && n!.fan?.replace('{band}', r.more.band.name)) || n!.hello}”`),
       ),
       ...meetVisitor(r, a.id, a.n).map((i) =>
         h(
@@ -3745,7 +3800,7 @@ export class FarmGame {
         h(
           'div',
           { class: 'fr-send' },
-          h('span', null, h2.length ? `Your band: ${f(h2.map((u: any) => i.zombies.find((b) => b.i === u)))}. Theirs: ${f(d.band)}` : 'Nobody picked yet'),
+          h('span', null, h2.length ? `${ourBand(this.mine, 'Your band')}: ${f(h2.map((u: any) => i.zombies.find((b) => b.i === u)))}. Theirs: ${f(d.band)}` : 'Nobody picked yet'),
           this.btn('Battle!', () => this.startBattle(), 'go', !h2.length),
         ),
       );
@@ -4266,7 +4321,7 @@ export class FarmGame {
     }
     if (g2 && gigDone(f, now)) {
       let v = venueOf(g2.v),
-        how = { rough: 'Rough night. A string broke, but they finished the set.', good: 'Good show! The crowd wants them back.', great: 'They tore the roof off!' }[g2.how];
+        how = { rough: 'Rough night. A string broke, but they finished the set.', good: `Good show! The crowd wants ${ourBand(f, 'them')} back.`, great: `${ourBand(f, 'They')} tore the roof off!` }[g2.how];
       t.replaceChildren(
         head('Band'),
         tabs,
@@ -4384,7 +4439,7 @@ export class FarmGame {
                 this.booking = null;
                 this.tray = null;
                 this.syncWalkers();
-                toast(`The band is off to ${stopOf(v.id)?.city ?? `the ${v.name.toLowerCase()}`}. Back in ${timeLeft(p.ms)}`, 4500);
+                toast(`${ourBand(f, 'The band')} left for ${stopOf(v.id)?.city ?? `the ${v.name.toLowerCase()}`}. Back in ${timeLeft(p.ms)}`, 4500);
                 this.refresh();
               }
             },

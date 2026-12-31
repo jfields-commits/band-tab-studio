@@ -1132,3 +1132,14 @@ body.farm-open .update-bar { z-index: 10125; }
     flex-wrap: wrap;
   }
 }
+/* the mail order button, under the music button */
+.farm button.fr-mail {
+  position: relative;
+}
+.farm .fr-mail .fr-badge {
+  right: auto;
+  left: -10px;
+  padding: 1px 7px;
+  border-radius: 12px;
+  background: #d8432f;
+}

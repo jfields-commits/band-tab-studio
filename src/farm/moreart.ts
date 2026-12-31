@@ -1,4 +1,4 @@
-// Drawings for the early, mid and late game that came with version 4: new crops, junk, the road with its sign and order board,
+// Drawings for the early, mid and late game that came with version 4: new crops, junk, the road with its sign,
 // logos, the tour bus, the venue, mythic zombies and everything in the Underworld. Same style as art.ts: bold outlines, two-tone shading.
 import { INK, P, SKULL, TAU, ampBox, axe, box, dark, flames, glow, hornsHand, inBold, inside, leaf, light, lin, mix, onLeft, onRight, oval, pick, poly, reseed, rr, shadow, shape, speaker, st, stem, tuft, wheel, coin } from './art';
 import { EFFECTS, mythOf, pathOf, type Logo } from './early';
@@ -266,30 +266,20 @@ export function road(c: C, n: number, season: string) {
   };
   strip(n + 1.28, n + 2.82, e); strip(n + 1.36, n + 2.74, a); strip(n + 1.6, n + 1.86, b, 0.03); strip(n + 2.24, n + 2.5, b, 0.03);
 }
-export function signPost(c: C, name: string | null, logo: Logo | null) {
+export function signPost(c: C, name: string, logo: Logo) {
   inBold(() => {
     shadow(c, 34, 12, 0, 2);
     for (const x of [-25, 25]) shape(c, () => c.roundRect(x - 3.5, -50, 7, 51, 2), lin(c, x - 4, 0, x + 4, 0, '#c08a55', '#875429'), INK, 1.8);
-    shape(c, () => c.roundRect(-38, -72, 76, 44, 5), '#855226', INK, 2.4); shape(c, () => c.roundRect(-34, -68, 68, 36, 4), logo ? '#fff3d6' : '#d9a262', INK, 1.2);
-    if (!logo) { for (const y of [-58, -48, -40]) st(c, [-28, y, 28, y - 1], '#b0743b', 1.4); }
+    shape(c, () => c.roundRect(-38, -72, 76, 44, 5), '#855226', INK, 2.4); shape(c, () => c.roundRect(-34, -68, 68, 36, 4), '#fff3d6', INK, 1.2);
   });
   c.textAlign = 'center'; c.textBaseline = 'middle';
-  if (logo) { c.save(); c.translate(-14, -95); logoArt(c, 28, logo); c.restore(); }
-  const text = name ?? 'Name your band', words = text.split(' '); let rows = [text];
+  c.save(); c.translate(-14, -95); logoArt(c, 28, logo); c.restore();
+  const text = name, words = text.split(' '); let rows = [text];
   c.font = `900 12px ${FONT}`;
   if (c.measureText(text).width > 60 && words.length > 1) { let best = 1; for (let k = 1; k < words.length; k++) if (Math.abs(words.slice(0, k).join(' ').length - words.slice(k).join(' ').length) < Math.abs(words.slice(0, best).join(' ').length - words.slice(best).join(' ').length)) best = k; rows = [words.slice(0, best).join(' '), words.slice(best).join(' ')]; }
   let px = 13; const fits = () => { c.font = `900 ${px}px ${FONT}`; return rows.every((r) => c.measureText(r).width <= 62); };
   while (px > 6 && !fits()) px -= 0.5;
   c.fillStyle = '#3d2210'; rows.forEach((r, i) => c.fillText(r, 0, -50 + (i - (rows.length - 1) / 2) * (px + 2)));
-}
-export function orderBoard(c: C, n: number, ready: boolean) {
-  inBold(() => {
-    shadow(c, 24, 9, 0, 2);
-    shape(c, () => c.roundRect(-3.5, -40, 7, 42, 2), lin(c, -4, 0, 4, 0, '#c08a55', '#875429'), INK, 1.8);
-    shape(c, () => c.roundRect(-23, -64, 46, 34, 4), '#855226', INK, 2.2); shape(c, () => c.roundRect(-19, -60, 38, 26, 2), '#c79a5e', INK, 1.1);
-    for (let k = 0; k < n; k++) { c.save(); c.translate(-12 + k * 12, -48); c.rotate((k - 1) * 0.12); shape(c, () => c.rect(-5, -7, 10, 14), ready && k === 0 ? '#c9f29b' : '#fff6dc', INK, 1.2); for (const y of [-3, 0, 3]) st(c, [-3, y, 3, y], '#8a6a4a', 1); oval(c, 0, -7, 1.6, 1.6, '#e8443f', INK, 0.7); c.restore(); }
-    shape(c, () => { c.moveTo(-27, -62); c.lineTo(0, -76); c.lineTo(27, -62); c.lineTo(24, -58); c.lineTo(0, -70); c.lineTo(-24, -58); c.closePath(); }, '#c93b34', INK, 1.8);
-  });
 }
 export function guitarCase(c: C, fill: number) {
   inBold(() => {

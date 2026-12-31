@@ -4,7 +4,7 @@ import { confirmBox, h, toast } from '../ui';
 import { fmt, listNames, roughly, timeLeft, wx, wy, PLAY_ACTS, type FarmGame } from './farm';
 import { BUSK, CLIENTS, LOGO, MYTHS, ORDER, PATH, PATHS, bandTitle, buskNow, buskRate, canChoose, choosePath, clearJunk, crowdNow, more, nameBand, orderHas, pathOf, sendOrder, skipOrder, startBusk, stockOrders, stopBusk, takeTips, workCrowd, type Logo } from './early';
 import { CLUB, FAREWELL, LABEL, PUSHES, billsToday, busStops, closeShow, crowdFor, cutPerHour, cutsDue, farewell, farewellNeeds, foundLabel, friendBill, openDoors, ownBill, planTrip, prospects, pushBand, showDone, signBand, startTrip, takeCuts, underOf, type Bill, type Signed } from './big';
-import { BUS_PAINT, LOGO_BGS, LOGO_INKS, LOGO_MARKS, LOGO_SHAPES, busLook, goldGate, guitarCase, logoArt, orderBoard, pathPin, pepperColor, road, signPost, tourBus } from './moreart';
+import { BUS_PAINT, LOGO_BGS, LOGO_INKS, LOGO_MARKS, LOGO_SHAPES, busLook, goldGate, guitarCase, logoArt, pathPin, pepperColor, road, signPost, tourBus } from './moreart';
 import { MAX_BAND, PARTS, STOPS, buildingOf, cropOf, decoOf, genreOf, isAway, levelOf, levelOfBuilding, lineupOf, skillOf, stopLocked, stopOf, type Farm, type Item, type Zombie } from './rules';
 import { coin, crop, lookFor, zombie } from './art';
 import { noteBox, tourMap } from './props';
@@ -25,14 +25,14 @@ const bandIcon = (g: G, z: { look: number; g?: any; wear?: any }) => g.face(z);
 export function bandRow(g: G) {
   const b = g.mine.more?.band;
   return h('div', { class: 'fr-friend fr-bandrow' }, logoIcon(g, b?.logo ?? { shape: 0, mark: 0, bg: 0, ink: 0 }, 46),
-    h('span', null, h('b', null, b?.name ?? 'Your band has no name yet'), small(b ? 'On your sign, at gigs, battles and festivals' : 'Pick one, and design a logo')),
+    h('span', null, h('b', null, b?.name ?? 'Your band has no name yet'), small(b ? 'At gigs, battles and festivals, and the crew talks about it' : 'Pick one, and design a logo')),
     g.btn(b ? 'Change' : 'Name it', () => editBand(g), b ? '' : 'go'));
 }
 export function editBand(g: G) {
   const b = g.mine.more?.band;
   g.clear();
   g.tray = 'band'; g.bandTab = 'gigs';
-  g.naming = { name: b?.name ?? '', logo: { ...(b?.logo ?? { shape: Math.floor(Math.random() * 5), mark: Math.floor(Math.random() * 10), bg: Math.floor(Math.random() * 8), ink: 0 }) } };
+  g.naming = { sign: !!b?.sign, name: b?.name ?? '', logo: { ...(b?.logo ?? { shape: Math.floor(Math.random() * 5), mark: Math.floor(Math.random() * 10), bg: Math.floor(Math.random() * 7), ink: 0 }) } };
   g.refresh();
 }
 export function renderNaming(g: G, t: HTMLElement, head: any) {
@@ -42,18 +42,19 @@ export function renderNaming(g: G, t: HTMLElement, head: any) {
   t.replaceChildren(head('Your band', g.btn('Back', () => { g.naming = null; g.refresh(); })),
     h('div', { class: 'fr-make' }, logoIcon(g, l, 150), h('div', null, name,
       step('Symbol', LOGO_MARKS[l.mark], turn('mark', LOGO.marks)), step('Shape', LOGO_SHAPES[l.shape], turn('shape', LOGO.shapes)),
-      step('Background', LOGO_BGS[l.bg], turn('bg', LOGO.bgs)), step('Symbol color', LOGO_INKS[l.ink], turn('ink', LOGO.inks)))),
-    h('div', { class: 'fr-send' }, h('span', null, 'It goes on the sign by the road, and your friends see it too.'), g.btn('That’s us', () => {
-      if (g.act(() => nameBand(g.mine, d.name, l))) { g.naming = null; toast(`${g.mine.more!.band!.name}! That’s going on a shirt`, 4000); g.refresh(); }
+      step('Background', LOGO_BGS[l.bg], turn('bg', LOGO.bgs)), step('Symbol color', LOGO_INKS[l.ink], turn('ink', LOGO.inks)),
+      step('Sign by the road', d.sign ? 'Yes' : 'No', () => { d.sign = !d.sign; g.refresh(); }))),
+    h('div', { class: 'fr-send' }, h('span', null, 'Your friends see the name and logo too.'), g.btn('That’s us', () => {
+      if (g.act(() => nameBand(g.mine, d.name, l, d.sign))) { g.naming = null; toast(`${g.mine.more!.band!.name}! That’s going on a shirt`, 4000); g.refresh(); }
     }, 'go')));
 }
 
 // ---------- mail orders ----------
-export function renderOrders(g: G, t: HTMLElement, head: any, tabs: HTMLElement) {
+export function renderOrders(g: G, t: HTMLElement, head: any) {
   const f = g.mine, now = g.now();
   stockOrders(f, now);
   const list = f.more?.orders ?? [];
-  t.replaceChildren(head('Mail orders'), tabs, h('div', { class: 'fr-orders' }, ...list.map((o, i) => {
+  t.replaceChildren(head('Mail orders'), h('div', { class: 'fr-orders' }, ...list.map((o, i) => {
     if (!o.k) return h('div', { class: 'fr-order empty' }, h('b', null, 'Empty spot'), small(`Next order in ${timeLeft(Math.max(1000, o.at - now))}`));
     const c = cropOf(o.k)!, has = orderHas(f, o), ok = has >= o.n!;
     return h('div', { class: 'fr-order' + (ok ? ' ok' : '') }, cropIcon(g, o.k), h('div', null, h('b', null, `${o.n} ${c.name.toLowerCase()}`), small(CLIENTS[o.who!]),
@@ -91,18 +92,14 @@ function tips(g: G) {
 
 // ---------- the road along the farm ----------
 /** Where the things by the road stand, in tiles */
-const at = (f: Farm) => ({ sign: [f.size + 0.72, f.size * 0.56], board: [f.size + 0.72, f.size * 0.86], busk: [f.size + 0.72, f.size * 0.26], gate: [f.size + 0.6, -0.4] }) as Record<string, [number, number]>;
+const at = (f: Farm) => ({ sign: [f.size + 3.4, f.size * 0.6], busk: [f.size + 0.72, f.size * 0.26], gate: [f.size + 0.6, -0.4] }) as Record<string, [number, number]>;
 export const drawRoad = (g: G, season: string) => road(g.c, g.view.farm.size, season);
 export function roadThings(g: G, t: number, things: { k: number; draw: () => void }[]) {
   const f = g.view.farm, c = g.c, now = g.now(), mine = g.view.kind === 'mine', o = at(f);
   const put = ([x, y]: [number, number], draw: () => void) => things.push({ k: x + y, draw: () => { c.save(); c.translate(wx(x, y), wy(x, y)); draw(); c.restore(); } });
-  const b = f.more?.band, name = b?.name ?? (mine ? null : g.view.kind === 'mort' ? 'Old Mort' : `${g.view.name}’s farm`);
-  put(o.sign, () => g.sprite('sign' + JSON.stringify([name, b?.logo]), 60, 120, 14, (q: any) => signPost(q, name, b?.logo ?? null)));
+  const b = f.more?.band;
+  if (b?.sign) put(o.sign, () => g.sprite('sign' + JSON.stringify([b.name, b.logo]), 60, 120, 14, (q: any) => signPost(q, b.name, b.logo)));
   if (f.more?.fare) put(o.gate, () => g.sprite('gate' + f.more!.fare, 60, 130, 40, (q: any) => goldGate(q, f.more!.fare!)));
-  if (mine) {
-    const list = f.more?.orders ?? [], ready = list.some((q) => q.k && orderHas(f, q) >= q.n!), n = list.filter((q) => q.k).length;
-    put(o.board, () => { g.sprite(`board${n}${ready}`, 40, 90, 14, (q: any) => orderBoard(q, n, ready)); if (ready) { c.translate(0, -90 + Math.sin(t * 3) * 3); g.sprite('mark', 16, 16, 16, mark); } });
-  }
   const bz = f.more?.busk && f.zombies.find((q) => q.i === f.more!.busk!.z);
   if (bz) {
     const T = Date.now() / 1000, beat = Math.sin(T * 7) > 0 ? 1 : -1, crowd = crowdNow(f, now), full = buskNow(f, now) / (buskRate(f) * BUSK.hours);
@@ -122,7 +119,6 @@ export function roadThings(g: G, t: number, things: { k: number; draw: () => voi
   }
 }
 export function drawBus(g: G, lv: number, look: { paint: number; stripe: number }) { g.sprite(`bus${lv}${look.paint}${look.stripe}`, 124, 150, 80, (q: any) => { busLook.now = look; tourBus(q, lv); busLook.now = { paint: 0, stripe: 0 }; }); }
-function mark(c: CanvasRenderingContext2D) { c.fillStyle = '#ffd04a'; c.strokeStyle = '#241a2e'; c.lineWidth = 2.4; c.beginPath(); c.arc(0, 0, 10, 0, 7); c.fill(); c.stroke(); c.fillStyle = '#241a2e'; c.font = '800 15px "Arial Rounded MT Bold", ui-rounded, system-ui, sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText('!', 0, 1); }
 /** A tap on something by the road. True when it was one. */
 export function tapRoad(g: G, w: { x: number; y: number }): boolean {
   const f = g.view.farm, o = at(f), mine = g.view.kind === 'mine';
@@ -135,8 +131,7 @@ export function tapRoad(g: G, w: { x: number; y: number }): boolean {
     else { g.clear(); g.tray = 'band'; g.bandTab = 'gigs'; g.refresh(); }
     return true;
   }
-  if (mine && near(o.board, 30, 84)) { g.clear(); g.tray = 'seeds'; g.seedTab = 'orders'; g.refresh(); return true; }
-  if (mine && near(o.sign, 42, 108)) { editBand(g); return true; }
+  if (mine && f.more?.band?.sign && near(o.sign, 42, 108)) { editBand(g); return true; }
   return false;
 }
 export function openJunk(g: G, it: Item) {

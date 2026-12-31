@@ -1563,7 +1563,7 @@ export function takeGifts(e?: any, t?: any) {
       // a friend booked the band at their venue
       const coins = Math.max(0, Math.min(2_000, Math.round(Number(a.id) || 0)));
       e.mail[a.from] = a.at; e.coins += coins; e.stats.earned += coins; e.fans += 20;
-      e.book.push({ by: a.by, at: a.at, note: 'Your band played at our venue. What a night!', got: `${coins} coins` });
+      e.book.push({ by: a.by, at: a.at, note: `${e.more?.band?.name ?? 'Your band'} played at our venue. What a night!`, got: `${coins} coins` });
       o.push({ ...a, coins });
       continue;
     }

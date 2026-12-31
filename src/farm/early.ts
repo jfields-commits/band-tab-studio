@@ -30,18 +30,25 @@ export const more = (f: Farm): More => (f.more ??= {});
 
 // ---------- the band's name and logo ----------
 export interface Logo { shape: number; mark: number; bg: number; ink: number }
-export interface Band { name: string; logo: Logo }
+export interface Band { name: string; logo: Logo; sign?: true } // sign: it stands by the road, only when someone wants it there
 export const LOGO = { shapes: 5, marks: 10, bgs: 8, inks: 5 };
 export const cleanLogo = (l: any): Logo => ({ shape: int(l?.shape, 0, LOGO.shapes - 1), mark: int(l?.mark, 0, LOGO.marks - 1), bg: int(l?.bg, 0, LOGO.bgs - 1), ink: int(l?.ink, 0, LOGO.inks - 1) });
-export const cleanBand = (b: any): Band | null => { const name = str(b?.name, 24); return name ? { name, logo: cleanLogo(b.logo) } : null; };
-export function nameBand(f: Farm, name: string, logo: Logo): string {
-  const b = cleanBand({ name, logo });
+export const cleanBand = (b: any): Band | null => { const name = str(b?.name, 24); return name ? { name, logo: cleanLogo(b.logo), ...(b.sign === true ? { sign: true as const } : {}) } : null; };
+export function nameBand(f: Farm, name: string, logo: Logo, sign = false): string {
+  const b = cleanBand({ name, logo, sign });
   if (!b) return 'Name the band first';
   more(f).band = b;
   return '';
 }
 /** What to call someone's band: its name, or whose it is */
 export const bandTitle = (f: { more?: More } | undefined, who: string) => f?.more?.band?.name ?? `${who}’s band`;
+/** Your own band in a sentence: its name, or the words that fit until it has one */
+export const ourBand = (f: { more?: More }, until = 'the band') => f.more?.band?.name ?? until;
+/** Things the crew says about the band now and then. A line that would get too long for a speech bubble is left out. */
+export function bandLines(name: string): string[] {
+  return [`${name} forever!`, `One more ${name} song?`, `I had a dream about ${name}`, `${name} needs a theme song`, `Is it ${name} o’clock yet?`, `${name}! ${name}!`, `My mom likes ${name} now`,
+    `I wrote “${name}” on the barn`, `${name} should tune lower`, `Somebody hum the ${name} riff`, `${name} until I rot`, `Do we have ${name} socks yet?`].filter((l) => l.length <= 46);
+}
 
 // ---------- busking ----------
 export interface Busk { z: number; t: number; c?: number }

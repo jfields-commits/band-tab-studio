@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { CROPS, GENRES, STOPS, addZombie, battle, cleanFarm, combine, expand, finishGig, genreOf, growthBonus, harvest, isAway, isRare, itemAt, jobMs, levelOf, mixCost, newFarm, place, planGig, plant, plotCount, plotLimit, progressOf, readyAt, remove, runJobs, skillOf, startGig, takeGifts, venueOf, type Farm } from '../src/farm/rules';
-import { EFFECTS, JUNK, MYTHS, PATHS, PEPPERS, bandTitle, buskNow, choosePath, clearJunk, crowdNow, junkTime, nameBand, orderHas, sendOrder, skipOrder, startBusk, stockOrders, stopBusk, takeTips, workCrowd } from '../src/farm/early';
+import { EFFECTS, JUNK, MYTHS, PATHS, PEPPERS, bandTitle, buskNow, choosePath, clearJunk, crowdNow, junkTime, bandLines, cleanBand, nameBand, orderHas, sendOrder, skipOrder, startBusk, stockOrders, stopBusk, takeTips, workCrowd } from '../src/farm/early';
 import { CLUB, LABEL, billsToday, busStops, closeShow, crowdFor, cutsDue, farewell, farewellNeeds, foundLabel, openDoors, ownBill, planTrip, prospects, pushBand, signBand, startTrip, takeCuts, underOf } from '../src/farm/big';
 import { festPay } from '../src/farm/late';
 
@@ -286,5 +286,17 @@ describe('the bands of the day', () => {
       for (const p of prospects(d * 86_400_000)) { expect(genreOf(p.g)).toBeTruthy(); expect(p.name).not.toMatch(/undefined/); expect(p.tal).toBeGreaterThan(0); expect(p.fee).toBeGreaterThan(0); }
       for (const b of billsToday(f, d * 86_400_000)) { expect(b.name).toBeTruthy(); expect(b.fee).toBeGreaterThan(0); expect(b.draw).toBeGreaterThan(0.6); expect(b.band.every((z) => !z.g || genreOf(z.g))).toBe(true); }
     }
+  });
+});
+
+describe('the name of the band', () => {
+  it('puts up a sign only when asked, and remembers it', () => {
+    const logo = { shape: 0, mark: 0, bg: 0, ink: 0 }, f = newFarm();
+    nameBand(f, 'Mulch', logo); expect(cleanFarm(structuredClone(f))!.more!.band).toEqual({ name: 'Mulch', logo });
+    nameBand(f, 'Mulch', logo, true); expect(cleanFarm(structuredClone(f))!.more!.band!.sign).toBe(true);
+    expect(cleanBand({ name: 'Mulch', logo, sign: 'yes' })).toEqual({ name: 'Mulch', logo });
+  });
+  it('always leaves the crew something to say that fits a speech bubble', () => {
+    for (const n of ['X', 'W'.repeat(24)]) { const l = bandLines(n); expect(l.length).toBeGreaterThan(4); expect(l.every((q) => q.includes(n) && q.length <= 46)).toBe(true); }
   });
 });

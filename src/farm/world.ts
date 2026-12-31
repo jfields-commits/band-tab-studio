@@ -195,11 +195,11 @@ export const ROUNDS = [
   { name: 'Crowd work', parts: ['vocals', 'guitar'], genres: ['scene', 'hair', 'emo'], say: 'Vocals and guitar count most' },
 ];
 
-export const VISITORS: { id: string; name: string; look: number; wear: any; g?: string; hello: string }[] = [
-  { id: 'merch', name: 'Shady merch guy', look: 91, wear: { hat: 'beret', face: 'shades' }, hello: 'Psst. Fell off a tour bus. No refunds.' },
-  { id: 'roadie', name: 'Lost roadie', look: 5, wear: { face: 'stache' }, hello: 'The bus left without me. Again. Got any work, and maybe a snack?' },
-  { id: 'scout', name: 'Talent scout', look: 38, wear: { shirt: 'tux', face: 'shades', hat: 'cowboy' }, hello: 'I hear there’s a band around here. Show me what you’ve got.' },
-  { id: 'seer', name: 'Fortune teller', look: 66, g: 'doom', wear: { face: 'star' }, hello: 'I see… amps in your future. Many amps.' },
+export const VISITORS: { id: string; name: string; look: number; wear: any; g?: string; hello: string; fan?: string }[] = [
+  { id: 'merch', name: 'Shady merch guy', look: 91, wear: { hat: 'beret', face: 'shades' }, hello: 'Psst. Fell off a tour bus. No refunds.', fan: 'Psst. {band} shirts. Real ones. Don’t ask how I got them.' },
+  { id: 'roadie', name: 'Lost roadie', look: 5, wear: { face: 'stache' }, hello: 'The bus left without me. Again. Got any work, and maybe a snack?', fan: 'Are you with {band}? I’ll carry anything. Even the drums.' },
+  { id: 'scout', name: 'Talent scout', look: 38, wear: { shirt: 'tux', face: 'shades', hat: 'cowboy' }, hello: 'I hear there’s a band around here. Show me what you’ve got.', fan: 'So this is where {band} comes from. Show me what you’ve got.' },
+  { id: 'seer', name: 'Fortune teller', look: 66, g: 'doom', wear: { face: 'star' }, hello: 'I see… amps in your future. Many amps.', fan: 'I see… {band} on a very big stage. Or a very small one, up close.' },
 ];
 
 export const VISIT = { every: 6 * 3_600_000, ms: 5 * 3_600_000, chance: 65 };

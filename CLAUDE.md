@@ -88,6 +88,8 @@ Code: https://github.com/jfields-commits/band-tab-studio (branch `main`).
   (Joe picked this as "B1"; he did not like long hair, a hidden eye or a grungy face). Original designs only, never copies of another game's characters.
   Zombies always have something to do (Joe's rule): gigs (Band menu: lineup, fans, skill, gig-only finds), farm jobs (`runJobs`: worked out from the clock, also while
   away, so it never needs its own save) and using decorations (`spots()` in farm.ts). "Reduce motion" only stops sparkles, swaying and light shows, never what the zombies do.
+  The band name sign is off unless the player turns it on (it stands across the road, out of the way); the name shows up in messages and in what the crew says
+  (`bandLines`, `ourBand` in `early.ts`). Mail orders are a button at the edge of the screen, not an object on the farm (Joe's picks, Dec 30, 2026).
   It never polls: a farm is saved about 12 s after a change and on leaving, and friends' farms load when opened.
 - Riff Ranch progress must never be lost (Joe's rule), not by closing and reopening and not by an update of Tabulous:
   - A farm belongs to a permanent id, not to the sign-in name. A device proves it once with a 4-digit farm PIN and then keeps a key (`bts-farm-key`).

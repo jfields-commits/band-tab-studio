@@ -1,4 +1,5 @@
 // Menus for the late game (records, festival day, Hall of Fame) and "My farm": name, PIN and saved copies.
+import { ourBand } from './early';
 import { confirmBox, h, promptText, toast } from '../ui';
 import { fmt, listNames, roughly, timeLeft, PART_NAME, type FarmGame } from './farm';
 import { albumCover, ART_NAMES, BGS, pedestal, PAT_NAMES, statueFigure, toMetal } from './lateart';
@@ -134,8 +135,8 @@ export function renderFestival(g: G, t: HTMLElement, head: any, tabs: HTMLElemen
       p(live ? `On now, ${timeLeft(q.end - now)} left` : `Starts in ${when(q.start - now)}`), p(`On the bill: ${listNames([...q.acts.map(actTitle), 'Old Mort’s band'])}`),
       ...(pay ? [p(`You get ${fmt(pay.coins)} coins and ${pay.fans} fans when it’s over`)] : []),
       ...(host ? (live ? [] : [p('Tell your bandmates to send a band. Each one pays you both more.')]) : [
-        ...(live || on ? [] : [g.btn('Send your band', () => { void g.fest({ play: q.id }, `Your band is on the bill at ${q.name}’s festival`); }, 'go', !actOf(f).length)]),
-        ...(on && !live ? [h('small', null, 'Your band is playing. They stay home and work until then.')] : []),
+        ...(live || on ? [] : [g.btn(`Send ${ourBand(g.mine, 'your band')}`, () => { void g.fest({ play: q.id }, `${ourBand(g.mine, 'Your band')} got a spot at ${q.name}’s festival`); }, 'go', !actOf(f).length)]),
+        ...(on && !live ? [h('small', null, `${ourBand(g.mine, 'Your band')} will play. Everyone stays home and works until then.`)] : []),
         ...(live ? [g.btn('Go and watch', () => { void g.visit({ key: q.host, name: q.name }); }, 'go')] : [])]));
   };
   t.replaceChildren(head('Band'), tabs, ...open.map(card), ...(mine ? [] : !hasStage(f) ? [p('Build the festival main stage to host a festival of your own. Friends send their bands, and everyone gets paid.')]
